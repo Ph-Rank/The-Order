@@ -36,8 +36,7 @@ public sealed class IsolatedCredentialStore(NativeConfiguration configuration) :
         if (normalized.Length is < 1 or > 4096 || normalized.Any(c => c < 0x21 || c > 0x7e)) throw new OnlineException(OnlineFailure.InvalidCredential);
         return Run(root =>
         {
-            var plain = Encoding.UTF8.GetBytes(normalized); byte[] encrypted;
-            try { encrypted = WindowsDataProtection.Protect(plain, true); } finally { CryptographicOperations.ZeroMemory(plain); }
+            var plain = Encoding.UTF8.GetBytes(normalized); var encrypted = WindowsDataProtection.EncryptAndClear(plain);
             if (configuration.Profile is { } profile) { profile.WriteComponent("native-online-key.dpapi", encrypted); return true; }
             var target = Path.Combine(root, "native-online-key.dpapi"); var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
             void Check() { try { using var prior = IsolatedLibrarySource.OpenChecked(target); } catch (FileNotFoundException) { } }
@@ -56,18 +55,7 @@ public sealed class IsolatedCredentialStore(NativeConfiguration configuration) :
     }, cancellation);
     private async Task<T> Run<T>(Func<string, T> action, CancellationToken cancellation)
     {
-        await queue.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() =>
-            {
-                var root = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try { NativeProfileAccess.Validate(configuration); cancellation.ThrowIfCancellationRequested(); return action(root); }
-                finally { foreach (var handle in held) handle.Dispose(); }
-            }, cancellation).ConfigureAwait(false);
-        }
+        try { return await NativeProfileAccess.RunPinnedAsync(configuration, queue, action, cancellation).ConfigureAwait(false); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DataIsolationException or CryptographicException) { throw new OnlineException(OnlineFailure.CredentialStorage); }
-        finally { queue.Release(); }
     }
 }

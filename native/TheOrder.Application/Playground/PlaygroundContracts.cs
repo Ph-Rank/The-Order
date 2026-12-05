@@ -158,6 +158,7 @@ public sealed record PlaygroundCapabilities(bool Verified = false, bool Streamin
     public ImmutableArray<string> ReasoningEfforts { get; init; } = [];
     public string? Notice { get; init; }
     public long? ContextTokens { get; init; }
+    public int? MaximumOutputTokens { get; init; }
 }
 public sealed record PlaygroundToolDefinition(string Name, string Description, string ParametersJson);
 public sealed record PlaygroundToolCall(string Id, string Name, string ArgumentsJson);

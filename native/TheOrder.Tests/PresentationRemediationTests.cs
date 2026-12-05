@@ -14,6 +14,56 @@ public sealed class PresentationRemediationTests
     private static LibraryQueryResult Rows(string id = "a") => new([new(id, id, "planned", null, false, "", 0, 0)], 1, [], []);
     private static WorkspaceViewModel Vm(Client client, Preferences? preferences = null, IClientTextRules? text = null, ICachedCoverRecommendationSource? covers = null) => new(client, preferences ?? new(), new("synthetic"), text ?? new LegacyClientTextRules(), covers);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedOrCancelledShelfQueryDoesNotPublishAnEmptyLibrary(bool cancel)
+    {
+        Task<LibraryQueryResult> Fail(LibraryQuery _, CancellationToken token) => cancel
+            ? Task.FromCanceled<LibraryQueryResult>(new CancellationToken(true))
+            : Task.FromException<LibraryQueryResult>(new IOException());
+        var client = new Client { Search = Fail };
+        await using var vm = Vm(client);
+        await vm.InitializeAsync();
+        Assert.True(vm.IsLoaded);
+        Assert.False(vm.IsEmpty);
+        Assert.Equal(UiText.Get("尚无书架查询结果"), vm.CountText);
+        if (!cancel) Assert.Equal(ClientOutcome.LoadFailure, vm.Notice.Outcome);
+
+        client.Search = (_, _) => Task.FromResult(new LibraryQueryResult([], 0, [], []));
+        await vm.SetQueryAsync(new());
+        Assert.True(vm.IsEmpty); Assert.Equal(0, vm.TotalCount);
+        client.Search = (_, _) => Task.FromResult(new LibraryQueryResult([], 3, [], []));
+        await vm.SetQueryAsync(new(Favorites: true));
+        Assert.True(vm.IsEmpty); Assert.Equal(3, vm.TotalCount);
+        client.Search = Fail;
+        await vm.SetQueryAsync(new());
+        Assert.False(vm.IsEmpty); Assert.Equal(UiText.Format($"上次结果 {0:N0} / {3:N0} 部作品"), vm.CountText);
+        client.Search = (_, _) => Task.FromResult(Rows("restored"));
+        await vm.SetQueryAsync(new());
+        Assert.False(vm.IsEmpty); Assert.Equal("restored", Assert.Single(vm.Items).Id);
+        Assert.Equal(UiText.Format($"{1:N0} / {1:N0} 部作品"), vm.CountText);
+        var previous = vm.Items;
+        client.Search = Fail;
+        await vm.SetQueryAsync(new(Sort: "name"));
+        Assert.Same(previous, vm.Items);
+        Assert.Equal(UiText.Format($"上次结果 {1:N0} / {1:N0} 部作品"), vm.CountText);
+    }
+
+    [Fact] public async Task SortImmediatelyAppliesTheLatestTextAndSupersedesPendingTyping()
+    {
+        var client = new Client(); await using var vm = Vm(client); await vm.InitializeAsync();
+        var submitted = new List<LibraryQuery>();
+        client.Search = (query, _) => { submitted.Add(query); return Task.FromResult(Rows(query.Sort)); };
+        var typing = vm.SetQueryAsync(new(Text: "abc"));
+        var sorted = vm.Query with { Sort = "name" };
+        var selection = vm.SetQueryAsync(sorted);
+        Assert.Equal(sorted, Assert.Single(submitted));
+        await Task.WhenAll(typing, selection);
+        Assert.Equal("name", Assert.Single(vm.Items).Id);
+        Assert.Single(submitted);
+    }
+
     [Fact] public async Task SingleEditorDraftLeavesTheShelfAndSelectionUntouchedAndCancelDoesNotWrite()
     {
         var client = new Client(); await using var vm = Vm(client); await vm.InitializeAsync();
@@ -87,7 +137,68 @@ public sealed class PresentationRemediationTests
         var client = new Client { Search = (_, _) => Task.FromResult(new LibraryQueryResult(rows, 4, [], [])) };
         await using var vm = Vm(client, covers: covers); await vm.InitializeAsync();
         Assert.Equal(new[] { "saved", "manual", "local", "old-201" }, vm.Items.Select(i => i.CoverKey));
-        Assert.Equal(new[] { "200", "201", "200", "201" }, covers.Calls); // Two startup projections, once per work in each.
+        Assert.Equal(new[] { "200", "201" }, covers.Calls); // One startup query reads each distinct automatic work once.
+    }
+    [Fact] public async Task CoverLookupDeduplicatesSharedWorksAndKeepsExplicitRemoval()
+    {
+        var covers = new CachedCovers();
+        var rows = ImmutableArray.Create(Automatic("a"), Automatic("b"), Automatic("c", "201"),
+            Automatic("d", "202") with { AutomaticCover = false, CoverKey = "personal" });
+        var client = new Client { Search = (_, _) => Task.FromResult(new LibraryQueryResult(rows, rows.Length, [], [])) };
+        await using var vm = Vm(client, covers: covers);
+        vm.RefreshPreparedCover("201", null);
+        await vm.InitializeAsync();
+        Assert.Equal(new[] { "200" }, covers.Calls);
+        Assert.Equal(new[] { "saved-200", "saved-200", null, "personal" }, vm.Items.Select(row => row.CoverKey));
+    }
+    [Fact] public async Task EqualCoverKeysLeaveRowsIntactAndNoOpEventsDoNotRebindTheShelf()
+    {
+        var row = Automatic();
+        var client = new Client { Search = (_, _) => Task.FromResult(new LibraryQueryResult([row], 1, [], [])) };
+        await using var vm = Vm(client, covers: new CachedCovers { Read = (_, _) => Task.FromResult<CachedCoverRecommendation?>(new(row.CoverKey)) });
+        await vm.InitializeAsync();
+        var original = vm.Items;
+        vm.RefreshPreparedCover("200", row.CoverKey); vm.RefreshPreparedCover("201", "unrelated");
+        Assert.Same(original, vm.Items); Assert.Same(row, vm.Items[0]);
+        vm.RefreshPreparedCover("200", null);
+        Assert.NotSame(original, vm.Items); Assert.Null(vm.Items[0].CoverKey);
+    }
+    [Fact] public async Task StartupRetriesTheLatestFailedQueryAfterSlowPreferencesComplete()
+    {
+        var entered = Gate<bool>();
+        var stored = Gate<ClientPreferences>();
+        var preferences = new Preferences { Load = _ => { entered.SetResult(true); return stored.Task; } };
+        var latestAttempts = 0;
+        var client = new Client { Search = (query, _) =>
+        {
+            if (query.Text == "latest" && ++latestAttempts == 1) throw new IOException();
+            return Task.FromResult(Rows(query.Text));
+        } };
+        await using var vm = Vm(client, preferences);
+        var startup = vm.InitializeAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await vm.SetQueryAsync(new(Text: "latest"));
+        stored.SetResult(new()); await startup;
+        Assert.Equal(2, latestAttempts); Assert.Equal("latest", vm.Items.Single().Id);
+    }
+    [Fact] public async Task FailedSearchStartedByLoadCompletionDoesNotHideTheSuccessfulGeneration()
+    {
+        var stored = Gate<ClientPreferences>();
+        var preferences = new Preferences { Load = _ => stored.Task };
+        var attempts = 0;
+        var client = new Client { Search = (query, _) => query.Text == "latest" && ++attempts == 1
+            ? Task.FromException<LibraryQueryResult>(new IOException()) : Task.FromResult(Rows(query.Text)) };
+        await using var vm = Vm(client, preferences);
+        Task? replacement = null;
+        vm.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(vm.IsLoading) && !vm.IsLoading && replacement is null)
+                replacement = vm.SetQueryAsync(new(Text: "latest"));
+        };
+        var startup = vm.InitializeAsync();
+        await Assert.IsAssignableFrom<Task>(replacement).WaitAsync(TimeSpan.FromSeconds(3));
+        stored.SetResult(new()); await startup;
+        Assert.Equal(2, attempts); Assert.Equal("latest", vm.Items.Single().Id);
     }
     [Fact] public async Task FirstShelfRestoresMoreThanTheTransientPreparedEventLimit()
     {

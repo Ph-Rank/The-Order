@@ -52,18 +52,18 @@ public sealed partial class TransactionalLibrary
         RequestToken token, CancellationToken cancellation) => Mutate(games =>
     {
         AssertToken(id, token);
-        var entry = Find(games, id);
+        var entry = Find(id);
         if (entry.Metadata?.Id != originalId || !MetadataMixing.HasNextMoeIdentity(entry))
             throw new StaleLibraryRequestException();
 
         var changed = ReplaceCatalogAssociation(games, entry, canonical);
-        return (games.Replace(entry, changed), changed);
+        return (games.SetItem(EntryIndex(entry.Id), changed), changed);
     }, cancellation, id);
 
     internal Task<CommitResult<LibraryEntry>> RepairCatalogAssociationAsync(LibraryExtrasDetails details, string oldId,
         WorkMetadata canonical, bool confirmed, CancellationToken cancellation) => Mutate(games =>
     {
-        var entry = Find(games, details.Entry.Id);
+        var entry = Find(details.Entry.Id);
         AssertExtras(details.Token, entry);
         if (entry.CollectionBindings != details.Entry.CollectionBindings)
             throw new StaleLibraryRequestException();
@@ -86,7 +86,7 @@ public sealed partial class TransactionalLibrary
             throw new StaleLibraryRequestException();
 
         LibraryExtras.Validate(changed);
-        return (games.Replace(entry, changed), changed);
+        return (games.SetItem(EntryIndex(entry.Id), changed), changed);
     }, cancellation);
 
     private LibraryEntry ReplaceCatalogAssociation(ImmutableArray<LibraryEntry> games, LibraryEntry entry, WorkMetadata canonical,
@@ -127,8 +127,8 @@ public sealed partial class TransactionalLibrary
 
     public Task<CommitResult<bool>> DeleteWishlistAsync(string id, CancellationToken cancellation) => Mutate(games =>
     {
-        var entry = Find(games, id); if (!entry.Installations.IsEmpty) throw new InvalidDataException(UiText.Get("此条目已有本地安装，不能作为愿望条目移除。"));
-        return (games.Remove(entry), true);
+        var entry = Find(id); if (!entry.Installations.IsEmpty) throw new InvalidDataException(UiText.Get("此条目已有本地安装，不能作为愿望条目移除。"));
+        return (games.RemoveAt(EntryIndex(entry.Id)), true);
     }, cancellation);
 }
 public sealed class CombinedCoverSources(LocalCoverSources local, OfflineLibraryClient library, IRemoteCoverRegistry registry, IImageSourceProvider remote, IPersonalBannerStore? personalBanners = null) : IImageSourceProvider

@@ -70,20 +70,16 @@ public static class NativeChannelProfiles
         if (profile.Manifest.ProfileKind is not (NativeProfileKind.Production or NativeProfileKind.Beta)
             || !WindowsUpdateInstaller.ManagedDirectory(installation)) return;
         profile.ValidateAccess();
-        var held = IsolatedLibraryPersistence.PinDirectoryChain(installation);
-        try
+        using var held = IsolatedLibraryPersistence.PinDirectoryChain(installation);
+        var path = Path.Combine(installation, FileName);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Choice(1, profile.Manifest.ProfileKind, profile.Manifest.ProfileId, profile.Manifest.StoreId), Options);
+        // Avoid rewriting the routing file on every launch, including a read-only install.
+        if (File.Exists(path))
         {
-            var path = Path.Combine(installation, FileName);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Choice(1, profile.Manifest.ProfileKind, profile.Manifest.ProfileId, profile.Manifest.StoreId), Options);
-            // Avoid rewriting the routing file on every launch, including a read-only install.
-            if (File.Exists(path))
-            {
-                using var input = IsolatedLibrarySource.OpenChecked(path);
-                if (input.Length <= 4096 && JsonSerializer.Deserialize<Choice>(input, Options) == new Choice(1, profile.Manifest.ProfileKind, profile.Manifest.ProfileId, profile.Manifest.StoreId)) return;
-                throw new NativeProfileException("ChannelProfileChoiceConflict");
-            }
-            WindowsAtomicFile.WriteAsync(path, bytes).GetAwaiter().GetResult();
+            using var input = IsolatedLibrarySource.OpenChecked(path);
+            if (input.Length <= 4096 && JsonSerializer.Deserialize<Choice>(input, Options) == new Choice(1, profile.Manifest.ProfileKind, profile.Manifest.ProfileId, profile.Manifest.StoreId)) return;
+            throw new NativeProfileException("ChannelProfileChoiceConflict");
         }
-        finally { foreach (var handle in held) handle.Dispose(); }
+        WindowsAtomicFile.WriteAsync(path, bytes).GetAwaiter().GetResult();
     }
 }

@@ -1,3 +1,5 @@
+using static TheOrder.Application.BangumiRelationsService;
+
 namespace TheOrder.Application;
 
 // A public subject-scoped wiki directory. Type and Sort are source facts, not a
@@ -35,12 +37,9 @@ public sealed class BangumiEpisodesService(IBangumiEpisodesProvider provider,
         && page.Episodes.Length <= Math.Max(0, page.Total - offset)
         && (page.Total <= offset || page.Episodes.Length > 0)
         && page.Episodes.All(x => x is not null && x.Id > 0 && x.SubjectId == id && x.Type is >= 0 and <= 6
-            && x.Sort is >= 0 and <= MaximumTotal && Text(x.Title, 2000) && Text(x.OriginalTitle, 2000)
-            && (x.AirDate is null || Text(x.AirDate, 100, false)) && Text(x.Duration, 200) && Text(x.Summary, 32768, multiline: true))
+            && x.Sort is >= 0 and <= MaximumTotal && ValidText(x.Title, 2000) && ValidText(x.OriginalTitle, 2000)
+            && (x.AirDate is null || ValidText(x.AirDate, 100, false)) && ValidText(x.Duration, 200) && ValidText(x.Summary, 32768, multiline: true))
         && page.Episodes.Select(x => x.Id).Distinct().Count() == page.Episodes.Length;
-    private static bool Text(string? value, int limit, bool empty = true, bool multiline = false) =>
-        value is not null && value.Length <= limit && (empty || !string.IsNullOrWhiteSpace(value))
-        && !value.Any(c => char.IsControl(c) && !(multiline && c is '\n' or '\r' or '\t'));
 
     public async Task<BangumiEpisodesResult> LoadAsync(string subjectId, int offset, bool refresh, CancellationToken cancellation)
     {

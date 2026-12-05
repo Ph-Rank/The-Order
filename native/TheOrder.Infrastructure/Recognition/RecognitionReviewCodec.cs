@@ -9,14 +9,7 @@ namespace TheOrder.Infrastructure.Recognition;
 public sealed class RecognitionReviewCodec(int admissionEntries = 10000, int admissionBytes = 16 * 1024 * 1024, int retainedHistory = 256) : IRecognitionReviewCodec
 {
     private const int MaximumBytes = 16 * 1024 * 1024;
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { MaxDepth = 32, Converters = { new Utf16() } };
-    private sealed class Utf16 : System.Text.Json.Serialization.JsonConverter<string>
-    {
-        private readonly Legacy.LegacyLibraryCodec.Utf16Writer writer = new();
-        public override string Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-        { using var value = JsonDocument.ParseValue(ref reader); return Legacy.LegacyJson.String(value.RootElement); }
-        public override void Write(Utf8JsonWriter json, string value, JsonSerializerOptions options) => writer.Write(json, value, options);
-    }
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { MaxDepth = 32, Converters = { Legacy.LegacyJson.Utf16 } };
     private sealed record Envelope(int Version, ImmutableArray<RecognitionReview> Reviews);
     private sealed class BoundedBuffer : MemoryStream
     {

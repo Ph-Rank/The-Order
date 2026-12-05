@@ -38,8 +38,10 @@ public sealed class InstallationDraft : ObservableState
         LocaleEmulator = ScalingTool = ""; localeMode = magpieMode = muteMode = 0;
         NotifyAuxiliaries(); Changed(nameof(LegacyToolsNotice));
     }
-    private void NotifyAuxiliaries()
-    { foreach (var name in new[] { nameof(LocaleMode), nameof(MagpieMode), nameof(MuteMode), nameof(UsesGlobal), nameof(HelpersSummary) }) Changed(name); }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] AuxiliaryProperties = NotificationGroup(
+        nameof(LocaleMode), nameof(MagpieMode), nameof(MuteMode), nameof(UsesGlobal), nameof(HelpersSummary));
+
+    private void NotifyAuxiliaries() => NotifyGroup(AuxiliaryProperties);
     public string Id { get; }
     public string Folder { get => folder; set { folder = value; Changed(); } }
     public string Executable { get => executable; set { executable = value; Changed(); } }

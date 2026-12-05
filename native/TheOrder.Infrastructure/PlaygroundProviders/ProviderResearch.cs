@@ -36,25 +36,18 @@ internal sealed partial class NativePlaygroundProvider
                 [new("user", request.Query)])
             { Phase = PlaygroundPhase.PublicResearch, ReasoningEffort = request.ReasoningEffort, ChatGptAccountId = request.ChatGptAccountId,
                 MaximumOutputTokens = Math.Clamp(request.MaximumOutputTokens, 64, 65536), MaximumToolCalls = request.MaximumSearches };
-            var items = InitialItems(input); var body = BuildRequest(input, items, false, research: true);
+            var body = BuildRequest(input, stream: false, out _);
             // Submit this public query without an optional hosted-tool call cap.
             // Server-side search totals are only known when the provider reports
             // them. No cross-provider fallback or automatic paid POST retry.
             using var response = await RequestAsync(endpoint, GenerationPath, HttpMethod.Post, body, cancellation, request.ChatGptAccountId).ConfigureAwait(false);
             var round = new ProviderRound(this, input);
-            if (Kind == PlaygroundProviderKind.ChatGPT)
-            {
-                await foreach (var packet in ReadResponseSseAsync(response, cancellation).ConfigureAwait(false))
-                { if (packet.Data == "[DONE]") continue;
-                    var json = JsonNode.Parse(packet.Data, documentOptions: new() { MaxDepth = 48 }) ?? throw Invalid();
-                    foreach (var ignored in round.Apply(json)) { }
-                    if (round.Terminal) break; }
-            }
-            else { var json = await ReadJsonAsync(response, cancellation).ConfigureAwait(false); foreach (var ignored in round.Final(json)) { } }
+            // Research consumes the same validated events, publishing only the completed sources.
+            await foreach (var _ in ReadRoundAsync(response, round, stream: Kind == PlaygroundProviderKind.ChatGPT, cancellation).ConfigureAwait(false)) { }
             if (round.Failure is { } failure) throw new PlaygroundProviderException(failure);
             if (Kind == PlaygroundProviderKind.ChatGPT && !round.Terminal)
                 throw ChatGptStreamFailure(response, "回复流提前结束");
-            if (!round.Terminal || round.StopReason is "max_tokens" or "pause_turn") throw Invalid("公开检索回复未完整结束；没有将其标记为已核实。");
+            if (!round.Terminal || round.Truncated || round.StopReason == "pause_turn") throw Invalid("公开检索回复未完整结束；没有将其标记为已核实。");
             if (!round.HostedSearch) throw new PlaygroundProviderException(new(PlaygroundFailureKind.Unsupported, "服务商没有执行实际搜索；未将模型自身回答冒充联网结果。"));
             if (!round.ToolCalls().IsEmpty) throw Invalid("公开检索不允许调用本地工具。");
             return new(round.Text, round.Sources(), round.Usage)

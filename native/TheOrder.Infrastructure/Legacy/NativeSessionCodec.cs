@@ -29,14 +29,7 @@ internal static class NativeSessionCodec
         });
         return new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, RespectRequiredConstructorParameters = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, TypeInfoResolver = resolver,
-            Converters = { new JsonStringEnumConverter(allowIntegerValues: false), new CompatibleString() } };
-    }
-    private sealed class CompatibleString : JsonConverter<string>
-    {
-        private readonly LegacyLibraryCodec.Utf16Writer writer = new();
-        public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        { using var document = JsonDocument.ParseValue(ref reader); return LegacyJson.String(document.RootElement); }
-        public override void Write(Utf8JsonWriter output, string value, JsonSerializerOptions options) => writer.Write(output, value, options);
+            Converters = { new JsonStringEnumConverter(allowIntegerValues: false), LegacyJson.Utf16 } };
     }
     private static readonly HashSet<string> Fields = ["version", "gameId", "installationId", "startedAtUtc", "createdObservedAtUtc", "endedAtUtc",
         "accountingCutoffAtUtc", "accumulated100ns", "lifecycle", "reason", "userPaused", "revision", "writerOwner", "recovery", "recoveryToken", "awaitingRecordingMinimum"];

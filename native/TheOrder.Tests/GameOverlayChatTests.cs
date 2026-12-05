@@ -219,6 +219,52 @@ public sealed partial class PlaygroundCoreTests
     }
 
     [Theory]
+    [InlineData("recent_play", "{}", "unknown")]
+    [InlineData("rank_playtime", "{}", "unknown")]
+    [InlineData("play_history", "{\"from\":\"invalid\",\"to\":\"invalid\"}", "invalid_arguments")]
+    public async Task FailedPlayDataLookupLeavesScreenshotQuoteSearchAvailable(string tool, string arguments, string status)
+    {
+        await using var r = new Rig(new Provider { ImageInputSupported = true }) { Library = null };
+        var id = await r.Ready(new(Library: true));
+        await r.Service.UpdateConversationAsync(id, r.Service.Snapshot.Conversations.Single().Options with { Search = PlaygroundSearchMode.Smart });
+        const string phrase = "篱笆旁边的白色花朵";
+        r.Provider.Reply = request =>
+        {
+            var call = r.Provider.Requests.Count switch
+            {
+                1 => new PlaygroundToolCall("play", tool, arguments),
+                2 => new PlaygroundToolCall("frame", "search_game_quote", JsonSerializer.Serialize(new { quote = phrase })),
+                _ => null
+            };
+            if (call is null) return Answer("已核实");
+            return [new(PlaygroundProviderEventKind.Continuation) { Continuation = new(request.Binding, "round-" + call.Id) },
+                new(PlaygroundProviderEventKind.ToolCall) { ToolCall = call }, new(PlaygroundProviderEventKind.Completed) { StopReason = "tool_calls" }];
+        };
+        await r.Service.SendAsync(id, "查这句话的出处", [Pixel() with { IsGameFrame = true }]);
+        Assert.Contains(status, Assert.Single(r.Provider.Requests[1].ToolResults).Text);
+        Assert.Contains(phrase, Assert.Single(r.Provider.Searches).Query);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuoteSearchInMixedConversationNeedsThePlayersExactQuotation(bool quoted)
+    {
+        await using var r = new Rig(new Provider { ImageInputSupported = true }); var id = await r.Ready();
+        const string phrase = "篱笆旁边的白色花朵";
+        await r.Service.SendAsync(id, phrase);
+        await r.Service.UpdateConversationAsync(id, r.Service.Snapshot.Conversations.Single().Options with { Search = PlaygroundSearchMode.Smart });
+        r.Provider.Reply = request => ToolAnswer(request, "search_game_quote", new { quote = phrase }, "已处理");
+        await r.Service.SendAsync(id, quoted ? $"查「{phrase}」的出处" : "查这句话的出处", [Pixel() with { IsGameFrame = true }]);
+        if (quoted) Assert.Contains(phrase, Assert.Single(r.Provider.Searches).Query);
+        else
+        {
+            Assert.Empty(r.Provider.Searches);
+            Assert.Contains(r.Provider.Requests.Last().ToolResults, x => x.Text.Contains("permission_denied", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

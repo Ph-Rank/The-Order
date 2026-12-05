@@ -9,8 +9,9 @@ internal static class ReinaArchive
 {
     internal static ImportDataset Read(InterchangeArchive archive, string member, string digest, CancellationToken token)
     {
-        if (archive.Has(member + "-wal") || archive.Has(member + "-shm")) throw new InvalidDataException("SQLITE_LIVE_COPY_IS_NOT_A_CONSISTENT_BACKUP");
-        using var temp = new InterchangeTemp(); var path = temp.Write(archive.Read(member, 64 * 1024 * 1024));
+        if (archive.Has(member + "-wal") || archive.Has(member + "-shm") || HasPendingJournal(archive, member))
+            throw new InvalidDataException("SQLITE_LIVE_COPY_IS_NOT_A_CONSISTENT_BACKUP");
+        using var temp = new InterchangeTemp(); var path = temp.Extract(archive, member, "snapshot.db", token);
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
         try
         {
@@ -82,6 +83,16 @@ internal static class ReinaArchive
             }, token);
         }
         catch (SqliteException e) { token.ThrowIfCancellationRequested(); throw new InvalidDataException("REINA_DATABASE_INVALID", e); }
+    }
+    private static bool HasPendingJournal(InterchangeArchive archive, string member)
+    {
+        if (!archive.Entries.TryGetValue(member + "-journal", out var entry)) return false;
+        // TRUNCATE leaves an empty journal; PERSIST invalidates its 28-byte header.
+        // Only the database is copied, so SQLite cannot recover a pending transaction for us.
+        using var input = entry.Open();
+        Span<byte> header = stackalloc byte[28];
+        int count = input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        return count != 0 && (count != header.Length || header.ContainsAnyExcept((byte)0));
     }
     private static string First(JsonElement element, params string[] keys) => keys.Select(k => element.At(k).Str()).FirstOrDefault(s => s.Length > 0) ?? "";
     private static JsonElement Object(JsonElement value) => value.ValueKind == JsonValueKind.String && value.Str(1024 * 1024).Length > 0 ? ImportJson.Parse(value.Str(1024 * 1024)) : value.ValueKind == JsonValueKind.String ? default : value;

@@ -115,11 +115,6 @@ public interface IAniListProvider
     Task<AniListMedia> ResolveAsync(AniListReference reference, CancellationToken cancellation);
     Task<AniListDetails> FetchAsync(int id, AniListMediaKind kind, int peoplePage, CancellationToken cancellation);
 }
-public interface IAniListCache
-{
-    Task<AniListCacheValue?> ReadAsync(string key, CancellationToken cancellation);
-    Task WriteAsync(AniListCacheValue value, CancellationToken cancellation);
-}
 public interface IAniListReader
 {
     Task<AniListMatch> MatchAsync(AniListSource source, string? query, bool refresh, CancellationToken cancellation);

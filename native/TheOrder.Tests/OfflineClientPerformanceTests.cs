@@ -21,6 +21,102 @@ public sealed class OfflineClientPerformanceTests(ITestOutputHelper output)
         new LibraryEntry($"g-{i:D5}", $"合成作品 {i:D5}", false, null, [], null, i % 2 == 0 ? "playing" : "planned", i % 11,
             i % 3 == 0, [$"分类 {i % 9}"], [$"标签 {i % 13}"], "合成笔记", i * 60, 0, [], Clock, null, null, null, new(false, null)))], Clock);
 
+    [Fact]
+    public async Task FullOrderWithLinguisticallyEqualIdsDoesNotChangeFilteredTieOrder()
+    {
+        // All IDs are different on disk yet tied by the production en-US comparer.
+        var entries = Codec.Decode(Library(48)).Select((entry, i) => entry with
+        {
+            Id = "tie" + new string('\u00AD', i + 1), Name = "相同标题", Favorite = i % 2 == 0
+        }).ToImmutableArray();
+        var text = new LegacyClientTextRules();
+        Assert.All(entries, e => Assert.Equal(0, text.CompareIds(entries[0].Id, e.Id)));
+        using var profile = new TransactionProfile(Codec.Encode(entries, Clock));
+        await using var client = new OfflineLibraryClient(new IsolatedLibraryFactory(Codec, new(profile.Root)), text);
+        Assert.Equal(ClientOutcome.Success, (await client.LoadAsync(default)).Outcome);
+        var filter = new LibraryQuery(Sort: "name", Favorites: true);
+        var filteredFirst = (await client.QueryAsync(filter, default)).Items.Select(i => i.Id).ToArray();
+        var full = (await client.QueryAsync(filter with { Favorites = false }, default)).Items;
+        // This fixture distinguishes the unstable result of these two actual sorts.
+        Assert.False(filteredFirst.SequenceEqual(full.Where(i => i.Favorite).Select(i => i.Id)));
+        Assert.Equal(filteredFirst, (await client.QueryAsync(filter, default)).Items.Select(i => i.Id));
+        Assert.True((await client.BatchAsync([entries[0].Id], new BulkPersonalPatch
+            { Favorite = new(true, false) }, default)).IsCommitted);
+        Assert.DoesNotContain((await client.QueryAsync(filter, default)).Items, i => i.Id == entries[0].Id);
+    }
+
+    [Fact]
+    public async Task SubstringTermsCannotCrossFieldBoundariesEvenWithCustomTextRules()
+    {
+        var original = Codec.Decode(Library(1))[0];
+        ImmutableArray<LibraryEntry> games =
+        [
+            original with { Id = "separate", Name = "left", Categories = ["right"] },
+            original with { Id = "one", Name = "left!right", Categories = [] }
+        ];
+        using var profile = new TransactionProfile(Codec.Encode(games, Clock));
+        await using var client = new OfflineLibraryClient(new IsolatedLibraryFactory(Codec, new(profile.Root)), new LiteralTextRules());
+        Assert.Equal(ClientOutcome.Success, (await client.LoadAsync(default)).Outcome);
+        Assert.Empty((await client.QueryAsync(new("leftright"), default)).Items);
+        Assert.Empty((await client.QueryAsync(new("left\0\0\0right"), default)).Items);
+        Assert.Equal("one", Assert.Single((await client.QueryAsync(new("left\0right"), default)).Items).Id);
+        Assert.Equal(2, (await client.QueryAsync(new("right"), default)).Items.Length);
+    }
+    private sealed class LiteralTextRules : IClientTextRules
+    {
+        public string NormalizeSearch(string value) => value.Replace('!', '\0');
+        public ImmutableArray<string> QueryTerms(string value) => [value];
+        public ImmutableArray<string> SplitLabels(string value) => [value];
+        public int CompareNames(string a, string b) => string.CompareOrdinal(a, b);
+        public int CompareIds(string a, string b) => string.CompareOrdinal(a, b);
+    }
+
+    [Fact]
+    public async Task RepeatedQueriesPreserveOrderingAcrossInterleavedFiltersAndSorts()
+    {
+        bool measure = Environment.GetEnvironmentVariable("THE_ORDER_QUERY_REPLAY") == "1";
+        int size = measure ? 10000 : 72;
+        var codec = new NativeLibraryCodec();
+        using var profile = new TransactionProfile(codec.Encode(Performance.Program.Dataset(size), Clock));
+        await using var client = new OfflineLibraryClient(new IsolatedLibraryFactory(codec, new(profile.Root)), new LegacyClientTextRules());
+        Assert.Equal(ClientOutcome.Success, (await client.LoadAsync(default)).Outcome);
+        long beforeIndex = measure ? GC.GetTotalMemory(true) : 0;
+        long beforeAllocation = measure ? GC.GetTotalAllocatedBytes(true) : 0;
+        var watch = Stopwatch.StartNew();
+        Assert.Equal(size, (await client.QueryAsync(new(), default)).Items.Length);
+        var firstMs = watch.Elapsed.TotalMilliseconds;
+        long indexAllocation = measure ? GC.GetTotalAllocatedBytes(true) - beforeAllocation : 0;
+        long indexRetained = measure ? GC.GetTotalMemory(true) - beforeIndex : 0;
+        var queries = Performance.Program.Queries()
+            .Where(q => q.Name is "exact-title" or "prefix" or "alias" or "no-match" or "common" or "sort-added" or "sort-rating" or "favorite").ToArray();
+        var expected = new Dictionary<string, string[]>();
+        var samples = queries.ToDictionary(q => q.Name, _ => new List<double>());
+        int warmups = measure ? 25 : 1;
+        for (int round = 0; round < warmups + (measure ? 41 : 2); round++)
+        {
+            for (int i = 0; i < queries.Length; i++)
+            {
+                var (name, query) = queries[(i + round) % queries.Length];
+                watch.Restart();
+                var result = await client.QueryAsync(query, default);
+                var duration = watch.Elapsed.TotalMilliseconds;
+                if (round == 0) expected[name] = result.Items.Select(x => x.Id).ToArray();
+                else if (round == warmups) Assert.Equal(expected[name], result.Items.Select(x => x.Id));
+                if (round >= warmups) samples[name].Add(duration);
+            }
+        }
+        if (measure)
+        {
+            long beforeRemainingOrders = GC.GetTotalMemory(true);
+            foreach (var sort in new[] { "name", "recent", "playtime" })
+                Assert.Equal(size, (await client.QueryAsync(new(Sort: sort), default)).Items.Length);
+            long remainingOrdersRetained = GC.GetTotalMemory(true) - beforeRemainingOrders;
+            var digests = expected.ToDictionary(x => x.Key, x => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(string.Join("\n", x.Value)))));
+            output.WriteLine(JsonSerializer.Serialize(new { size, firstMs, indexAllocation, indexRetained, remainingOrdersRetained, digests, milliseconds = samples }));
+        }
+    }
+
     // These are Application timings, not XAML first-paint, scrolling or visual virtualization evidence.
     [Theory, Trait("Category", "Performance")]
     [InlineData(1000)]

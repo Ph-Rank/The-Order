@@ -126,7 +126,6 @@ public sealed partial class StatisticsPage : Page, IDisposable
     }
 
     public Task RefreshAsync(bool force = false) => disposed ? Task.CompletedTask : ViewModel.RefreshAsync(snapshot(), force);
-    public async Task ScopeAsync(string? id) { await RefreshAsync(); await ViewModel.SelectGameAsync(id); }
 
     private void OnState(object? sender, PropertyChangedEventArgs args)
     {

@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable><IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TheOrder.WinUI/PerformanceWeakObservation.cs" Link="Diagnostics/PerformanceWeakObservation.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0"><PrivateAssets>all</PrivateAssets></PackageReference>
@@ -19,6 +20,8 @@
     <ProjectReference Include="../TheOrder.ProfileProbe/TheOrder.ProfileProbe.csproj" ReferenceOutputAssembly="false" />
     <None Include="../fixtures/**" Exclude="../fixtures/CaptureRepro/bin/**;../fixtures/CaptureRepro/obj/**;../fixtures/ImageBindingRepro/bin/**;../fixtures/ImageBindingRepro/obj/**;../fixtures/UiExperienceProfile/bin/**;../fixtures/UiExperienceProfile/obj/**" Link="fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../data/ppocrv3-text-detector.onnx" Link="data/ppocrv3-text-detector.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../TheOrder.MigrationTool/MigrationReport.cs" Link="Fixtures/MigrationReport.cs" />
+    <Compile Include="../TheOrder.RecognitionLab/ReviewSafeRanking.cs" Link="Fixtures/ReviewSafeRanking.cs" />
       <Compile Include="../TheOrder.WinUI/Materials/MaterialResources.cs" Link="Materials/MaterialResources.cs" />
       <Compile Include="../TheOrder.WinUI/Materials/MaterialTreeProbe.cs" Link="Materials/MaterialTreeProbe.cs" />
       <Compile Include="../TheOrder.WinUI/Materials/WindowBackdropState.cs" Link="Materials/WindowBackdropState.cs" />

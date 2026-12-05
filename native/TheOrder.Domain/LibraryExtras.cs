@@ -4,7 +4,16 @@ using System.Text.RegularExpressions;
 
 namespace TheOrder.Domain;
 
-public sealed record ManualPlaytime(string Id, string Date, long Seconds, string Note, string CreatedAt, bool Undone = false);
+public sealed record ManualPlaytime(string Id, string Date, long Seconds, string Note, string CreatedAt, bool Undone = false)
+{
+    public static long SumActive(ImmutableArray<ManualPlaytime> records)
+    {
+        long sum = 0;
+        foreach (var record in records)
+            if (!record.Undone) sum = checked(sum + record.Seconds);
+        return sum;
+    }
+}
 public enum LaunchOverride { Inherit, Enabled, Disabled }
 public sealed record LaunchAuxiliaries(LaunchOverride LocaleEmulator = LaunchOverride.Inherit,
     LaunchOverride Magpie = LaunchOverride.Inherit, LaunchOverride BackgroundMute = LaunchOverride.Inherit);
@@ -40,6 +49,8 @@ public static class LibraryExtras
     public static void Validate(LibraryEntry entry)
     {
         MigrationLineage.Validate(entry.MigrationOrigins);
+        if (entry.RatingAspects is { } aspects && (!aspects.IsValid || entry.PersonalRating != aspects.Average))
+            throw new InvalidDataException("八维评分须为 1 至 10 的整数，且总分须与八项均分一致。");
         if (entry.CollectionBindings is { } bindings
             && (bindings == new CollectionBindings()
                 || bindings.Vndb is { } vn && !Regex.IsMatch(vn, @"\Av[1-9][0-9]{0,9}\z")

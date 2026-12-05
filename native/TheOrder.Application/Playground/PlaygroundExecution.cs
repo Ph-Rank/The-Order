@@ -37,6 +37,7 @@ public sealed partial class PlaygroundService
         public PlaygroundCostEstimate? Cost { get; set; }
         public LibrarySnapshot? LibrarySnapshot { get; set; }
         public bool LibraryCaptured { get; set; }
+        public bool IncludesPlayData { get; set; }
         public string? PlaytimeRankingStamp { get; set; }
         public PlaygroundRetention Retention { get; set; }
         public string? Suggestions { get; set; }
@@ -78,7 +79,7 @@ public sealed partial class PlaygroundService
         if (question.Attachments.Any(a => a.IsGameFrame)) throw new InvalidOperationException("游戏画面未保存；请在游戏内重新发送，以读取当前画面。");
         if (Suppressed(Snapshot, question)) throw new InvalidOperationException("原问题包含已遗忘的内容，请重新表达后再发送。");
         var bound = question.Sources.Where(x => x.WorkKey is not null).Select(x => x.WorkKey).ToArray();
-        if (bound.Length != 0 && (!Snapshot.Settings.Permissions.Library || bound.Any(key => library()?.Entries.Any(e => WorkKeyFor(e) == key) != true)))
+        if (bound.Length != 0 && (!Snapshot.Settings.Permissions.Library || bound.Any(key => FindWork(library(), key!) is null)))
             throw new InvalidOperationException("原问题引用的作品关联已变化或无法核对，请重新核对后发送。");
         return Send(conversationId, question.Text, question.Attachments, question.Id, cancellation);
     }
@@ -189,8 +190,13 @@ public sealed partial class PlaygroundService
         run.GameTitle = ResolveGameTitle(run);
         PreparePublicQuestion(run);
         await PrepareContext(run).ConfigureAwait(false);
-        var messages = DiscussionMessages(run, capability.ImageInput); var tools = capability.Tools ? Definitions(run) : [];
+        var tools = capability.Tools ? Definitions(run) : [];
+        var messages = DiscussionMessages(run, capability.ImageInput, Instructions(run).Length + ToolDefinitionCharacters(tools));
         RegisterAdmittedWebSources(run);
+        // A later public tool can make the whole turn display-only. Checkpoint
+        // only turns whose permitted tools cannot introduce restricted output.
+        int nextDraftLength = run.Conversation.Temporary || tools.Any(t => t.Name is PublicSearchTool or GameQuoteTool or PublicFetchTool)
+            ? int.MaxValue : 8192;
         var results = ImmutableArray<PlaygroundWireMessage>.Empty;
         while (true)
         {
@@ -221,8 +227,20 @@ public sealed partial class PlaygroundService
                                 throw new PlaygroundProviderException(new(PlaygroundFailureKind.Unsupported, "回复超出本轮输出上限，已停止，未自动重试。"));
                             run.Text.Append(delta);
                             long now = Stopwatch.GetTimestamp();
-                            if (run.LastTextPreview == 0 || Stopwatch.GetElapsedTime(run.LastTextPreview, now).TotalMilliseconds >= 80)
+                            bool saveDraft = run.Text.Length >= nextDraftLength && run.Retention == PlaygroundRetention.Portable;
+                            if (saveDraft || run.LastTextPreview == 0 || Stopwatch.GetElapsedTime(run.LastTextPreview, now).TotalMilliseconds >= 80)
                             { run.LastTextPreview = now; Preview(run); }
+                            if (saveDraft)
+                            {
+                                // Keep the Generating marker. Recovery must never promote a prefix to a complete answer.
+                                nextDraftLength = checked(run.Text.Length * 2);
+                                try { await Mutate(s => { EnsureCurrent(run); return s; }, run.Cancel.Token, finalAdmission: run).ConfigureAwait(false); }
+                                catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+                                {
+                                    nextDraftLength = int.MaxValue;
+                                    Activity(run, "本轮草稿暂时无法保存，结束时会再次保存。");
+                                }
+                            }
                         }
                         break;
                     case PlaygroundProviderEventKind.ToolCall:
@@ -255,6 +273,8 @@ public sealed partial class PlaygroundService
             finally { RecordCharge(run, options.Provider, options.Model, roundUsage, chargedAt, PlaygroundChargeKind.Discussion); }
             EnsureCurrent(run);
             if (!completed) throw new PlaygroundProviderException(new(PlaygroundFailureKind.InvalidResponse, "回复连接异常结束，未当成完整回复。"));
+            if (stopReason == "model_context_window_exceeded")
+            { await Finish(run, PlaygroundMessageStatus.Interrupted, "模型上下文已满，仅保留收到的部分回复。可减少上下文后重试。", false).ConfigureAwait(false); return; }
             if (stopReason is "max_tokens" or "length")
             { await Finish(run, PlaygroundMessageStatus.Interrupted, "回复达到模型输出上限，未视为完整证据；可缩小问题后手动重试。", false).ConfigureAwait(false); return; }
             if (stopReason == "refusal") throw new PlaygroundProviderException(new(PlaygroundFailureKind.Refused, "模型拒绝了本轮请求，未自动重试。"));
@@ -274,6 +294,9 @@ public sealed partial class PlaygroundService
             results = next.ToImmutable();
         }
     }
+    private static long ToolDefinitionCharacters(ImmutableArray<PlaygroundToolDefinition> tools)
+        => tools.Sum(t => (long)t.Name.Length + t.Description.Length + t.ParametersJson.Length);
+
     private static void CheckRequestBudget(Run run, PlaygroundProviderRequest request)
     {
         // Images are native input blocks with a separate byte/count budget;
@@ -285,7 +308,7 @@ public sealed partial class PlaygroundService
         long characters = request.Instructions.Length
             + (request.Continuation is { } continuation ? NativeEnvelopeCharacters(continuation.Data) : (request.ConversationTape is { } tape ? NativeEnvelopeCharacters(tape.Data) : 0L) + request.Messages.Sum(m => (long)m.Text.Length))
             + request.ToolResults.Sum(m => (long)m.Text.Length)
-            + request.Tools.Sum(t => (long)t.Name.Length + t.Description.Length + t.ParametersJson.Length);
+            + ToolDefinitionCharacters(request.Tools);
         if (characters > run.Settings.MaximumContextCharacters)
             throw new PlaygroundProviderException(new(PlaygroundFailureKind.Unsupported, "本轮上下文超过设定的字符预算，已停止，未继续发送模型请求。请缩小问题或提高上下文预算。"));
     }

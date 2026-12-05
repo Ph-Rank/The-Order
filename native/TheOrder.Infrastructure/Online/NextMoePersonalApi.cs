@@ -129,7 +129,8 @@ public sealed partial class NextMoePersonalApi(HttpClient client, INextMoeAccess
             if (!response.IsSuccessStatusCode)
             {
                 body.Dispose(); throw new OnlineException((int)response.StatusCode switch { 401 => OnlineFailure.LoginRequired,
-                    403 => code == "SCOPE_REQUIRED" ? OnlineFailure.ScopeRequired : OnlineFailure.Forbidden, 404 => OnlineFailure.NotFound,
+                    403 => code == "SCOPE_REQUIRED" ? OnlineFailure.ScopeRequired : OnlineFailure.Forbidden,
+                    404 when code == "NOT_FOUND" => OnlineFailure.NotFound,
                     409 or 412 => OnlineFailure.Conflict, 429 => code == "QUOTA_EXCEEDED" ? OnlineFailure.QuotaExceeded : OnlineFailure.RateLimited,
                     422 => OnlineFailure.InvalidRequest, >= 500 => OnlineFailure.Server, _ => OnlineFailure.InvalidResponse });
             }

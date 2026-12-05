@@ -323,11 +323,13 @@ public sealed partial class MainWindow
             : collectionSyncPreview;
 
     private async Task ShowCollectionProblemsAsync(CollectionSite site, IReadOnlyList<CollectionProblem> problems,
-        OfflineLibraryClient library, IBangumiCollectionWriter bangumiWriter, INextMoeCollectionWriter nextMoeWriter)
+        OfflineLibraryClient library, IBangumiCollectionWriter bangumiWriter, INextMoeCollectionWriter nextMoeWriter,
+        CancellationToken consent = default)
     {
         if (problems.Count == 0 || commandsBlocked || p1Stopping || collectionSyncDialog is not null || Root.XamlRoot is not { } root) return;
         var siteName = CollectionUpdate.SiteName(site);
-        using var scope = CancellationTokenSource.CreateLinkedTokenSource(CollectionSyncToken());
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(CollectionSyncToken(), consent);
+        scope.Token.ThrowIfCancellationRequested();
         var cancellation = scope.Token;
         var list = new ListView
         {
@@ -375,7 +377,7 @@ public sealed partial class MainWindow
         {
             XamlRoot = root,
             RequestedTheme = Root.ActualTheme,
-            Title = $"{siteName}同步 · 未完成作品",
+            Title = consent.CanBeCanceled ? $"{siteName}个人库 · 核对关联" : $"{siteName}同步 · 未完成作品",
             Content = scroll,
             PrimaryButtonText = "确认绑定",
             CloseButtonText = "关闭",
@@ -536,6 +538,7 @@ public sealed partial class MainWindow
         list.SelectedIndex = 0;
         dialog.Opened += (_, _) => { identifier.Focus(FocusState.Programmatic); identifier.SelectAll(); };
         collectionSyncDialog = dialog;
+        using var revoked = consent.Register(() => DispatcherQueue.TryEnqueue(() => { if (collectionSyncDialog == dialog) dialog.Hide(); }));
         try { await dialog.ShowInShellAsync(); }
         finally
         {

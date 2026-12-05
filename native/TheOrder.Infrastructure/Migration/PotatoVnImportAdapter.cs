@@ -14,37 +14,43 @@ public sealed class PotatoVnImportAdapter(TimeZoneInfo? sourceTimeZone = null) :
     public string Manager => "potatovn";
     public const int MaximumJsonBytes = 32 * 1024 * 1024;
     public const long MaximumArchiveBytes = 512L * 1024 * 1024;
-    public async Task<ImportDataset> ReadAsync(Stream source, string documentDigest, CancellationToken cancellation = default)
+    public Task<ImportDataset> ReadAsync(Stream source, string documentDigest, CancellationToken cancellation = default)
+        => ReadAsync(source, null, documentDigest, cancellation);
+    internal Task<ImportDataset> ReadArchiveAsync(InterchangeArchive archive, string documentDigest, CancellationToken cancellation)
+        => ReadAsync(null, archive, documentDigest, cancellation);
+
+    private async Task<ImportDataset> ReadAsync(Stream? source, InterchangeArchive? indexed, string documentDigest, CancellationToken cancellation)
     {
-        if (!source.CanSeek || source.Length > MaximumArchiveBytes || !MigrationLineage.Digest(documentDigest)) throw new InvalidDataException("SOURCE_SIZE_OR_STREAM_UNSUPPORTED");
         var data = new Dictionary<string, JsonDocument>(StringComparer.Ordinal);
+        ZipArchive? ownedZip = null;
         try
         {
-            var signature = new byte[4]; var length = await source.ReadAtLeastAsync(signature, 4, false, cancellation); source.Position = 0;
-            var archive = length == 4 && signature[0] == 'P' && signature[1] == 'K';
-            if (length == 4 && signature[0] == 'P' && signature[1] == 'K')
+            IEnumerable<KeyValuePair<string, ZipArchiveEntry>>? members = indexed?.Entries;
+            if (source is not null)
             {
-                CheckDirectory(source); source.Position = 0;
-                using var zip = new ZipArchive(source, ZipArchiveMode.Read, true);
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); long expanded = 0;
-                foreach (var entry in zip.Entries)
+                if (!source.CanSeek || source.Length > MaximumArchiveBytes || !MigrationLineage.Digest(documentDigest)) throw new InvalidDataException("SOURCE_SIZE_OR_STREAM_UNSUPPORTED");
+                var signature = new byte[4];
+                int length = await source.ReadAtLeastAsync(signature, 4, false, cancellation);
+                source.Position = 0;
+                if (length == 4 && signature[0] == 'P' && signature[1] == 'K')
+                {
+                    ownedZip = InterchangeArchive.OpenZip(source);
+                    members = StandaloneMembers(ownedZip, cancellation);
+                }
+                else data.Add("data.galgames.json", await Json(source, cancellation));
+            }
+            if (members is not null)
+                foreach (var (name, entry) in members)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    var name = entry.FullName.Replace('\\', '/');
-                    if (name.Length > 1000 || name.StartsWith('/') || name.Contains(':') || name.Split('/').Any(p => p is "." or "..")
-                        || name.Any(char.IsControl) || !names.Add(name) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000)
-                        throw new InvalidDataException("UNSAFE_OR_DUPLICATE_ARCHIVE_PATH");
-                    expanded = checked(expanded + entry.Length);
-                    if (expanded > 2L * 1024 * 1024 * 1024 || entry.Length > 1024L * 1024 * 1024) throw new InvalidDataException("ARCHIVE_EXPANSION_LIMIT");
                     if (name is not ("data.galgames.json" or "data.categoryGroups.json" or "data.galgameSources.json" or "data.dataStatus.json")) continue;
                     if (entry.Length > MaximumJsonBytes || entry.Length > 1024 * Math.Max(1, entry.CompressedLength)) throw new InvalidDataException("METADATA_EXPANSION_LIMIT");
-                    await using var input = entry.Open(); data.Add(name, await Json(input, cancellation));
+                    await using var input = entry.Open();
+                    data.Add(name, await Json(input, cancellation));
                 }
-            }
-            else data.Add("data.galgames.json", await Json(source, cancellation));
             if (!data.TryGetValue("data.galgames.json", out var games) || games.RootElement.ValueKind != JsonValueKind.Array
                 || games.RootElement.GetArrayLength() > ImportModel.MaximumGames) throw new InvalidDataException("POTATOVN_EXPORT_LAYOUT_UNSUPPORTED");
-            if (!archive && games.RootElement.GetArrayLength() == 0) throw new InvalidDataException("EMPTY_JSON_REQUIRES_EXPORT_CONTAINER");
+            if (members is null && games.RootElement.GetArrayLength() == 0) throw new InvalidDataException("EMPTY_JSON_REQUIRES_EXPORT_CONTAINER");
             if (games.RootElement.GetArrayLength() > 0 && !games.RootElement.EnumerateArray().Any(g => g.ValueKind == JsonValueKind.Object && g.TryGetProperty("Name", out _) && g.TryGetProperty("Ids", out _) && g.TryGetProperty("TotalPlayTime", out _)))
                 throw new InvalidDataException("POTATOVN_EXPORT_LAYOUT_UNSUPPORTED");
             if (data.TryGetValue("data.dataStatus.json", out var status))
@@ -71,7 +77,17 @@ public sealed class PotatoVnImportAdapter(TimeZoneInfo? sourceTimeZone = null) :
             ImportModel.Validate(result); return result;
         }
         catch (JsonException ex) { throw new InvalidDataException("SOURCE_JSON_INVALID", ex); }
-        finally { foreach (var doc in data.Values) doc.Dispose(); }
+        finally { ownedZip?.Dispose(); foreach (var doc in data.Values) doc.Dispose(); }
+    }
+    private static IEnumerable<KeyValuePair<string, ZipArchiveEntry>> StandaloneMembers(ZipArchive zip, CancellationToken cancellation)
+    {
+        var index = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        long expanded = 0;
+        foreach (var entry in zip.Entries)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            yield return new(InterchangeArchive.IndexEntry(index, entry, ref expanded, portableNames: false), entry);
+        }
     }
     private ImportGame ParseGame(JsonElement o)
     {
@@ -263,39 +279,7 @@ public sealed class PotatoVnImportAdapter(TimeZoneInfo? sourceTimeZone = null) :
         { if (buffer.Length + read > MaximumJsonBytes) throw new InvalidDataException("SOURCE_METADATA_TOO_LARGE"); await buffer.WriteAsync(bytes.AsMemory(0, read), cancellation); }
         var data = buffer.ToArray(); var start = data.AsSpan().StartsWith(new byte[] { 239, 187, 191 }) ? 3 : 0;
         var document = JsonDocument.Parse(data.AsMemory(start), new() { MaxDepth = 32 });
-        try { var nodes = 0; Check(document.RootElement, ref nodes, cancellation); return document; } catch { document.Dispose(); throw; }
+        try { var nodes = 0; ImportJson.Check(document.RootElement, ref nodes, allowUnderscoreType: true, cancellation); return document; } catch { document.Dispose(); throw; }
     }
-    private static void Check(JsonElement e, ref int nodes, CancellationToken cancellation)
-    {
-        if (++nodes % 512 == 0) cancellation.ThrowIfCancellationRequested();
-        if (nodes > 3_000_000) throw new InvalidDataException("SOURCE_NODE_LIMIT");
-        if (e.ValueKind == JsonValueKind.Object)
-        {
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var p in e.EnumerateObject())
-            {
-                if (p.Name.Length > 200 || !keys.Add(p.Name) || keys.Count > 10000 || p.Name is "$type" or "$values") throw new InvalidDataException("DUPLICATE_OR_TYPED_JSON_PROPERTY");
-                Check(p.Value, ref nodes, cancellation);
-            }
-        }
-        else if (e.ValueKind == JsonValueKind.Array)
-        { if (e.GetArrayLength() > 10000) throw new InvalidDataException("SOURCE_ARRAY_LIMIT"); foreach (var item in e.EnumerateArray()) Check(item, ref nodes, cancellation); }
-        else if (e.ValueKind == JsonValueKind.String && e.GetString()!.Length > 100000) throw new InvalidDataException("SOURCE_FIELD_TOO_LARGE");
-    }
-    internal static void CheckDirectory(Stream source)
-    {
-        var size = (int)Math.Min(source.Length, 65557); source.Position = source.Length - size; var tail = new byte[size]; source.ReadExactly(tail);
-        for (var i = size - 22; i >= 0; i--)
-        {
-            if (BitConverter.ToUInt32(tail, i) != 0x06054b50) continue;
-            if (i + 22 + BitConverter.ToUInt16(tail, i + 20) != size) continue;
-            var count = BitConverter.ToUInt16(tail, i + 10);
-            if (BitConverter.ToUInt32(tail, i + 4) != 0 || count > 30000 || count == 65535 || count != BitConverter.ToUInt16(tail, i + 8)
-                || BitConverter.ToUInt32(tail, i + 12) > 12 * 1024 * 1024
-                || (long)BitConverter.ToUInt32(tail, i + 16) + BitConverter.ToUInt32(tail, i + 12) > source.Length - size + i)
-                throw new InvalidDataException("ARCHIVE_DIRECTORY_LIMIT_OR_ZIP64_UNSUPPORTED");
-            return;
-        }
-        throw new InvalidDataException("ARCHIVE_DIRECTORY_INVALID");
-    }
+
 }

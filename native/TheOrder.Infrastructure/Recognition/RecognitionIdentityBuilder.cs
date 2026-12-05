@@ -34,7 +34,9 @@ public static class RecognitionIdentityBuilder
         var names = Names(evidence.Titles.Where(t => t.Source != "sidecar").Select(t => t.Value));
         // Script variants broaden lookup, not the actual evidence. Exact row proofs below still
         // require the original spelling; inferred references retain their title-index provenance.
-        var lookupNames = names.Concat(names.SelectMany(LocalQueryVariants.Chinese)).DistinctBy(TitleMatching.IndexKey, StringComparer.Ordinal).Take(24).ToImmutableArray();
+        var packageNames = evidence.Titles.Where(t => t.Source == "folder").Select(t => LocalQueryVariants.ReleaseFolder(t.Value))
+            .Where(p => p.HasValue).Select(p => p!.Value.Title).Distinct(StringComparer.Ordinal).Take(3).ToArray();
+        var lookupNames = names.Concat(packageNames).Concat(names.SelectMany(LocalQueryVariants.Chinese)).DistinctBy(TitleMatching.IndexKey, StringComparer.Ordinal).Take(24).ToImmutableArray();
         var matches = await index.FindAsync(lookupNames, cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
         static string IdentityOf(IndexCandidate m) => References(m.Record.References).FirstOrDefault() ?? "unknown:" + m.Row;
@@ -59,7 +61,7 @@ public static class RecognitionIdentityBuilder
             .Select(t => new TitleIndexProof(t.Value, t.Source, [.. m.Record.Names.Take(30)], References(m.Record.References)))).Take(20).ToImmutableArray();
         // Exact local titles that the index assigns to more than one identity. A catalog that only
         // returns one of them must not treat the shared title as unique proof.
-        var homonyms = evidence.Titles.Where(t => t.Source != "sidecar").Select(t =>
+        var homonyms = evidence.Titles.Where(t => t.Source != "sidecar").Concat(packageNames.Select(n => new LocalTitleEvidence(n, "folder"))).Select(t =>
         {
             var spellings = new[] { t.Value }.Concat(LocalQueryVariants.Chinese(t.Value)).Select(TitleMatching.IndexKey).ToHashSet(StringComparer.Ordinal);
             var ids = matches.Where(m => spellings.Contains(TitleMatching.IndexKey(m.ObservedTitle))).Select(IdentityOf)
@@ -75,7 +77,7 @@ public static class RecognitionIdentityBuilder
         // Spend the bounded query budget on distinct titles first, then their edition-free bases and
         // index names, and only then on spelling variants of the same title.
         var bases = primary.Take(3).Select(TitleMatching.BaseTitle).OfType<string>();
-        var queries = primary.Take(3).Concat(bases).Concat(unambiguous.SelectMany(m => m.Record.Names).Take(2))
+        var queries = primary.Take(3).Concat(packageNames).Concat(bases).Concat(unambiguous.SelectMany(m => m.Record.Names).Take(2))
             .Concat(primary.Take(3).SelectMany(LocalQueryVariants.Retrieval)).Concat(primary.Skip(3))
             .Concat(primary.SelectMany(TitleMatching.Variants)).Concat(unambiguous.SelectMany(m => m.Record.Names))
             .Where(v => TitleMatching.Compare(v, v).Score > 0).DistinctBy(v => TitleMatching.Compact(TitleMatching.Normalize(v)), StringComparer.Ordinal).Take(6).ToImmutableArray();
@@ -83,6 +85,16 @@ public static class RecognitionIdentityBuilder
         // finished. They never contribute trusted identifiers, exact bridges or observed titles.
         var similar = matches.Length >= 128 ? [] : await index.FindSimilarAsync(primary.Take(3).ToImmutableArray(), cancellation).ConfigureAwait(false);
         var localCandidates = matches.Concat(similar.Where(s => !matches.Any(m => m.Row == s.Row))).Take(128).ToImmutableArray();
-        return new(combined, localCandidates, queries, References(combined.References.Select(r => r.Value)));
+        var retrieval = References(combined.References.Select(r => r.Value));
+        // Imported manifests and user-edited launch settings can refer to a different app.
+        // Use an agreed installation ID to find a card only. It never enters ranking evidence.
+        if (!retrieval.Any(r => r.StartsWith("steam:", StringComparison.Ordinal)))
+        {
+            var installationIds = entry.Installations.Select(i => i.SteamAppId).OfType<string>()
+                .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            if (installationIds.Length == 1 && LocalEvidenceParser.NormalizeReference("steam:" + installationIds[0]) is { } hint)
+                retrieval = References(retrieval.Append(hint));
+        }
+        return new(combined, localCandidates, queries, retrieval);
     }
 }

@@ -14,6 +14,22 @@ public sealed record CachedCoverRecommendation(string? Key);
 public interface ICachedCoverRecommendationSource
 {
     Task<CachedCoverRecommendation?> ReadCoverAsync(string workId, CancellationToken cancellation);
+    Task<Dictionary<string, CachedCoverRecommendation>> ReadCoversAsync(IReadOnlyList<string> ids, CancellationToken cancellation)
+        => CollectAsync(ids, ReadCoverAsync, cancellation);
+
+    internal static async Task<Dictionary<string, CachedCoverRecommendation>> CollectAsync(IReadOnlyList<string> ids,
+        Func<string, CancellationToken, Task<CachedCoverRecommendation?>> read, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var found = new Dictionary<string, CachedCoverRecommendation>(StringComparer.Ordinal);
+        foreach (var id in ids)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (await read(id, cancellation).ConfigureAwait(false) is { } result) found[id] = result;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        return found;
+    }
 }
 
 public sealed partial class CatalogPresentationService : ICoverRecommendationSource, ICachedCoverRecommendationSource
@@ -23,7 +39,27 @@ public sealed partial class CatalogPresentationService : ICoverRecommendationSou
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
         stop.Token.ThrowIfCancellationRequested();
         if (!ValidId(workId)) return null;
-        var entry = await ReadCachedAsync(workId, stop.Token).ConfigureAwait(false);
+        return SavedCover(await ReadCachedAsync(workId, stop.Token).ConfigureAwait(false));
+    }
+
+    public async Task<Dictionary<string, CachedCoverRecommendation>> ReadCoversAsync(IReadOnlyList<string> ids, CancellationToken cancellation)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
+        var token = stop.Token; token.ThrowIfCancellationRequested();
+        if (!ids.Any(ValidId)) return [];
+        HashSet<string>? stored = null;
+        if (ids.Count > 1)
+            try { stored = await disk.FindStoredAsync(ids, token).ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or DataIsolationException) { }
+        return await ICachedCoverRecommendationSource.CollectAsync(ids, async (id, request) =>
+        {
+            if (!ValidId(id)) return null;
+            // Even a directory miss can have an in-process preparation or a failed optional disk write.
+            return SavedCover(stored is not null && !stored.Contains(id) ? Cached(id) : await ReadCachedAsync(id, request).ConfigureAwait(false));
+        }, token).ConfigureAwait(false);
+    }
+    private CachedCoverRecommendation? SavedCover(CatalogPresentationEntry? entry)
+    {
         if (entry is null || !CoverReady(entry)) return null;
         var key = registry.Register(entry.Work.CoverUrl, entry.Work.FetchedAt);
         return entry.Work.CoverUrl is not null && key is null ? null : new(key);

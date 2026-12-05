@@ -49,23 +49,11 @@ public sealed partial class IsolatedArtworkCache(NativeConfiguration configurati
         }
         finally {if(File.Exists(temporary))File.Delete(temporary);}
     },key,cancellation);
-    private async Task<T> Run<T>(Func<string,T> action,string key,CancellationToken cancellation)
+    private async Task<T> Run<T>(Func<string, T> action, string key, CancellationToken cancellation)
     {
-        if(!KeyPattern().IsMatch(key))throw new InvalidDataException("Invalid public artwork key");
-        await serial.WaitAsync(cancellation).ConfigureAwait(false);
-        try {return await Task.Run(()=>
-        {
-            var profile=NativeProfileAccess.Validate(configuration);var held=IsolatedLibraryPersistence.PinDirectoryChain(profile);
-            try
-            {
-                NativeProfileAccess.Validate(configuration);var root=Path.Combine(profile,DirectoryName);Directory.CreateDirectory(root);
-                var cacheHeld=IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try {cancellation.ThrowIfCancellationRequested();return action(root);}
-                finally {foreach(var h in cacheHeld)h.Dispose();}
-            }
-            finally {foreach(var h in held)h.Dispose();}
-        },cancellation).ConfigureAwait(false);}
-        finally {serial.Release();}
+        if (!KeyPattern().IsMatch(key)) throw new InvalidDataException("Invalid public artwork key");
+        return await NativeProfileAccess.RunCacheAsync(configuration, DirectoryName, serial,
+            (_, root) => action(root), cancellation).ConfigureAwait(false);
     }
     [GeneratedRegex("^[A-F0-9]{64}$",RegexOptions.CultureInvariant)]private static partial Regex KeyPattern();
 }

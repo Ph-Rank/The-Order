@@ -22,20 +22,20 @@ public sealed partial class DetailsPage
     {
         personalFactsRead?.Cancel();
         if (!IsLoaded || personalSync is not { Status: { Mode: NextMoeAccessMode.Account, Account: { } account } } sync
-            || ViewModel.Draft?.Source.Metadata is not { } work)
+            || ViewModel.Draft?.Source.NextMoeCollectionId is not { } workId)
         {
             ShowCloudFacts(null, "");
             return;
         }
-        var key = (work.Id, account.Id, sync.Access.AuthContext.Generation);
+        var key = (workId, account.Id, sync.Access.AuthContext.Generation);
         if (displayedCloudFacts != key) ShowCloudFacts(null, "");
         using var stop = new CancellationTokenSource(); personalFactsRead = stop;
-        bool Current() => !stop.IsCancellationRequested && IsLoaded && ViewModel.Draft?.Source.Metadata?.Id == work.Id
+        bool Current() => !stop.IsCancellationRequested && IsLoaded && ViewModel.Draft?.Source.NextMoeCollectionId == workId
             && sync.Status is { Mode: NextMoeAccessMode.Account, Account.Id: var id } && id == account.Id
             && sync.Access.AuthContext.Generation == key.Generation;
         try
         {
-            var facts = await sync.ImportedFactsAsync(work.Id, stop.Token);
+            var facts = await sync.ImportedFactsAsync(workId, stop.Token);
             if (!Current()) return;
             if (facts is null) { ShowCloudFacts(null, ""); return; }
             var values = new List<string>();

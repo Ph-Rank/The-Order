@@ -24,9 +24,7 @@ public sealed class WindowsVndbCredentialStore(NativeConfiguration configuration
         {
             _ = Read(profile, path);
             var plain = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, credential), Options);
-            byte[] encrypted;
-            try { encrypted = WindowsDataProtection.Protect(plain, true); }
-            finally { CryptographicOperations.ZeroMemory(plain); }
+            var encrypted = WindowsDataProtection.EncryptAndClear(plain);
             await WindowsAtomicFile.WriteAsync(path, encrypted, stage =>
             {
                 if (stage is PersistenceStage.BeforeTempWrite or PersistenceStage.BeforeReplace)
@@ -72,14 +70,10 @@ public sealed class WindowsVndbCredentialStore(NativeConfiguration configuration
             {
                 if (configuration.Profile is not NativeProfileStore profile) throw new CollectionSyncException(CollectionSyncFailure.Storage);
                 var root = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try
-                {
-                    profile.ValidateAccess();
-                    cancellation.ThrowIfCancellationRequested();
-                    return await action(profile, Path.Combine(root, FileName)).ConfigureAwait(false);
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess();
+                cancellation.ThrowIfCancellationRequested();
+                return await action(profile, Path.Combine(root, FileName)).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException
                 or JsonException or DataIsolationException or NativeProfileException)

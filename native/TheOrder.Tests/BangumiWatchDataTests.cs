@@ -126,6 +126,18 @@ public sealed class BangumiWatchDataTests
     {
         var value = Snapshot([Row()]); Assert.Throws<InvalidDataException>(() => new BangumiWatchDataIndex(value with { Primary = value.Primary with { Sha256 = new('0', 64) } }));
     }
+    [Fact] public async Task CorruptCachedCopyOfBundleCannotRetainItsCheckTimeOrWarning()
+    {
+        var built = Snapshot([Row(onair: [Site("bilibili", "7777")])]);
+        var provider = new FakeProvider(built);
+        var stale = built with { Primary = built.Primary with { GzipJson = [0, 1, 2, 3] },
+            CheckedAtUtc = Now, UpdateWarning = "corrupt-cache" };
+        await using var service = new BangumiWatchDataService(provider, new MemoryStore { Value = stale }, () => Now);
+        var read = await service.ReadAsync(Query(), default);
+        Assert.Single(read.Links);
+        Assert.NotEqual("corrupt-cache", read.Message);
+        Assert.True(await service.UpdateIfDueAsync(default));
+    }
     [Fact] public async Task PublicUpdateUsesPinnedJsonAndRejectsMalformedMetadataWithoutLosingTheSnapshot()
     {
         var old = Snapshot([Row(onair: [Site("bilibili", "7777")])]); var handler = new MetadataHandler("[{\"unexpected\":1}]");

@@ -104,15 +104,11 @@ public sealed partial class OnlinePage : Page, IImageHost
     }
     public void Cancel() { browser.Cancel(); discovery.Cancel(); }
     internal void InvalidateDiscoveryIfStale() => discovery.InvalidateIfStale();
-    internal void ConfigureMusic(IMusicBrainzReader music, IMusicBrainzEntityReader? entities = null) => browser.ConfigureMusic(music, entities);
-    internal void ConfigureAniList(IAniListReader reader, IWatchLinkPreferencesStore? watchPreferences = null, IBangumiWatchLinksReader? watchReader = null) => browser.ConfigureAniList(reader, watchPreferences, watchReader);
     internal void ConfigureReleases(ICatalogReleaseReader reader, Func<long> auth) => browser.ConfigureReleases(reader, auth);
-    internal void ConfigureEpisodes(IBangumiEpisodesReader reader) => browser.ConfigureEpisodes(reader);
     internal void ConfigureGameVideos(GameVideoReader reader, IMediaIdentityDecisions decisions) => browser.ConfigureGameVideos(reader, decisions);
     internal void SuspendGameVideos() => browser.SuspendGameVideos();
-    internal void ConfigureBooks(IBookBibliographyReader books, IBangumiBookRelationsReader relations) => browser.ConfigureBooks(books, relations);
-    internal void ConfigureRelatedWorks(IBangumiRelationsReader reader, IBangumiSubjectDetailsReader subjects,
-        IRelatedSemanticReader semantics, IRelatedGameIdentityReader? identities, Func<string>? accessScope = null) => browser.ConfigureRelatedWorks(reader, subjects, semantics, identities, accessScope);
+    internal void ConfigureRelatedWorks(IBangumiRelationsReader reader, RelatedMediaReaders mediaReaders,
+        IRelatedSemanticReader semantics, IRelatedGameIdentityReader? identities, Func<string>? accessScope = null) => browser.ConfigureRelatedWorks(reader, mediaReaders, semantics, identities, accessScope);
     internal void InvalidateBangumiAccess() => browser.InvalidateBangumiAccess();
     internal void DisposeRelated() => browser.DisposeRelated();
     internal void ResetBrowsing()

@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 {
     // Material choice is available in ordinary settings; Windows policy remains authoritative.
     private Views.MaterialMode materialMode = Views.MaterialMode.Standard;
-    private readonly IMaterialPreferencesStore materialPreferences;
+    private readonly IPreferenceStore<MaterialPreference> materialPreferences;
     private readonly bool controlledAdvanced;
     private Task materialWrite = Task.CompletedTask;
     private bool materialReadOnly;
@@ -92,9 +92,10 @@ public sealed partial class MainWindow
         RefreshCaptionTheme();
         if (!visualStopped && materialPolicy is { } policy) ApplyBackdrop(policy.EffectsAllowed);
     }
-    private void RefreshCaptionTheme()
+    private void RefreshCaptionTheme(bool? sampledHighContrast = null)
     {
         if (visualStopped) return;
+        bool highContrast = sampledHighContrast ?? (materialPolicy?.HighContrast == true);
         // The OS owns caption glyphs. Legacy can retain a light caption after
         // leaving a contrast theme, even while XAML has returned to Dark.
         // Let contrast themes use the system palette, then explicitly restore
@@ -103,7 +104,7 @@ public sealed partial class MainWindow
         {
             // Win10's system caption colors are OS-owned; do not assume that
             // AppWindow color customization behaves like Win11. HC is OS-owned too.
-            AppWindow.TitleBar.PreferredTheme = !windowCapabilities.CaptionTheme || materialPolicy?.HighContrast == true
+            AppWindow.TitleBar.PreferredTheme = !windowCapabilities.CaptionTheme || highContrast
                 ? TitleBarTheme.Legacy
                 : Root.ActualTheme == ElementTheme.Dark ? TitleBarTheme.Dark : TitleBarTheme.Light;
         }
@@ -112,7 +113,7 @@ public sealed partial class MainWindow
         // Light-theme check. Explicit black/light pixels avoid that copy boundary.
         var dark = Root.ActualTheme == ElementTheme.Dark;
         try {
-            if (materialPolicy?.HighContrast == true && colorSettings is not null) {
+            if (highContrast && colorSettings is not null) {
                 var foreground=colorSettings.GetColorValue(UIColorType.Foreground);
                 dark=(foreground.R*299+foreground.G*587+foreground.B*114)>=128000;
             }

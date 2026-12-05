@@ -18,7 +18,6 @@ public sealed class CatalogReleasesView : StackPanel, IDisposable
     private readonly SelectedFirstComboBox kinds = Filter("发行类型", "CatalogReleasesKind"), languages = Filter("语言", "CatalogReleasesLanguage"), platforms = Filter("平台", "CatalogReleasesPlatform");
     private readonly ScrollPageFooter next = new();
     private readonly HashSet<string> expandedRows = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Expander> rowExpanders = new(StringComparer.Ordinal);
     private CatalogReleasesViewModel? model;
     private CatalogReleaseEdition[]? shownRows, filterRows;
     private string? shownWork;
@@ -62,7 +61,8 @@ public sealed class CatalogReleasesView : StackPanel, IDisposable
     public void FilterForFixture(string? kind, string? language, string? platform) => model?.SetFilters(kind, language, platform);
     public bool ExpandRowForFixture(string releaseId)
     {
-        if (!rowExpanders.TryGetValue(releaseId, out var row)) return false;
+        var row = rows.Children.OfType<Expander>().FirstOrDefault(item => AutomationProperties.GetAutomationId(item) == "CatalogRelease-" + releaseId);
+        if (row is null) return false;
         row.IsExpanded = true; return true;
     }
     private void FilterChanged(object sender, SelectionChangedEventArgs args)
@@ -100,7 +100,7 @@ public sealed class CatalogReleasesView : StackPanel, IDisposable
             && previous.SequenceEqual(incoming.Take(previous.Length));
         var start = append ? shownRows!.Length : 0;
         shownRows = incoming;
-        if (!append) { rows.Children.Clear(); rowExpanders.Clear(); }
+        if (!append) rows.Children.Clear();
         if (model.Loaded && model.HasFilters && incoming.Length == 0)
             rows.Children.Add(Text(model.NextCursor is null ? "没有符合筛选条件的发行。" : "已载入记录中没有符合条件的发行。", 14));
         foreach (var row in incoming.Skip(start)) AddRow(row, append);
@@ -143,7 +143,7 @@ public sealed class CatalogReleasesView : StackPanel, IDisposable
         var entry = new SmoothExpander { Header = heading, Content = card, IsExpanded = expandedRows.Contains(row.Id), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         entry.Expanding += (_, _) => expandedRows.Add(row.Id); entry.Collapsed += (_, _) => expandedRows.Remove(row.Id);
         AutomationProperties.SetAutomationId(entry, "CatalogRelease-" + row.Id); AutomationProperties.SetName(entry, (row.Title ?? UiText.Get("发行标题未收录")) + "，" + string.Join("，", facts));
-        rowExpanders[row.Id] = entry; rows.Children.Add(entry);
+        rows.Children.Add(entry);
         if (reveal) InteractionMotion.RevealContent(entry, .72f);
     }
     private static void Select(SelectedFirstComboBox box, string? value) => box.SelectedOption = box.PrimaryOptions.Cast<FilterOption>().FirstOrDefault(option => option.Value == value);

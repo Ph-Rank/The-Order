@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 using TheOrder.Presentation;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 // A bounded, read-only branch of the album navigation. The album stays mounted
@@ -171,7 +173,6 @@ public sealed class MusicBrainzEntityDetailView : Grid, IDisposable
     private static string Kind(MusicBrainzEntityKind? kind) => kind switch { MusicBrainzEntityKind.Recording => "录音", MusicBrainzEntityKind.Work => "音乐作品", MusicBrainzEntityKind.Artist => "音乐人 / 团体", _ => "音乐资料" };
     private void ResetSections() { aliases.IsExpanded = evidence.IsExpanded = false; relations.IsExpanded = true; }
     private void ShowMessage(string value) { message.Text = value; message.Visibility = Visible(value.Length > 0); }
-    private static TextBlock Text(double size, string value = "") => new() { Text = value, FontSize = size, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private static HyperlinkButton Link(string value) => new() { Content = new TextBlock { Text = value, IsHitTestVisible = false }, Padding = new(0), HorizontalAlignment = HorizontalAlignment.Left };
     private static SmoothExpander Section(string title) => new() { Header = title, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;

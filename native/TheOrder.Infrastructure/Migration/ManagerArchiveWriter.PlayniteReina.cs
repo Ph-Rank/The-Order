@@ -39,7 +39,7 @@ public sealed partial class ManagerArchiveWriter
                 ["CompletionStatusId"] = Guid.Parse(Key("status:" + g.Status)),
                 ["CategoryIds"] = new BsonArray(g.Categories.Select(c => new BsonValue(Guid.Parse(Key("category:" + c))))),
                 ["TagIds"] = new BsonArray(g.Tags.Select(c => new BsonValue(Guid.Parse(Key("tag:" + c))))),
-                ["GenreIds"] = KnownGalgame(g) ? new BsonArray { Guid.Parse(Key("visual-novel-genre")) } : new BsonArray() });
+                ["GenreIds"] = g.IsKnownGalgame() ? new BsonArray { Guid.Parse(Key("visual-novel-genre")) } : new BsonArray() });
             if (!g.Sessions.IsEmpty || !g.Days.IsEmpty) notices.Add(new("history", "Playnite 原生库仅保存累计时长、次数及最近游玩；详细会话与按日记录不导出到插件。", 1));
             if (g.OriginalName.Length > 0 || !g.Aliases.IsEmpty) notices.Add(new("aliases", "Playnite 不支持独立的原名及别名字段。", 1));
         }
@@ -84,7 +84,7 @@ public sealed partial class ManagerArchiveWriter
                     id, install?.Folder, install?.Executable, custom, g.Status switch { "wish" => 1, "playing" => 2, "completed" => 3, "paused" => 4, "dropped" => 5, _ => 0 }, g.AddedAt?.ToUnixTimeSeconds());
                 foreach (var identity in g.Identities.Where(i => i.Provider is "vndb" or "bangumi" or "nextmoe"))
                     Execute("INSERT INTO game_sources (game_id,source,external_id,data) VALUES ($p0,$p1,$p2,$p3)", id,
-                        identity.Provider == "bangumi" ? "bgm" : identity.Provider, identity.Id, JsonSerializer.Serialize(new { name = g.OriginalName.Length > 0 ? g.OriginalName : g.Name, name_cn = g.Name, aliases = g.Aliases, tags = KnownGalgame(g) ? new[] { "Galgame" } : [] }));
+                        identity.Provider == "bangumi" ? "bgm" : identity.Provider, identity.Id, JsonSerializer.Serialize(new { name = g.OriginalName.Length > 0 ? g.OriginalName : g.Name, name_cn = g.Name, aliases = g.Aliases, tags = g.IsKnownGalgame() ? new[] { "Galgame" } : [] }));
                 foreach (var c in g.Categories.Concat(g.Favorite == true ? ["收藏"] : []).Distinct())
                     Execute("INSERT INTO game_collection_link (game_id,collection_id,sort_order) VALUES ($p0,$p1,0)", id, SqlId(c));
                 foreach (var s in g.Sessions.Where(s => s.Seconds >= 60))

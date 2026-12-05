@@ -20,18 +20,15 @@ public sealed class IgdbGameVideoProvider(HttpClient client, Uri? service = null
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(service!, "v1/game-videos/query")) { Content = JsonContent.Create(query, options: Options) };
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop.Token).ConfigureAwait(false);
             if ((int)response.StatusCode is >= 300 and < 400) throw new GameVideoException("invalid_response");
-            if (response.Content.Headers.ContentLength is > 262144) throw new GameVideoException("invalid_response");
-            await using var stream = await response.Content.ReadAsStreamAsync(stop.Token).ConfigureAwait(false);
-            using var data = new MemoryStream(); var buffer = new byte[8192]; int count;
-            while ((count = await stream.ReadAsync(buffer, stop.Token).ConfigureAwait(false)) > 0)
-            { if (data.Length + count > 262144) throw new GameVideoException("invalid_response"); data.Write(buffer, 0, count); }
+            var data = await HttpResponseLimits.ReadBodyAsync(response.Content, 262144,
+                static () => new GameVideoException("invalid_response"), stop.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 var code = response.StatusCode == HttpStatusCode.TooManyRequests ? "rate_limited" : "upstream";
-                try { using var error = JsonDocument.Parse(data.ToArray()); if (error.RootElement.ValueKind == JsonValueKind.Object && error.RootElement.TryGetProperty("error", out var field) && field.ValueKind == JsonValueKind.String && field.GetString() is "unconfigured" or "authentication" or "timeout" or "rate_limited") code = field.GetString()!; } catch (JsonException) { }
+                try { using var error = JsonDocument.Parse(data); if (error.RootElement.ValueKind == JsonValueKind.Object && error.RootElement.TryGetProperty("error", out var field) && field.ValueKind == JsonValueKind.String && field.GetString() is "unconfigured" or "authentication" or "timeout" or "rate_limited") code = field.GetString()!; } catch (JsonException) { }
                 throw new GameVideoException(code);
             }
-            var result = JsonSerializer.Deserialize<IgdbResult>(data.ToArray(), Options);
+            var result = JsonSerializer.Deserialize<IgdbResult>(data, Options);
             if (!GameVideos.Valid(result)) throw new GameVideoException("invalid_response");
             return result!;
         }

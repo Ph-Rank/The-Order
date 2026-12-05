@@ -7,6 +7,8 @@ using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 using TheOrder.Presentation;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 public sealed class MusicListeningView : Grid, IDisposable
@@ -167,7 +169,6 @@ public sealed class MusicListeningView : Grid, IDisposable
         try { if (!WatchLinks.SafeUrl(url) || !await Windows.System.Launcher.LaunchUriAsync(new Uri(url))) throw new InvalidOperationException(); }
         catch { status.Text = "暂时无法打开平台页面，请稍后重试。"; status.Visibility = Visibility.Visible; }
     }
-    private static TextBlock Text(double size, string value = "") => new() { Text = value, FontSize = size, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private static Button Button(string value) => new() { Content = value, MinHeight = 32, CornerRadius = new(5), HorizontalAlignment = HorizontalAlignment.Left };
     private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
     internal object Evidence => new { reference = model?.Reference, expanded = section.IsExpanded, optionsExpanded = sources.IsExpanded,

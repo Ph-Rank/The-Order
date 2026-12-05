@@ -10,8 +10,7 @@ public enum BangumiRelatedState { Idle, NoIdentity, Loading, Ready, Empty, Cance
 public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
     Func<BangumiRelationIdentity, bool>? isCurrent = null) : ObservableState, IDisposable
 {
-    private CancellationTokenSource? operation;
-    private long generation;
+    private readonly PageRequest pendingPage = new();
     private bool active, expanded, disposed;
     private string missingReason = "尚无可靠的 Bangumi 作品编号。";
     public BangumiRelationIdentity? Identity { get; private set; }
@@ -35,16 +34,16 @@ public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
             {
                 active = true;
                 if (identity is null) { State = BangumiRelatedState.NoIdentity; Message = explanation; }
-                Notify();
+                NotifyAll();
             }
             return;
         }
-        StopRequest();
+        pendingPage.Cancel();
         active = true; expanded = false; Identity = identity; missingReason = explanation;
         Result = null;
         State = identity is null ? BangumiRelatedState.NoIdentity : BangumiRelatedState.Idle;
         Message = identity is null ? explanation : "展开后读取 Bangumi 公开关联。";
-        Notify();
+        NotifyAll();
     }
 
     public Task ExpandAsync()
@@ -52,8 +51,8 @@ public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
         if (disposed || !active) return Task.CompletedTask;
         expanded = true;
         if (Identity is null)
-        { State = BangumiRelatedState.NoIdentity; Message = missingReason; Notify(); return Task.CompletedTask; }
-        Notify();
+        { State = BangumiRelatedState.NoIdentity; Message = missingReason; NotifyAll(); return Task.CompletedTask; }
+        NotifyAll();
         return Result is not null && State is BangumiRelatedState.Ready or BangumiRelatedState.Empty
             ? Task.CompletedTask : LoadAsync(false);
     }
@@ -61,7 +60,7 @@ public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
     public void Collapse()
     {
         if (disposed) return;
-        expanded = false; Cancel(); Notify();
+        expanded = false; Cancel(); NotifyAll();
     }
 
     public Task RefreshAsync() => LoadAsync(true);
@@ -70,16 +69,13 @@ public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
     {
         if (!CanLoad || Identity is not { } identity) return;
         if (!(isCurrent?.Invoke(identity) ?? true))
-        { InvalidateContext(); Notify(); return; }
-        StopRequest();
-        using var request = new CancellationTokenSource();
-        operation = request;
-        var version = generation;
-        bool Owns() => !disposed && active && expanded && generation == version && Identity == identity;
+        { InvalidateContext(); NotifyAll(); return; }
+        using var request = pendingPage.Begin(out var version);
+        bool Owns() => !disposed && active && expanded && pendingPage.Version == version && Identity == identity;
         bool Accept() => Owns() && !request.IsCancellationRequested && (isCurrent?.Invoke(identity) ?? true);
         State = BangumiRelatedState.Loading;
         Message = HasResult ? "正在刷新 Bangumi 公开关联，当前结果仍可查看…" : "正在读取 Bangumi 公开关联…";
-        Notify();
+        NotifyAll();
         try
         {
             var result = await reader.LoadAsync(identity, forceRefresh, request.Token);
@@ -105,14 +101,14 @@ public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
         }
         finally
         {
-            if (ReferenceEquals(operation, request)) operation = null;
+            pendingPage.Complete(request);
             if (Owns())
             {
                 // A library identity can change before its next visual notification.
                 // Reject that result and leave a retryable state instead of hanging busy.
                 if (State == BangumiRelatedState.Loading)
                     InvalidateContext();
-                Notify();
+                NotifyAll();
             }
         }
     }
@@ -134,28 +130,26 @@ public sealed class BangumiRelatedViewModel(IBangumiRelationsReader reader,
     private string CancelledMessage() => HasResult ? "已取消刷新，保留上次结果。" : "已取消读取，可重新加载。";
     private void InvalidateContext()
     {
-        StopRequest(); Identity = null; Result = null; expanded = false;
+        pendingPage.Cancel(); Identity = null; Result = null; expanded = false;
         State = BangumiRelatedState.Cancelled;
         missingReason = Message = "作品关联已变化，请重新展开后读取。";
     }
     public void Cancel()
     {
         if (disposed || !IsBusy) return;
-        StopRequest(); State = BangumiRelatedState.Cancelled; Message = CancelledMessage(); Notify();
+        pendingPage.Cancel(); State = BangumiRelatedState.Cancelled; Message = CancelledMessage(); NotifyAll();
     }
 
     public void Deactivate()
     {
         if (disposed) return;
-        active = false; expanded = false; Cancel(); StopRequest(); Notify();
+        active = false; expanded = false; Cancel(); pendingPage.Cancel(); NotifyAll();
     }
 
-    private void StopRequest() { generation++; operation?.Cancel(); operation = null; }
-    private void Notify() => Changed(string.Empty);
     public void Dispose()
     {
         if (disposed) return;
-        StopRequest();
+        pendingPage.Cancel();
         if (IsBusy) { State = BangumiRelatedState.Cancelled; Message = CancelledMessage(); }
         disposed = true; active = expanded = false;
     }

@@ -83,8 +83,12 @@ public sealed record RecognitionResult(Guid Generation, RecognitionEntrySnapshot
     // for the automatic commit recheck; restored reviews must be re-identified, never reapplied.
     [JsonIgnore]
     public ImmutableDictionary<string, ImmutableArray<ReleaseIdentity>> ReleaseContext { get; init; } = ImmutableDictionary<string, ImmutableArray<ReleaseIdentity>>.Empty;
+    // Alternatives below the five visible suggestions still participate in the final
+    // uniqueness check. These identity-only snapshots live for this job and are not saved.
+    [JsonIgnore]
+    public ImmutableArray<WorkMetadata> AdditionalCompetitors { get; init; } = [];
     public RecognitionResult WithoutEnrichment() => this with { Candidates = [], AuthGeneration = null,
-        ReleaseContext = ImmutableDictionary<string, ImmutableArray<ReleaseIdentity>>.Empty,
+        ReleaseContext = ImmutableDictionary<string, ImmutableArray<ReleaseIdentity>>.Empty, AdditionalCompetitors = [],
         EnrichmentUnavailable = true, EnrichmentMessage = UiText.Get("凭据已变化，在线候选已撤销；本地识别结果保留。") };
 }
 public interface IRecognitionEngine

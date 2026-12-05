@@ -14,10 +14,11 @@ public sealed class PersonalSyncTests
         public readonly Dictionary<string, byte[]> Data = new(StringComparer.Ordinal);
         public int Saves, FailAt;
         public Func<CancellationToken, Task>? BeforeLoad;
+        public Action<AccountSyncState>? AfterSave;
         public async Task<AccountSyncState?> LoadAsync(string account, string client, CancellationToken c)
         { if (BeforeLoad is { } callback) await callback(c); c.ThrowIfCancellationRequested(); return Data.TryGetValue(account + ":" + client, out var bytes) ? JsonSerializer.Deserialize<AccountSyncState>(bytes) : null; }
         public Task SaveAsync(AccountSyncState state, CancellationToken c)
-        { c.ThrowIfCancellationRequested(); if (++Saves == FailAt) throw new OnlineException(OnlineFailure.CredentialStorage); Data[state.AccountId + ":" + state.ClientId] = JsonSerializer.SerializeToUtf8Bytes(state); return Task.CompletedTask; }
+        { c.ThrowIfCancellationRequested(); if (++Saves == FailAt) throw new OnlineException(OnlineFailure.CredentialStorage); Data[state.AccountId + ":" + state.ClientId] = JsonSerializer.SerializeToUtf8Bytes(state); AfterSave?.Invoke(state); return Task.CompletedTask; }
     }
     internal sealed class Local : IPersonalSyncLibrary
     {
@@ -128,6 +129,24 @@ public sealed class PersonalSyncTests
             Automatic: true), state.Settings);
         var preview = await f.Sync.PreviewAsync(new(), default); Assert.Empty(preview.Rows); Assert.Equal(0, f.Cloud.Reads); Assert.Equal(0, f.Cloud.Writes); Assert.Equal(0, f.Library.Changes);
         Assert.Null(await f.Sync.AutomaticAsync(default));
+    }
+    [Fact] public async Task ChangingCallerChoicesDuringRecheckCannotTurnImportIntoUpload()
+    {
+        var f = new Fixture(); await f.Login();
+        f.Cloud.Times = [new("200", 30)];
+        var preview = await f.Sync.PreviewAsync(new(Playtime: PersonalSyncDirection.Bidirectional), default);
+        var row = Assert.Single(preview.Rows);
+        var choices = new Dictionary<string, PersonalSyncChoice> { [row.Id] = PersonalSyncChoice.Import };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Storage.BeforeLoad = async token => { entered.TrySetResult(); await release.Task.WaitAsync(token); };
+        var applying = f.Sync.ApplyAsync(preview, choices, false, null, default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        choices[row.Id] = PersonalSyncChoice.Upload;
+        release.SetResult();
+        Assert.Equal(1, (await applying).Completed);
+        Assert.Equal(0, f.Cloud.Writes);
+        Assert.Equal(30L, Assert.Single((await f.State()).Imported).Minutes);
     }
     [Fact] public async Task AutomaticSyncWritesVerifiedWorksAndKeepsUnavailableOnesRetryable()
     {
@@ -382,6 +401,108 @@ public sealed class PersonalSyncTests
         var f = new Fixture(); await f.Login(); f.Storage.FailAt = 2;
         await Assert.ThrowsAsync<OnlineException>(() => f.Apply(new(Playtime: PersonalSyncDirection.Upload))); Assert.Equal(0, f.Cloud.Writes); Assert.Equal(0, f.Library.Changes);
     }
+    [Fact] public async Task ExplicitCollectionTargetOwnsTimeRatingsAndFolderMembership()
+    {
+        var f = new Fixture();
+        await f.Login();
+        var entry = f.Library.Entries.Single() with { CollectionBindings = new(NextMoe: "201"), TotalPlaySeconds = 600 };
+        f.Library.Entries = [entry];
+        f.Cloud.Ratings = [new("200", 4, "old"), new("201", 9, "now")];
+        await f.Apply(new(Playtime: PersonalSyncDirection.Upload));
+        Assert.Equal("201", Assert.Single(f.Cloud.Times).WorkId);
+        Assert.Equal("201", Assert.Single((await f.State()).Works).WorkId);
+        await f.Sync.ImportRatingsAsync(default);
+        var facts = Assert.Single((await f.State()).Imported);
+        Assert.Equal(("201", 9), (facts.WorkId, facts.Rating));
+        Assert.Equal(entry.PersonalRating, f.Library.Entries.Single().PersonalRating);
+        await f.Sync.MapFolderAsync(f.Cloud.Folders.Single(), ["201"], default);
+        await f.Apply(new(Folders: PersonalSyncDirection.Upload));
+        Assert.Equal(new[] { "201" }, f.Cloud.Members["10"].ToArray());
+    }
+
+    [Fact] public async Task RebindingDuringAWriteCannotAcknowledgeItsValueForAnotherWork()
+    {
+        var f = new Fixture();
+        await f.Login();
+        var entry = f.Library.Entries.Single() with { TotalPlaySeconds = 600 };
+        f.Library.Entries = [entry];
+        f.Cloud.BeforeWrite = _ => { f.Library.Entries = [entry with { Metadata = Work("201") }]; return Task.CompletedTask; };
+        await f.Apply(new(Playtime: PersonalSyncDirection.Upload));
+        Assert.Equal("200", Assert.Single(f.Cloud.Times).WorkId);
+        Assert.DoesNotContain((await f.State()).Works, checkpoint => checkpoint.WorkId == "201");
+    }
+
+    [Fact] public async Task SkippedRemoteAdditionRemainsAnAdditionAfterOtherRowsAndRestart()
+    {
+        var f = new Fixture();
+        await f.Login();
+        await f.Sync.MapFolderAsync(f.Cloud.Folders.Single(), ["200"], default);
+        f.Cloud.Members["10"] = ["201"];
+        var settings = new PersonalSyncSettings(Folders: PersonalSyncDirection.Bidirectional);
+        var preview = await f.Sync.PreviewAsync(settings, default);
+        await f.Sync.ApplyAsync(preview, new Dictionary<string, PersonalSyncChoice> { ["folder:10:200"] = PersonalSyncChoice.Upload }, false, null, default);
+        var restarted = new PersonalSyncCoordinator(f.Identity.Auth, f.Cloud, f.Storage, f.Library, f.Metadata, f.Identity.Time);
+        var next = Assert.Single((await restarted.PreviewAsync(settings, default)).Rows);
+        Assert.Equal("201", next.WorkId);
+        Assert.False(next.DeleteCloud);
+        Assert.False(next.Conflict);
+        Assert.Equal(0, f.Cloud.Deletes);
+    }
+
+    [Fact] public async Task LostResponseCannotReplayForAReplacementLocalEntry()
+    {
+        var f = new Fixture();
+        await f.Login();
+        var entry = f.Library.Entries.Single() with { TotalPlaySeconds = 600 };
+        f.Library.Entries = [entry];
+        f.Cloud.LoseResponse = true;
+        await Assert.ThrowsAsync<OnlineException>(() => f.Apply(new(Playtime: PersonalSyncDirection.Upload)));
+        f.Cloud.LoseResponse = false;
+        f.Library.Entries = [entry with { Id = "replacement", TotalPlaySeconds = 0 }];
+        var restarted = new PersonalSyncCoordinator(f.Identity.Auth, f.Cloud, f.Storage, f.Library, f.Metadata, f.Identity.Time);
+        var error = await Assert.ThrowsAsync<OnlineException>(() => restarted.RetryPendingAsync(default));
+        Assert.Equal(OnlineFailure.Conflict, error.Failure);
+        Assert.Single(f.Cloud.Keys);
+        Assert.Single((await f.State()).Pending);
+    }
+
+    [Fact] public async Task RebindingDuringJournalSaveStopsTheUnsentWrite()
+    {
+        var f = new Fixture();
+        await f.Login();
+        var entry = f.Library.Entries.Single() with { TotalPlaySeconds = 600 };
+        f.Library.Entries = [entry];
+        f.Storage.AfterSave = saved =>
+        {
+            if (saved.Pending.Length != 0) f.Library.Entries = [entry with { CollectionBindings = new(NextMoe: "201") }];
+        };
+        var error = await Assert.ThrowsAsync<OnlineException>(() => f.Apply(new(Playtime: PersonalSyncDirection.Upload)));
+        Assert.Equal(OnlineFailure.Conflict, error.Failure);
+        Assert.Empty(f.Cloud.Keys);
+        Assert.Empty((await f.State()).Pending);
+    }
+
+    [Fact] public async Task LegacyUnknownWriteCanBeReviewedWithoutResendingOrLosingLocalTime()
+    {
+        var f = new Fixture();
+        await f.Login();
+        f.Library.Entries = [f.Library.Entries.Single() with { TotalPlaySeconds = 600 }];
+        f.Cloud.LoseResponse = true;
+        await Assert.ThrowsAsync<OnlineException>(() => f.Apply(new(Playtime: PersonalSyncDirection.Upload)));
+        var state = await f.State();
+        await f.Storage.SaveAsync(state with { Pending = [Assert.Single(state.Pending) with { Origins = null }], Settings = new() }, default);
+        var restarted = new PersonalSyncCoordinator(f.Identity.Auth, f.Cloud, f.Storage, f.Library, f.Metadata, f.Identity.Time);
+        var error = await Assert.ThrowsAsync<OnlineException>(() => restarted.RetryPendingAsync(default));
+        Assert.Equal(OnlineFailure.Conflict, error.Failure);
+        Assert.Single((await f.State()).Pending);
+        var reads = f.Cloud.TimeCursors.Count;
+        await restarted.ReviewPendingAsync(default);
+        Assert.Equal(reads + 1, f.Cloud.TimeCursors.Count);
+        Assert.Empty((await f.State()).Pending);
+        Assert.Single(f.Cloud.Keys);
+        Assert.Equal(600, f.Library.Entries.Single().TotalPlaySeconds);
+    }
+
     [Fact] public async Task ChangesDuringNetworkWaitRemainOutsideAcknowledgedCheckpoint()
     {
         var f = new Fixture(); await f.Login(); f.Library.Entries = [f.Library.Entries[0] with { TotalPlaySeconds = 600 }];

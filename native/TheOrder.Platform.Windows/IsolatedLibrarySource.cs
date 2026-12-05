@@ -42,8 +42,16 @@ public sealed class IsolatedLibrarySource : IIsolatedLibrarySource
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         try
         {
-            var final = new StringBuilder(32768);
+            const int maxPathBuffer = 32768;
+            // A matching DOS or UNC path only needs its native prefix and the trailing NUL.
+            // Keep the previous maximum when the handle resolves through a longer name.
+            var final = new StringBuilder(Math.Min(maxPathBuffer, path.Length + 8));
             var length = GetFinalPathNameByHandle(stream.SafeFileHandle, final, final.Capacity, 0);
+            if (length >= final.Capacity && final.Capacity < maxPathBuffer)
+            {
+                final.EnsureCapacity(maxPathBuffer);
+                length = GetFinalPathNameByHandle(stream.SafeFileHandle, final, final.Capacity, 0);
+            }
             if (length == 0 || length >= final.Capacity || !GetFileInformationByHandle(stream.SafeFileHandle, out var info)) throw new IOException(UiText.Get("无法验证文件身份。"), new Win32Exception());
             var actual = final.ToString();
             if (actual.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) actual = @"\\" + actual[8..];

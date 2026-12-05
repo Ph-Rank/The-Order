@@ -45,16 +45,12 @@ public sealed class WindowsPersonalSyncStore(NativeConfiguration configuration) 
         try
         {
             Validate(state); cancellation.ThrowIfCancellationRequested(); var location = Location(state.AccountId, state.ClientId);
-            var held = IsolatedLibraryPersistence.PinDirectoryChain(location.Profile.Root);
-            try
-            {
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(2, location.Profile.Manifest.ProfileId, location.Profile.Manifest.StoreId, WindowsUser(), state), Json);
-                if (bytes.Length > 8388608) throw new OnlineException(OnlineFailure.CredentialStorage);
-                location.Profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
-                var receipt = await WindowsAtomicFile.WriteAsync(location.Path, bytes).ConfigureAwait(false);
-                if (receipt.Warning is not null) throw new OnlineException(OnlineFailure.CredentialStorage);
-            }
-            finally { foreach (var handle in held) handle.Dispose(); }
+            using var held = IsolatedLibraryPersistence.PinDirectoryChain(location.Profile.Root);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(2, location.Profile.Manifest.ProfileId, location.Profile.Manifest.StoreId, WindowsUser(), state), Json);
+            if (bytes.Length > 8388608) throw new OnlineException(OnlineFailure.CredentialStorage);
+            location.Profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
+            var receipt = await WindowsAtomicFile.WriteAsync(location.Path, bytes).ConfigureAwait(false);
+            if (receipt.Warning is not null) throw new OnlineException(OnlineFailure.CredentialStorage);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new OnlineException(OnlineFailure.CredentialStorage); }
         finally { serial.Release(); }
@@ -71,7 +67,8 @@ public sealed class WindowsPersonalSyncStore(NativeConfiguration configuration) 
             || state.Imported.Any(x => x is null || !Id(x.WorkId) || x.Minutes < 0 || x.Rating is not (null or >= 1 and <= 10) || !CloudState(x.State, x.Completion))
             || state.Pending.Any(x => x is null || !Guid.TryParseExact(x.Id, "D", out _) || !Enum.IsDefined(x.Kind) || x.Kind == PersonalSyncKind.Rating || !Date(x.CreatedAt)
                 || x.Items is null || x.Items.Length is < 1 or > 100 || x.Items.Any(y => !Write(y, x.Kind, false)) || x.Items.Select(y => y.WorkId).Distinct().Count() != x.Items.Length
-                || x.Before is null || x.Before.Length != x.Items.Length || x.Before.Any(y => !Write(y, x.Kind, true)) || x.Before.Select(y => y.WorkId).Except(x.Items.Select(y => y.WorkId)).Any()
+                || x.Before is null || x.Before.Length != x.Items.Length || x.Before.Any(y => !Write(y, x.Kind, true)) || !x.Before.Select(y => y.WorkId).ToHashSet(StringComparer.Ordinal).SetEquals(x.Items.Select(y => y.WorkId))
+                || x.Origins is { } origins && (origins.Length != x.Items.Length || origins.Any(y => y is null || y.LocalSeconds < 0 || (y.EntryId is null ? x.Kind != PersonalSyncKind.Folder : !Safe(y.EntryId, 200))))
                 || x.Kind == PersonalSyncKind.Folder && !Id(x.FolderId))
             || (state.FolderCreations ?? []).Any(x => x is null || !Guid.TryParseExact(x.Id, "D", out _) || !Safe(x.Name, 100) || !Date(x.CreatedAt) || x.LocalMembers is null
                 || x.LocalMembers.Length > 10000 || x.LocalMembers.Any(y => !Id(y)))

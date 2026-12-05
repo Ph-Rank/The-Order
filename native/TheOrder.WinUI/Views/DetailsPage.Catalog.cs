@@ -233,12 +233,11 @@ public sealed partial class DetailsPage
     }
 
     private Func<string> bangumiAccessScope = () => "anonymous";
-    public void ConfigureBangumi(IBangumiRelationsReader reader, IBangumiSubjectDetailsReader subjectReader, IRelatedSemanticReader semantics, Func<string>? accessScope = null)
+    internal void ConfigureBangumi(IBangumiRelationsReader reader, RelatedMediaReaders mediaReaders, IRelatedSemanticReader semantics, Func<string>? accessScope = null)
     {
         bangumiAccessScope = accessScope ?? (() => "anonymous");
-        browser?.ConfigureRelatedWorks(reader, subjectReader, semantics, browserRelatedIdentities, bangumiAccessScope);
-        relatedMedia = new();
-        relatedMedia.Configure(subjectReader, Images, registry, OpenBangumiLinkAsync);
+        browser?.ConfigureRelatedWorks(reader, mediaReaders, semantics, browserRelatedIdentities, bangumiAccessScope);
+        relatedMedia = new(mediaReaders, Images, registry, OpenBangumiLinkAsync);
         RelatedMediaHost.Content = relatedMedia;
         BangumiRelated.OpenMedia = OpenRelatedMediaAsync;
         BangumiRelated.OpenCatalog = OpenRelatedCatalogAsync;
@@ -249,11 +248,7 @@ public sealed partial class DetailsPage
                 && CatalogHost.Visibility != Visibility.Visible && RelatedMediaHost.Visibility != Visibility.Visible && ReadBangumiIdentity(out _) == identity);
         SynchronizeBangumi();
     }
-    public void ConfigureMusic(IMusicBrainzReader music, IMusicBrainzEntityReader? entities = null) { relatedMedia?.ConfigureMusic(music, entities); browser?.ConfigureMusic(music, entities); }
-    public void ConfigureAniList(IAniListReader reader, IWatchLinkPreferencesStore? watchPreferences = null, IBangumiWatchLinksReader? watchReader = null) { relatedMedia?.ConfigureAniList(reader, watchPreferences, watchReader); browser?.ConfigureAniList(reader, watchPreferences, watchReader); }
     public void ConfigureReleases(ICatalogReleaseReader reader, Func<long> auth) { RichCatalog.ReleasesAuthGeneration = auth; RichCatalog.ReleasesReader = reader; browser?.ConfigureReleases(reader, auth); }
-    public void ConfigureEpisodes(IBangumiEpisodesReader reader) { relatedMedia?.ConfigureEpisodes(reader); browser?.ConfigureEpisodes(reader); }
-    public void ConfigureBooks(IBookBibliographyReader books, IBangumiBookRelationsReader relations) { relatedMedia?.ConfigureBooks(books, relations); browser?.ConfigureBooks(books, relations); }
     private async Task OpenRelatedMediaAsync(RelatedWorkCard card)
     {
         if (relatedMedia is null || card.Bangumi is not { } item || !IsLoaded || ViewModel.IsDetailsLoading) return;
@@ -277,13 +272,7 @@ public sealed partial class DetailsPage
         DispatcherQueue.TryEnqueue(() => { if (IsLoaded && RelatedMediaHost.Visibility != Visibility.Visible && focus?.IsLoaded == true) focus.Focus(FocusState.Programmatic); });
         BangumiRelated.RestoreNavigationFocus();
     }
-    private static async Task OpenBangumiLinkAsync(string url)
-    {
-        if (!BangumiRelationIdentityResolver.TryReferenceId(url, out var subjectId)
-            || url != "https://bgm.tv/subject/" + subjectId
-            || !await Windows.System.Launcher.LaunchUriAsync(new Uri(url)))
-            throw new InvalidOperationException("未能打开 Bangumi 页面。");
-    }
+    private static Task OpenBangumiLinkAsync(string url) => ExternalLinkButton.OpenBangumiSubjectAsync(url, "未能打开 Bangumi 页面。");
     private BangumiRelationIdentity? ReadBangumiIdentity(out string reason)
     {
         reason = "请先打开一部书架作品。";

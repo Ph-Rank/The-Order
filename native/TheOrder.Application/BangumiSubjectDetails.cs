@@ -1,3 +1,5 @@
+using static TheOrder.Application.BangumiRelationsService;
+
 namespace TheOrder.Application;
 
 // Public, read-only subject data. Subject identity is provider + numeric id + media
@@ -51,12 +53,12 @@ public sealed class BangumiSubjectDetailsService(IBangumiSubjectDetailsProvider 
     public static bool Valid(string subjectId, BangumiRelationKind expectedKind, BangumiSubjectDetails? value)
         => BangumiRelationIdentityResolver.ValidSubjectId(subjectId) && Enum.IsDefined(expectedKind)
         && value is not null && value.Id == subjectId && value.Kind == expectedKind
-        && Text(value.Title, 2000, false) && Text(value.OriginalTitle, 2000) && Text(value.Summary, MaximumSummaryLength, multiline: true)
-        && (value.ChineseTitle is null || Text(value.ChineseTitle, 2000))
+        && ValidText(value.Title, 2000, false) && ValidText(value.OriginalTitle, 2000) && ValidText(value.Summary, MaximumSummaryLength, multiline: true)
+        && (value.ChineseTitle is null || ValidText(value.ChineseTitle, 2000))
         && (value.CoverUrl is null || BangumiRelationsService.ValidCoverUrl(value.CoverUrl))
         && (value.ReleaseDate is null || DateOnly.TryParseExact(value.ReleaseDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None, out _))
-        && (value.Platform is null || Text(value.Platform, 200, false))
+        && (value.Platform is null || ValidText(value.Platform, 200, false))
         && (value.EpisodeCount is null || value.EpisodeCount is > 0 and <= 1000000)
         && (value.Score is null && value.RatingCount is null || value.Score is >= 0 and <= 10 && value.RatingCount is > 0)
         && (value.MusicFacts is null || expectedKind == BangumiRelationKind.Music && value.MusicFacts.IsValid)
@@ -65,9 +67,6 @@ public sealed class BangumiSubjectDetailsService(IBangumiSubjectDetailsProvider 
             && (expectedKind == BangumiRelationKind.Anime && reference!.Kind == AniListMediaKind.Anime
                 || expectedKind == BangumiRelationKind.Book && reference!.Kind == AniListMediaKind.Manga))
         && value.FetchedAtUtc != default;
-    private static bool Text(string? value, int limit, bool empty = true, bool multiline = false)
-        => value is not null && value.Length <= limit && (empty || !string.IsNullOrWhiteSpace(value))
-        && !value.Any(c => char.IsControl(c) && !(multiline && c is '\n' or '\r' or '\t'));
 
     public async Task<BangumiSubjectDetailsResult> LoadAsync(string subjectId, BangumiRelationKind expectedKind,
         bool forceRefresh, CancellationToken cancellation)

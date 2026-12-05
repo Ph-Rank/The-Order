@@ -26,7 +26,7 @@ public sealed class ManagerImportAdapter(ITitleIndex? index = null, TimeZoneInfo
         cancellation.ThrowIfCancellationRequested();
         ImportDataset dataset;
         if (formats[0] == "potatovn")
-        { source.Position = 0; dataset = await new PotatoVnImportAdapter(sourceTimeZone).ReadAsync(source, documentDigest, cancellation).ConfigureAwait(false); }
+        dataset = await new PotatoVnImportAdapter(sourceTimeZone).ReadArchiveAsync(archive, documentDigest, cancellation).ConfigureAwait(false);
         else dataset = formats[0] switch
         {
             "vnite" => VniteArchive.Read(archive, documentDigest, cancellation),
@@ -42,8 +42,7 @@ public sealed class ManagerImportAdapter(ITitleIndex? index = null, TimeZoneInfo
         foreach (var game in dataset.Games)
         {
             cancellation.ThrowIfCancellationRequested();
-            var eligible = game.Identities.Any(i => i.Provider is "vndb" or "nextmoe")
-                || game.Tags.Concat(game.Categories).Any(t => t.Trim().ToLowerInvariant() is "galgame" or "visual novel" or "visual novels" or "美少女游戏" or "视觉小说" or "ビジュアルノベル");
+            var eligible = game.IsKnownGalgame();
             if (!eligible && index is not null && !indexUnavailable)
             try
             {
@@ -114,8 +113,7 @@ internal sealed class ImportRecord(string manager, string id, string name)
     }
     internal ImportGame Finish()
     {
-        var ordered = Sessions.OrderBy(s => s.Start).ToArray();
-        if (ordered.Zip(ordered.Skip(1)).Any(p => p.Second.Start < p.First.End)
+        if (ImportModel.HasOverlappingSessions(Sessions)
             || Sessions.Select(s => s.SourceId).Distinct().Count() != Sessions.Count
             || Days.Select(d => d.Date).Distinct().Count() != Days.Count
             || Sessions.Sum(s => s.Seconds) + Days.Sum(d => d.Seconds) > Total)
@@ -124,11 +122,10 @@ internal sealed class ImportRecord(string manager, string id, string name)
             [.. Categories.Distinct().Take(100)], [.. Tags.Distinct().Take(100)], Status, Rating, Favorite, Notes, Total, Count, [.. Days], [.. Sessions], Last, Added,
             LastLocal, AddedLocal, null, [.. Issues]) { NeedsReview = Review };
         // Validate each record independently so corruption does not hide the rest of a backup.
-        ImportModel.Validate(new(manager, ManagerFormat(manager), new string('a', 64), 1, [result], [])); return result;
+        ImportModel.ValidateGame(result);
+        return result;
     }
-    internal static string ManagerFormat(string manager) => manager switch
-    { "vnite" => "vnite-pouchdb-v4", "reinamanager" => "reinamanager-sqlite-v32", "playnite" => "playnite10-litedb4", "lunabox" => "lunabox-duckdb-csv-v1", _ => "potatovn-export-json-v1" };
-    internal static ImportDataset Dataset(string manager, string digest, IEnumerable<JsonElement> rows, Func<JsonElement, ImportGame> parse, CancellationToken token)
+    internal static ImportDataset Dataset<T>(string manager, string digest, IEnumerable<T> rows, Func<T, ImportGame> parse, CancellationToken token)
     {
         var games = ImmutableArray.CreateBuilder<ImportGame>(); var issues = ImmutableArray.CreateBuilder<ImportIssue>(); var count = 0;
         foreach (var row in rows)
@@ -138,6 +135,6 @@ internal sealed class ImportRecord(string manager, string id, string name)
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or OverflowException or ArgumentException)
             { issues.Add(new(ImportHash.Key(manager, "row-" + count), "record", "INVALID_SOURCE_RECORD")); }
         }
-        return new(manager, ManagerFormat(manager), digest, count, games.ToImmutable(), issues.ToImmutable());
+        return new(manager, MigrationFormats.ForManager(manager) ?? throw new InvalidDataException("UNSUPPORTED_MANAGER"), digest, count, games.ToImmutable(), issues.ToImmutable());
     }
 }

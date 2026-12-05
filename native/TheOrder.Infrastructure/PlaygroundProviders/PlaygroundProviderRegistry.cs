@@ -36,34 +36,32 @@ internal sealed partial class NativePlaygroundProvider(PlaygroundProviderKind ki
     public PlaygroundCapabilities Capabilities(string model, string endpoint)
     {
         PlaygroundProviderEndpoints.Normalize(Kind, endpoint);
-        model = string.IsNullOrWhiteSpace(model) ? "" : CleanModel(model);
-        bool verified = Kind switch
+        string id = string.IsNullOrWhiteSpace(model) ? "" : CleanModel(model);
+        if (Kind is PlaygroundProviderKind.Claude or PlaygroundProviderKind.Gemini)
+            lock (catalogGate) if (reportedLimits.TryGetValue(id, out var capabilities)) return capabilities;
+        return CapabilitiesForModel(id);
+    }
+
+    private PlaygroundCapabilities CapabilitiesForModel(string model)
+    {
+        // Every verified model has an explicit effort set. One table governs discovery and requests.
+        ImmutableArray<string> efforts = (Kind, model) switch
         {
-            PlaygroundProviderKind.OpenAI or PlaygroundProviderKind.ChatGPT => model is "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6-astra" or "gpt-6.1-sol" or "gpt-6.1-terra" or "gpt-6-luna" or "gpt-5.4" or "gpt-5.5",
-            PlaygroundProviderKind.Gemini => model is "gemini-4-hydrogen" or "gemini-4-carbon" or "gemini-4-argon" or "gemini-3.8-flash" or "gemini-3.6-flash",
-            PlaygroundProviderKind.Claude => model is "claude-opus-5-5" or "claude-opus-5" or "claude-opus-4-6" or "claude-sonnet-4-6",
-            PlaygroundProviderKind.Grok => model is "grok-4.7",
-            PlaygroundProviderKind.DeepSeek => model is "deepseek-flash" or "deepseek-v4-pro",
-            _ => false
+            (PlaygroundProviderKind.OpenAI or PlaygroundProviderKind.ChatGPT, "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6-astra" or "gpt-6.1-sol") => ["low", "medium", "high", "xhigh", "max"],
+            (PlaygroundProviderKind.OpenAI or PlaygroundProviderKind.ChatGPT, "gpt-6.1-terra" or "gpt-6-luna") => ["none", "low", "medium", "high", "xhigh", "max"],
+            (PlaygroundProviderKind.OpenAI or PlaygroundProviderKind.ChatGPT, "gpt-5.4" or "gpt-5.5") => ["none", "low", "medium", "high", "xhigh"],
+            (PlaygroundProviderKind.Gemini, "gemini-4-hydrogen") or (PlaygroundProviderKind.Grok, "grok-4.7") => ["low", "medium", "high", "xhigh"],
+            (PlaygroundProviderKind.Gemini, "gemini-4-carbon" or "gemini-4-argon" or "gemini-3.8-flash" or "gemini-3.6-flash") => ["low", "medium", "high"],
+            (PlaygroundProviderKind.Claude, "claude-opus-5-5" or "claude-opus-5") => ["low", "medium", "high", "xhigh", "max"],
+            (PlaygroundProviderKind.Claude, "claude-opus-4-6" or "claude-sonnet-4-6") => ["low", "medium", "high", "max"],
+            (PlaygroundProviderKind.DeepSeek, "deepseek-flash" or "deepseek-v4-pro") => ["none", "low", "medium", "high", "max"],
+            _ => []
         };
+        bool verified = !efforts.IsEmpty;
         return new(verified, Streaming: true, Tools: verified, Search: verified)
         {
             ImageInput = verified && (Kind != PlaygroundProviderKind.DeepSeek || model == "deepseek-flash"),
-            // DeepSeek medium is a documented compatibility alias for high,
-            // not an additional native tier; the notice exposes that limit.
-            ReasoningEfforts = Kind is PlaygroundProviderKind.OpenAI or PlaygroundProviderKind.ChatGPT ? model switch
-            {
-                "gpt-6-astra" or "gpt-6.1-sol" => ["low", "medium", "high", "xhigh", "max"],
-                "gpt-6.2-sol" or "gpt-6.2-astra" => ["low", "medium", "high", "xhigh", "max"],
-                "gpt-6.1-terra" or "gpt-6-luna" => ["none", "low", "medium", "high", "xhigh", "max"],
-                "gpt-5.4" or "gpt-5.5" => ["none", "low", "medium", "high", "xhigh"],
-                _ => []
-            } : Kind == PlaygroundProviderKind.DeepSeek && verified ? ["none", "low", "medium", "high", "max"]
-                : Kind == PlaygroundProviderKind.Grok && verified ? ["low", "medium", "high", "xhigh"]
-                : Kind == PlaygroundProviderKind.Gemini && verified
-                    ? model == "gemini-4-hydrogen" ? ["low", "medium", "high", "xhigh"] : ["low", "medium", "high"]
-                : Kind == PlaygroundProviderKind.Claude && verified ? model is "claude-opus-5-5" or "claude-opus-5"
-                    ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high", "max"] : [],
+            ReasoningEfforts = efforts,
             Notice = (Kind == PlaygroundProviderKind.Claude ? "请使用限定工作区的 API Key；未限定 Key 暂不支持 workspace header。" : "")
                 + (!verified ? "此模型未核实高级能力，仅尝试基础文字对话；可手动输入官方有效模型 ID。"
                 : Kind == PlaygroundProviderKind.Gemini ? "使用 Interactions；Google 搜索答复仅本次会话展示。"

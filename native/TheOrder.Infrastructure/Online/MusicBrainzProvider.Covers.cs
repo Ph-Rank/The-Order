@@ -24,7 +24,8 @@ public sealed partial class MusicBrainzProvider
                 uri = next; continue;
             }
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/json") throw Invalid();
-            using var data = JsonDocument.Parse(await ReadBytes(response.Content, timeout.Token).ConfigureAwait(false), new() { MaxDepth = 32 });
+            using var data = JsonDocument.Parse(await HttpResponseLimits.ReadBodyAsync(response.Content,
+                MaximumResponseBytes, TooLarge, timeout.Token).ConfigureAwait(false), new() { MaxDepth = 32 });
             return MapCover(releaseId, data.RootElement);
         }
         throw Invalid();

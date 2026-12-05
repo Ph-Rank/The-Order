@@ -324,7 +324,7 @@ public sealed class AcgnRedTeamStateTests
         public Task<MusicBrainzSearchResult> EditionsAsync(string releaseGroupId, CancellationToken cancellation) => Task.FromResult(new MusicBrainzSearchResult([], 0, false, null, null));
         public Task<MusicBrainzAlbum> FetchAlbumAsync(string releaseId, CancellationToken cancellation) => Task.FromResult(Album(releaseId));
     }
-    private sealed class DelayedAniListCache(AniListCacheValue value) : IAniListCache, IMediaIdentityDecisionOwner
+    private sealed class DelayedAniListCache(AniListCacheValue value) : IMediaMetadataCache<AniListCacheValue>, IMediaIdentityDecisionOwner
     {
         public IMediaIdentityDecisions IdentityDecisions { get; } = new SessionMediaIdentityDecisions();
         private readonly Dictionary<string, AniListCacheValue> values = new() { [value.Key] = value };
@@ -342,7 +342,7 @@ public sealed class AcgnRedTeamStateTests
         public Task WriteAsync(AniListCacheValue incoming, CancellationToken cancellation)
         { cancellation.ThrowIfCancellationRequested(); values[incoming.Key] = incoming; return Task.CompletedTask; }
     }
-    private sealed class DelayedMusicCache(MusicBrainzCacheValue value) : IMusicBrainzCache, IMediaIdentityDecisionOwner
+    private sealed class DelayedMusicCache(MusicBrainzCacheValue value) : IMediaMetadataCache<MusicBrainzCacheValue>, IMediaIdentityDecisionOwner
     {
         public IMediaIdentityDecisions IdentityDecisions { get; } = new SessionMediaIdentityDecisions();
         private readonly Dictionary<string, MusicBrainzCacheValue> values = new() { [value.Key] = value };

@@ -34,24 +34,14 @@ internal sealed partial class NativePlaygroundProvider
         [EnumeratorCancellation] CancellationToken cancellation)
     {
         if (request.Phase != PlaygroundPhase.Discussion) throw new PlaygroundProviderException(new(PlaygroundFailureKind.Unsupported, "公开检索必须使用独立的检索入口。"));
-        JsonArray items = InitialItems(request); JsonObject body = BuildRequest(request, items, true);
+        var body = BuildRequest(request, stream: true, out var items);
         var round = new ProviderRound(this, request);
         using var response = await RequestAsync(request.Endpoint, GenerationPath, HttpMethod.Post, body, cancellation, request.ChatGptAccountId).ConfigureAwait(false);
-        if (Kind != PlaygroundProviderKind.ChatGPT && !IsEventStream(response))
-        {
-            var json = await ReadJsonAsync(response, cancellation).ConfigureAwait(false);
-            foreach (var ev in round.Final(json)) yield return ev;
-        }
-        else
-        {
-            await foreach (var packet in ReadResponseSseAsync(response, cancellation).ConfigureAwait(false))
-            {
-                if (packet.Data == "[DONE]") continue; // Responses/Claude/Gemini still need their typed terminal.
-                JsonNode json = JsonNode.Parse(packet.Data, documentOptions: new() { MaxDepth = 48 }) ?? throw Invalid();
-                foreach (var ev in round.Apply(json)) yield return ev;
-                if (round.Terminal) break;
-            }
-        }
+        // RequestAsync has serialized the body. Release its DOM ownership so the original
+        // text history can move into a continuation without cloning it for every response.
+        body.Remove(Kind == PlaygroundProviderKind.Claude ? "messages" : "input");
+        await foreach (var ev in ReadRoundAsync(response, round, stream: Kind == PlaygroundProviderKind.ChatGPT || IsEventStream(response), cancellation).ConfigureAwait(false))
+            yield return ev;
         cancellation.ThrowIfCancellationRequested();
         foreach (var ev in round.CompleteLegacyGeminiStream()) yield return ev;
         if (!round.Terminal)
@@ -67,7 +57,7 @@ internal sealed partial class NativePlaygroundProvider
         // Even syntactically complete arguments are not actionable when the
         // provider declares the response truncated. The coordinator keeps the
         // partial text and marks the turn Interrupted.
-        var calls = round.StopReason == "max_tokens" ? ImmutableArray<PlaygroundToolCall>.Empty : round.ToolCalls();
+        var calls = round.Truncated || round.Refused ? ImmutableArray<PlaygroundToolCall>.Empty : round.ToolCalls();
         if (!calls.IsEmpty)
         {
             yield return new(PlaygroundProviderEventKind.Continuation) { Continuation = MakeContinuation(request, items, round.Output) };
@@ -81,11 +71,32 @@ internal sealed partial class NativePlaygroundProvider
         yield return new(PlaygroundProviderEventKind.Completed) { StopReason = !calls.IsEmpty ? "tool_calls" : round.Refused ? "refusal" : round.StopReason };
     }
 
+    private async IAsyncEnumerable<PlaygroundProviderEvent> ReadRoundAsync(HttpResponseMessage response, ProviderRound round,
+        bool stream, [EnumeratorCancellation] CancellationToken cancellation)
+    {
+        if (!stream)
+        {
+            var json = await ReadJsonAsync(response, cancellation).ConfigureAwait(false);
+            foreach (var ev in round.Final(json)) yield return ev;
+        }
+        else
+        {
+            await foreach (var packet in ReadResponseSseAsync(response, cancellation).ConfigureAwait(false))
+            {
+                if (packet.Data == "[DONE]") continue; // Responses/Claude/Gemini still need their typed terminal.
+                JsonNode json = JsonNode.Parse(packet.Data, documentOptions: new() { MaxDepth = 48 }) ?? throw Invalid();
+                foreach (var ev in round.Apply(json)) yield return ev;
+                if (round.Terminal) break;
+            }
+        }
+    }
+
     private sealed class ProviderRound(NativePlaygroundProvider owner, PlaygroundProviderRequest request)
     {
         private readonly StringBuilder text = new();
         private readonly SortedDictionary<int, JsonObject> blocks = [];
-        private readonly HashSet<int> geminiClosedSteps = [];
+        private readonly HashSet<int> closedSteps = [];
+        private readonly Dictionary<(int Index, string Field), StringBuilder> claudeFields = [];
         private bool geminiStreaming;
         private JsonNode? geminiLegacyTerminal;
         private long? geminiVisibleOutputTokens;
@@ -100,7 +111,8 @@ internal sealed partial class NativePlaygroundProvider
         public bool Terminal { get; private set; }
         public bool HostedSearch { get; private set; }
         public bool Refused { get; private set; }
-        public string StopReason { get; private set; } = "end_turn";
+        public string StopReason { get; private set; } = owner.Kind == PlaygroundProviderKind.Claude ? "" : "end_turn";
+        public bool Truncated => StopReason is "max_tokens" or "model_context_window_exceeded";
         public PlaygroundFailure? Failure { get; private set; }
         public PlaygroundUsage? Usage { get; private set; }
         public JsonArray Output { get; private set; } = [];
@@ -132,7 +144,8 @@ internal sealed partial class NativePlaygroundProvider
                 if (type == "message_start") ReadUsage(json["message"]);
                 else if (type == "content_block_start")
                 {
-                    int index = Index(json); var block = json["content_block"]?.DeepClone() as JsonObject ?? throw Invalid(); blocks[index] = block;
+                    int index = Index(json); var block = json["content_block"]?.DeepClone() as JsonObject ?? throw Invalid();
+                    if (!blocks.TryAdd(index, block)) throw Invalid("服务商重复开始同一内容块。");
                     string blockType = String(block["type"]);
                     if (blockType is "tool_use" or "server_tool_use")
                     { arguments[index] = new(); if (blockType == "server_tool_use") { HostedSearch = true; yield return Activity(); } }
@@ -141,18 +154,25 @@ internal sealed partial class NativePlaygroundProvider
                 }
                 else if (type == "content_block_delta")
                 {
-                    int index = Index(json); if (!blocks.TryGetValue(index, out var block)) throw Invalid();
+                    int index = Index(json); if (!blocks.TryGetValue(index, out var block) || closedSteps.Contains(index)) throw Invalid();
                     var delta = json["delta"] ?? throw Invalid();
                     switch (String(delta["type"]))
                     {
-                        case "text_delta": string value = String(delta["text"]); block["text"] = String(block["text"]) + value; yield return TextEvent(value); break;
+                        case "text_delta":
+                            if (String(block["type"]) != "text") throw Invalid("服务商正文分片与内容块类型不符。");
+                            string value = String(delta["text"]); AppendClaudeField(index, block, "text", value); yield return TextEvent(value); break;
                         case "input_json_delta": AppendArguments(index, String(delta["partial_json"])); break;
                         case "citations_delta": if (delta["citation"] is JsonObject citation) citations.Add(new(citation.DeepClone().AsObject(), null)); break;
-                        case "signature_delta": block["signature"] = String(block["signature"]) + String(delta["signature"]); break;
-                        case "thinking_delta": block["thinking"] = String(block["thinking"]) + String(delta["thinking"]); break;
+                        case "signature_delta": AppendClaudeField(index, block, "signature", String(delta["signature"])); break;
+                        case "thinking_delta": AppendClaudeField(index, block, "thinking", String(delta["thinking"])); break;
                     }
                 }
-                else if (type == "content_block_stop") FinalizeArguments(Index(json), "input");
+                else if (type == "content_block_stop")
+                {
+                    int index = Index(json);
+                    if (!blocks.ContainsKey(index) || !closedSteps.Add(index)) throw Invalid("服务商返回了无效的内容块终态。");
+                    FinalizeArguments(index, "input");
+                }
                 else if (type == "message_delta")
                 {
                     StopReason = String(json["delta"]?["stop_reason"], StopReason); MergeUsage(json["usage"]);
@@ -160,8 +180,9 @@ internal sealed partial class NativePlaygroundProvider
                 }
                 else if (type == "message_stop")
                 {
+                    foreach (var (field, accumulated) in claudeFields) blocks[field.Index][field.Field] = accumulated.ToString();
                     Terminal = true; Output = new(new JsonObject { ["role"] = "assistant", ["content"] = new JsonArray(blocks.Values.Select(v => v.DeepClone()).ToArray()) });
-                    if (StopReason == "pause_turn") Failure = new(PlaygroundFailureKind.InvalidResponse, "服务端检索暂停，未自动继续发送计费请求。");
+                    CheckClaudeStop();
                     CollectOutputCitations();
                 }
                 yield break;
@@ -235,7 +256,7 @@ internal sealed partial class NativePlaygroundProvider
                 }
                 else if (type == "step.stop")
                 {
-                    int index = Index(json); if (!blocks.ContainsKey(index) || !geminiClosedSteps.Add(index)) throw Invalid("回复包含无效或重复的步骤终态。");
+                    int index = Index(json); if (!blocks.ContainsKey(index) || !closedSteps.Add(index)) throw Invalid("回复包含无效或重复的步骤终态。");
                     FinalizeArguments(index, "arguments"); MergeUsage(json["usage"]);
                 }
                 else if (type == "interaction.created") ReadUsage(json["interaction"]);
@@ -290,6 +311,18 @@ internal sealed partial class NativePlaygroundProvider
                 foreach (var ev in Final(result)) yield return ev;
             }
         }
+        private void AppendClaudeField(int index, JsonObject block, string name, string delta)
+        {
+            if (!claudeFields.TryGetValue((index, name), out var buffer))
+                claudeFields[(index, name)] = buffer = new(String(block[name]));
+            buffer.Append(delta);
+        }
+        private void CheckClaudeStop()
+        {
+            if (StopReason == "pause_turn") Failure = new(PlaygroundFailureKind.InvalidResponse, "服务端检索暂停，未自动继续发送计费请求。");
+            else if (StopReason is not ("end_turn" or "stop_sequence" or "tool_use" or "max_tokens" or "refusal" or "model_context_window_exceeded"))
+                Failure = new(PlaygroundFailureKind.InvalidResponse, "服务商未确认本轮的结束原因，已保留收到的部分回复。");
+        }
         public IEnumerable<PlaygroundProviderEvent> CompleteLegacyGeminiStream()
         {
             if (!Terminal && owner.Kind == PlaygroundProviderKind.Gemini && geminiLegacyTerminal is { } legacy)
@@ -302,9 +335,9 @@ internal sealed partial class NativePlaygroundProvider
             if (owner.Kind == PlaygroundProviderKind.Claude)
             {
                 var content = root["content"] as JsonArray ?? throw Invalid(); Output = new(new JsonObject { ["role"] = "assistant", ["content"] = content.DeepClone() });
-                StopReason = String(root["stop_reason"], "end_turn"); Terminal = true;
+                StopReason = String(root["stop_reason"]); Terminal = true;
                 if (String(root["stop_details"]?["type"]) == "refusal" || StopReason == "refusal") Refused = true;
-                if (StopReason == "pause_turn") Failure = new(PlaygroundFailureKind.InvalidResponse, "服务端检索暂停，未自动继续发送计费请求。");
+                CheckClaudeStop();
                 foreach (var part in content) SearchData(part);
             }
             else if (owner.Kind == PlaygroundProviderKind.Gemini)
@@ -334,29 +367,25 @@ internal sealed partial class NativePlaygroundProvider
         }
         public ImmutableArray<PlaygroundToolCall> ToolCalls()
         {
-            if (owner.Kind == PlaygroundProviderKind.Gemini && geminiStreaming
-                && blocks.Any(pair => String(pair.Value["type"]) == "function_call" && !geminiClosedSteps.Contains(pair.Key)))
+            if ((owner.Kind == PlaygroundProviderKind.Claude || owner.Kind == PlaygroundProviderKind.Gemini && geminiStreaming)
+                && blocks.Any(pair => String(pair.Value["type"]) is ("function_call" or "tool_use") && !closedSteps.Contains(pair.Key)))
                 throw Invalid("服务商工具步骤未完整结束，未执行半截工具调用。");
             var result = ImmutableArray.CreateBuilder<PlaygroundToolCall>(); var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var item in Output)
+            foreach (var call in owner.ToolCallCandidates(Output))
             {
-                // Do not let the conditional infer JsonArray for [item]: adding
-                // an already-owned node to another JsonArray throws at runtime.
-                IEnumerable<JsonNode?> values = owner.Kind == PlaygroundProviderKind.Claude ? item?["content"] as JsonArray ?? [] : new JsonNode?[] { item };
-                foreach (var call in values)
-                {
-                    string type = String(call?["type"]); if (type is not ("function_call" or "tool_use")) continue;
-                    string name = String(call?["name"]), id = String(call?[owner.Kind == PlaygroundProviderKind.Claude || owner.Kind == PlaygroundProviderKind.Gemini ? "id" : "call_id"]);
-                    if (owner.Kind == PlaygroundProviderKind.ChatGPT && call?["namespace"] is not null && String(call["namespace"]) != "the_order")
-                        throw Invalid("ChatGPT 请求了本会话未授权的工具命名空间。");
-                    if (id.Length is < 1 or > 200 || !ids.Add(id) || !owner.Capabilities(request.Model, request.Endpoint).Tools
-                        || !request.Tools.Any(t => t.Name == name)) throw Invalid("服务商请求了未授权或重复的工具调用。");
-                    string args = owner.Kind == PlaygroundProviderKind.Claude ? call?["input"]?.ToJsonString() ?? "{}"
-                        : owner.Kind == PlaygroundProviderKind.Gemini ? call?["arguments"]?.ToJsonString() ?? "{}" : String(call?["arguments"]);
-                    if (args.Length > 32000 || JsonNode.Parse(args, documentOptions: new() { MaxDepth = 24 }) is not JsonObject) throw Invalid("工具参数未完整返回或超过限制。");
-                    result.Add(new(id, name, args));
-                }
+                string type = String(call?["type"]); if (type is not ("function_call" or "tool_use")) continue;
+                string name = String(call?["name"]), id = String(call?[owner.Kind == PlaygroundProviderKind.Claude || owner.Kind == PlaygroundProviderKind.Gemini ? "id" : "call_id"]);
+                if (owner.Kind == PlaygroundProviderKind.ChatGPT && call?["namespace"] is not null && String(call["namespace"]) != "the_order")
+                    throw Invalid("ChatGPT 请求了本会话未授权的工具命名空间。");
+                if (id.Length is < 1 or > 200 || !ids.Add(id) || !owner.Capabilities(request.Model, request.Endpoint).Tools
+                    || !request.Tools.Any(t => t.Name == name)) throw Invalid("服务商请求了未授权或重复的工具调用。");
+                string args = owner.Kind == PlaygroundProviderKind.Claude ? call?["input"]?.ToJsonString() ?? "{}"
+                    : owner.Kind == PlaygroundProviderKind.Gemini ? call?["arguments"]?.ToJsonString() ?? "{}" : String(call?["arguments"]);
+                if (args.Length > 32000 || JsonNode.Parse(args, documentOptions: new() { MaxDepth = 24 }) is not JsonObject) throw Invalid("工具参数未完整返回或超过限制。");
+                result.Add(new(id, name, args));
             }
+            if (owner.Kind == PlaygroundProviderKind.Claude && (StopReason == "tool_use") != (result.Count > 0))
+                throw Invalid("服务商的结束原因与本地工具调用不一致。");
             if (StopReason == "tool_calls" && result.Count == 0) throw Invalid("服务商要求续接，但没有返回完整工具调用。");
             return result.ToImmutable();
         }
@@ -432,16 +461,19 @@ internal sealed partial class NativePlaygroundProvider
         }
         public ImmutableArray<PlaygroundSource> Sources()
         {
+            if (citations.Count == 0) return [];
+            var rangedUrls = citations.Where(c => c.Offset.HasValue).Select(c => String(c.Value["url"])).ToHashSet(StringComparer.Ordinal);
+            bool? surrogateFree = null;
             var sources = ImmutableArray.CreateBuilder<PlaygroundSource>(); var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in citations)
             {
                 var citation = entry.Value; var offset = entry.Offset;
                 string url = String(citation["url"]); if (!SafePublicUrl(url, out string normalized)) continue;
-                if (offset is null && citations.Any(c => c.Offset is not null && String(c.Value["url"]) == url)) continue;
+                if (offset is null && rangedUrls.Contains(url)) continue;
                 int? start = Count(citation["start_index"]), end = Count(citation["end_index"]);
                 bool exact = offset is not null && start is not null && end is not null && end > start
                     && (long)end.Value + offset.Value <= text.Length
-                    && (owner.Kind == PlaygroundProviderKind.Gemini ? entry.GeminiRangeMapped : !Text.Any(char.IsSurrogate));
+                    && (owner.Kind == PlaygroundProviderKind.Gemini ? entry.GeminiRangeMapped : (surrogateFree ??= !Text.Any(char.IsSurrogate)));
                 if (exact) { start += offset; end += offset; } else { start = null; end = null; }
                 string fingerprint = normalized + "|" + start + "|" + end;
                 if (!seen.Add(fingerprint)) continue;

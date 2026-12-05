@@ -50,7 +50,7 @@ public sealed class LaunchTests(ITestOutputHelper output)
     [InlineData("quick-launcher", ProcessTrackingState.RunningLimited)]
     public async Task ActualWindowsLauncherPatternsHaveBoundedSafeOutcomes(string mode, ProcessTrackingState expected)
     {
-        await using var f = new LaunchFixture(observedHandoff: mode == "launcher");
+        await using var f = new LaunchFixture(observedHandoff: mode is "launcher" or "chain");
         f.Set(mode);
         var events = new List<ProcessEvent>(); f.Service.ProcessChanged += e => { lock (events) events.Add(e); };
         await f.Approve(); f.Observation?.Requested(); var started = await f.Service.LaunchAsync("g");
@@ -300,7 +300,7 @@ internal sealed class LaunchFixture : IAsyncDisposable
         if (Observation is not null) Service.ProcessChanged += Observation.ProcessChanged;
     }
     public void Set(string mode, string[]? arguments = null) => Library.Entry = Library.Entry with
-    { Installations = [new("i", Game, Exe, [Reports, mode, "run", .. Observation is not null && mode == "launcher" ? new[] { "--observed-handoff" } : [], .. arguments ?? []])] };
+    { Installations = [new("i", Game, Exe, [Reports, mode, "run", .. Observation is not null && mode is ("launcher" or "chain") ? new[] { "--observed-handoff" } : [], .. arguments ?? []])] };
     public async Task Approve()
     {
         var prepared = await Service.PrepareAsync("g", null); Assert.NotNull(prepared.Snapshot);

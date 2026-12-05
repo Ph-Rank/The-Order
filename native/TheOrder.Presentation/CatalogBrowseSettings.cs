@@ -2,7 +2,7 @@ using TheOrder.Application;
 
 namespace TheOrder.Presentation;
 
-public sealed class CatalogBrowseSettings(ICatalogBrowsePreferencesStore store, CatalogBrowsePolicy policy) : ObservableState, IAsyncDisposable
+public sealed class CatalogBrowseSettings(IPreferenceStore<CatalogBrowsePreference> store, CatalogBrowsePolicy policy) : ObservableState, IAsyncDisposable
 {
     private bool initialized, readOnly, saving, disposed;
     private Task write = Task.CompletedTask;

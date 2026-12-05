@@ -67,17 +67,24 @@ $props=@"
 "@
 $propsPath=Join-Path $engine 'TheOrder.props'
 if(-not(Test-Path -LiteralPath $propsPath) -or [IO.File]::ReadAllText($propsPath) -ne $props){[IO.File]::WriteAllText($propsPath,$props,[Text.UTF8Encoding]::new($false))}
+$buildPath = $env:Path
 foreach ($arch in $(if($Architecture -eq 'all') {@('x64','x86')} else {@($Architecture)})) {
+ $env:Path = $buildPath
  & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch $arch -HostArch amd64 -SkipAutomaticLocation | Out-Null
  $platform=if($arch -eq 'x86') {'Win32'} else {'x64'}
  $machine=if($arch -eq 'x86') {'X86'} else {'X64'}
+ if ((Get-Command cl.exe).Source -notlike "*/$arch/cl.exe".Replace('/','\')) {
+  throw "Visual Studio did not select the requested $arch compiler."
+ }
  $intermediate=Join-Path $work ('native-bin/'+$platform);$out=Join-Path $payload $arch
  [IO.Directory]::CreateDirectory($intermediate) | Out-Null;[IO.Directory]::CreateDirectory($out) | Out-Null
  Push-Location (Join-Path $detours 'src')
  try {Invoke-Checked {nmake.exe /nologo "DETOURS_TARGET_PROCESSOR=$machine" 'CFLAGS=/W4 /WX /MT /Gy /O2 /Zl /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0xA00'}} finally {Pop-Location}
  Copy-Item -LiteralPath (Join-Path $detours ('lib.'+$machine+'/detours.lib')) -Destination (Join-Path $intermediate 'detours.lib') -Force
  $sdk=Join-Path $engine 'include';$imgui=Join-Path $engine 'deps/imgui'
- $common=@('/nologo','/std:c++17','/EHsc','/O2','/MT','/utf-8','/W4','/WX',('/I'+$sdk),('/I'+$imgui),('/I'+(Join-Path $detours 'include')))
+ # ImGui assertions retain the compiler's header spelling in the shipped add-on.
+ $common=@('/nologo','/std:c++17','/EHsc','/O2','/MT','/utf-8','/W4','/WX') +
+   @($sdk,$imgui,(Join-Path $detours 'include') | ForEach-Object { '/I'+[IO.Path]::GetRelativePath($intermediate,$_) })
  Push-Location $intermediate
  try {
   Invoke-Checked {cl.exe @common (Join-Path $source 'GuideAddon.cpp') /link /DLL ('/IMPLIB:'+(Join-Path $intermediate 'GuideAddon.lib')) ('/OUT:'+(Join-Path $payload ('TheOrder.Guide.addon'+$(if($arch -eq 'x86'){'32'}else{'64'})))) user32.lib}

@@ -28,6 +28,42 @@ public sealed class CollectionSyncTests
     }
 
     [Fact]
+    public void EightDimensionalRatingsRoundTheMeanBeforeConvertingPlatformScale()
+    {
+        var aspects = new RatingAspects(8, 9, 7, 8, 10, 8, 9, 9);
+        var entry = Entry() with { PersonalRating = aspects.Average, RatingAspects = aspects };
+        Assert.Equal(8.5, entry.PersonalRating);
+        Assert.Equal(new(CollectionSite.Vndb, "v103", 1, 90), CollectionUpdate.From(entry, CollectionSite.Vndb));
+        Assert.Equal(new(CollectionSite.Bangumi, "102", 3, 9), CollectionUpdate.From(entry, CollectionSite.Bangumi));
+        var nextMoe = CollectionUpdate.From(entry, CollectionSite.NextMoe)!;
+        Assert.Equal(9, nextMoe.Rating);
+        Assert.Equal(aspects, nextMoe.AspectScores);
+        var updated = entry with { RatingAspects = aspects with { Art = 9, Story = 8 } };
+        Assert.Equal(new(CollectionSite.NextMoe, "101", 3, null), nextMoe.RetainCurrentFields(updated));
+        Assert.Null(CollectionUpdate.From(entry, CollectionSite.NextMoe, CollectionFields.Status)!.AspectScores);
+    }
+
+    [Fact]
+    public void EveryAttainableEightAspectMeanKeepsItsExactLocalValueAndRoundsOnlyForUpload()
+    {
+        for (int total = 8; total <= 80; total++)
+        {
+            var points = total - 8;
+            int Next() { var extra = Math.Min(9, points); points -= extra; return 1 + extra; }
+            var scores = new RatingAspects(Next(), Next(), Next(), Next(), Next(), Next(), Next(), Next());
+            var entry = Entry() with { RatingAspects = scores, PersonalRating = scores.Average };
+            Assert.True(scores.IsValid);
+            Assert.Equal(total / 8d, scores.Average);
+            var rounded = (total + 4) / 8;
+            Assert.Equal(rounded, CollectionUpdate.From(entry, CollectionSite.Bangumi)!.Rating);
+            Assert.Equal(rounded * 10, CollectionUpdate.From(entry, CollectionSite.Vndb)!.Rating);
+            var kun = CollectionUpdate.From(entry, CollectionSite.NextMoe)!;
+            Assert.Equal(rounded, kun.Rating);
+            Assert.Equal(scores, kun.AspectScores);
+        }
+    }
+
+    [Fact]
     public void UnsetFieldsAndInconsistentReferencesCannotOverwriteRemoteData()
     {
         var entry = Entry();
@@ -128,9 +164,12 @@ public sealed class CollectionSyncTests
         api.Replies.Enqueue(new(HttpStatusCode.NoContent));
         using var http = new HttpClient(api);
         var auth = new VndbAuthorization(store, new VndbAccountProvider(http));
-        var readOnly = await Assert.ThrowsAsync<CollectionSyncException>(() => auth.SaveAsync(Token, default));
+        await auth.SaveAsync(Token, default);
+        Assert.Equal(VndbListAccess.Read, auth.ConnectedAccount!.Access);
+        var readOnly = await Assert.ThrowsAsync<CollectionSyncException>(() =>
+            auth.WriteAsync(new(CollectionSite.Vndb, "v103", 2, 84), auth.ConnectedAccount!, default));
         Assert.Equal(CollectionSyncFailure.MissingPermission, readOnly.Failure);
-        Assert.Null(store.Value);
+        Assert.Single(api.Requests);
 
         await auth.SaveAsync(Token, default);
         var account = Assert.IsType<VndbAccount>(auth.ConnectedAccount);
@@ -191,7 +230,7 @@ public sealed class CollectionSyncTests
         await writer.WriteAsync(new(CollectionSite.Bangumi, "102", null, 8), captured, default);
         var r = Assert.Single(api.Requests);
         Assert.Equal("https://api.bgm.tv/v0/users/-/collections/102", r.Uri);
-        Assert.Equal(HttpMethod.Post, r.Method);
+        Assert.Equal(HttpMethod.Patch, r.Method);
         Assert.Equal("Bearer synthetic_bangumi_token", r.Authorization);
         Assert.Equal("application/json", r.ContentType);
         Assert.Equal("""{"rate":8}""", r.Body);
@@ -219,7 +258,42 @@ public sealed class CollectionSyncTests
         Assert.Equal(failure, error.Failure);
         Assert.Contains($"HTTP {(int)returnedStatus}", error.Message);
         Assert.DoesNotContain("server-only", error.Message);
-        Assert.Single(api.Requests);
+        Assert.Equal(HttpMethod.Post, Assert.Single(api.Requests).Method);
+    }
+
+    [Fact]
+    public async Task MissingBangumiCollectionDoesNotTurnRatingOnlyIntoAnUpsert()
+    {
+        var access = new BangumiAccessContext();
+        var auth = new BangumiAuthorization(new BangumiStore(), new BangumiAccountStub(), access);
+        await auth.SaveAsync("synthetic_bangumi_token", default);
+        using var api = new RecordingHandler();
+        api.Replies.Enqueue(new(HttpStatusCode.NotFound));
+        using var http = new HttpClient(api);
+        var writer = new BangumiCollectionWriter(http, access);
+        var error = await Assert.ThrowsAsync<CollectionSyncException>(() => writer.WriteAsync(
+            new(CollectionSite.Bangumi, "102", null, 8), access.Capture(), default));
+        Assert.Equal(CollectionSyncFailure.CollectionUnavailable, error.Failure);
+        Assert.Equal(HttpMethod.Patch, Assert.Single(api.Requests).Method);
+    }
+
+    [Theory]
+    [InlineData(404, """{"code":"UNKNOWN_RECORD_STATE"}""")]
+    [InlineData(404, "{}")]
+    [InlineData(200, """{"object":"rating","work_id":"101","overall":6}""")]
+    [InlineData(200, """{"object":"rating","work_id":"101","overall":6,"recommend":"yes","aspect_scores":{"future_dimension":8}}""")]
+    public async Task UnreadableOrNewerRemoteReviewCannotBecomeAFreshEightDimensionWrite(int status, string body)
+    {
+        var access = new NextMoeAuthTests.Fixture();
+        await access.SignIn();
+        using var api = new RecordingHandler();
+        api.Replies.Enqueue(Json(body, (HttpStatusCode)status));
+        using var http = new HttpClient(api);
+        var update = new CollectionUpdate(CollectionSite.NextMoe, "101", null, 8) { AspectScores = new(8, 8, 8, 8, 8, 8, 8, 8) };
+        var result = await new NextMoePersonalApi(http, access.Auth, new()).WriteAsync(update, await access.Auth.AuthContext.CaptureAsync(default), default);
+        Assert.False(result.RatingSynced);
+        Assert.NotNull(result.Error);
+        Assert.Equal(HttpMethod.Get, Assert.Single(api.Requests).Method);
     }
 
     [Fact]
@@ -318,6 +392,43 @@ public sealed class CollectionSyncTests
         Assert.Equal(9, rating.RootElement.GetProperty("aspect_scores").GetProperty("story").GetInt32());
         Assert.False(rating.RootElement.TryGetProperty("short_summary_html", out _));
         Assert.False(rating.RootElement.TryGetProperty("playtime", out _));
+    }
+
+    [Fact]
+    public async Task NextMoeEightDimensionalWriteChecksEachAspectEvenWhenTheOverallIsUnchanged()
+    {
+        var access = new NextMoeAuthTests.Fixture();
+        await access.SignIn();
+        using var api = new RecordingHandler();
+        const string previous = """{"object":"rating","work_id":"101","overall":9,"recommend":"yes","short_summary":"已写短评","aspect_scores":{"art":5},"spoiler_level":"portion"}""";
+        const string updated = """{"object":"rating","work_id":"101","overall":9,"aspect_scores":{"art":8,"story":9,"music":7,"character":8,"route":10,"system":8,"voice":9,"replay_value":9}}""";
+        api.Replies.Enqueue(Json(previous));
+        api.Replies.Enqueue(Json(updated));
+        api.Replies.Enqueue(Json(updated));
+        api.Replies.Enqueue(Json(previous));
+        api.Replies.Enqueue(Json(previous));
+        using var http = new HttpClient(api);
+        var writer = new NextMoePersonalApi(http, access.Auth, new());
+        var captured = await access.Auth.AuthContext.CaptureAsync(default);
+        var update = new CollectionUpdate(CollectionSite.NextMoe, "101", null, 9)
+            { AspectScores = new(8, 9, 7, 8, 10, 8, 9, 9) };
+        var first = await writer.WriteAsync(update, captured, default);
+        Assert.Null(first.Error);
+        Assert.True(first.RatingSynced);
+        Assert.Equal(HttpMethod.Put, api.Requests[1].Method);
+        using var request = JsonDocument.Parse(api.Requests[1].Body!);
+        using var response = JsonDocument.Parse(updated);
+        foreach (var expected in response.RootElement.GetProperty("aspect_scores").EnumerateObject())
+            Assert.Equal(expected.Value.GetInt32(), request.RootElement.GetProperty("aspect_scores").GetProperty(expected.Name).GetInt32());
+        Assert.Equal("yes", request.RootElement.GetProperty("recommend").GetString());
+        Assert.Equal("已写短评", request.RootElement.GetProperty("short_summary").GetString());
+        Assert.Equal("portion", request.RootElement.GetProperty("spoiler_level").GetString());
+        var repeat = await writer.WriteAsync(update, captured, default);
+        Assert.True(repeat.RatingSynced);
+        Assert.Equal(3, api.Requests.Count);
+        var mismatch = await writer.WriteAsync(update, captured, default);
+        Assert.False(mismatch.RatingSynced);
+        Assert.NotNull(mismatch.Error);
     }
 
     [Fact]

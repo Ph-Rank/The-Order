@@ -30,7 +30,8 @@ internal sealed partial class NativePlaygroundProvider
         // The host validates permissions, admitted historical messages and the
         // exact library snapshot before it supplies this chain binding. Provider
         // identities are checked again here, before credentials or HTTP access.
-        return (JsonArray)items.DeepClone();
+        envelope.AsObject().Remove("items");
+        return items;
     }
 
     private PlaygroundConversationTape? MakeConversationTape(PlaygroundProviderRequest request, JsonArray items, JsonArray output)
@@ -38,14 +39,13 @@ internal sealed partial class NativePlaygroundProvider
         if (Kind != PlaygroundProviderKind.Gemini || !Capabilities(request.Model, request.Endpoint).Verified
             || string.IsNullOrWhiteSpace(request.ConversationBinding)
             || request.ConversationBinding.Length > 512 || ContainsTapeImage(items) || ContainsTapeImage(output)) return null;
-        var history = (JsonArray)items.DeepClone();
-        foreach (var step in output) history.Add(step?.DeepClone());
-        if (history.Count < 1) return null;
+        foreach (var step in output) items.Add(step?.DeepClone());
+        if (items.Count < 1) return null;
         string data = new JsonObject { ["kind"] = "gemini-conversation-v1", ["wire"] = Wire,
             ["binding"] = request.ConversationBinding, ["provider"] = Kind.ToString(), ["model"] = CleanModel(request.Model),
             ["endpoint"] = PlaygroundProviderEndpoints.Normalize(Kind, request.Endpoint),
             ["conversation"] = request.ConversationId.ToString("N"), ["last_turn"] = request.TurnId.ToString("N"),
-            ["items"] = history }.ToJsonString();
+            ["items"] = items }.ToJsonString();
         // A valid final answer remains complete even if a chain cannot fit the
         // bounded ephemeral cache. The host then starts a clearly portable chain.
         return data.Length <= MaximumPrivateStateCharacters ? new(request.ConversationBinding, data) : null;

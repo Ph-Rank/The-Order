@@ -202,12 +202,12 @@ public sealed class LanguagePreferenceTests
         using var next=f.Open();await using var store=new LanguagePreferencesStore(next.Configuration());Assert.Equal(language,(await store.LoadAsync()).Preference.Language);
         for(int i=0;i<names.Length;i++)Assert.Equal(original[i],File.ReadAllBytes(Path.Combine(f.Root,names[i])));
     }
-    [Theory][InlineData("version")][InlineData("profile")][InlineData("store")][InlineData("unknown")][InlineData("language")][InlineData("oversize")]
+    [Theory][InlineData("version")][InlineData("versionType")][InlineData("profile")][InlineData("store")][InlineData("unknown")][InlineData("language")][InlineData("oversize")]
     public async Task ForeignOrFutureChoiceCannotBeSilentlyOverwritten(string fault)
     {
         using var f=new ProfileFixture();using var p=f.Open();await using var s=new LanguagePreferencesStore(p.Configuration());await s.SaveAsync(new("ja"));
         var path=Path.Combine(f.Root,LanguagePreferencesStore.FileName);var json=JsonNode.Parse(File.ReadAllBytes(path))!;
-        if(fault=="version")json["Version"]=2;else if(fault=="profile")json["ProfileId"]=Guid.NewGuid();else if(fault=="store")json["StoreId"]=Guid.NewGuid();else if(fault=="language")json["Language"]="future-lang";else json["Future"]=true;
+        if(fault=="version")json["Version"]=2;else if(fault=="versionType")json["Version"]="1";else if(fault=="profile")json["ProfileId"]=Guid.NewGuid();else if(fault=="store")json["StoreId"]=Guid.NewGuid();else if(fault=="language")json["Language"]="future-lang";else json["Future"]=true;
         File.WriteAllText(path,fault=="oversize"?new string('x',4097):json.ToJsonString());var before=File.ReadAllBytes(path);
         var read=await s.LoadAsync();Assert.True(read.ReadOnly);Assert.Equal("system",read.Preference.Language);
         await Assert.ThrowsAsync<InvalidDataException>(()=>s.SaveAsync(new("en")));Assert.Equal(before,File.ReadAllBytes(path));
@@ -236,10 +236,10 @@ public sealed class LanguagePreferenceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>s.SaveAsync(new("ja"),new(true)));Assert.False(File.Exists(Path.Combine(f.Root,LanguagePreferencesStore.FileName)));
         await s.DisposeAsync();await Assert.ThrowsAsync<ObjectDisposedException>(()=>s.SaveAsync(new("ja")));
     }
-    private sealed class Store:ILanguagePreferencesStore
+    private sealed class Store:IPreferenceStore<LanguagePreference>
     {
         public string Choice="system";public bool Fail; public TaskCompletionSource? Held;
-        public Task<LanguagePreferenceRead> LoadAsync(CancellationToken c=default)=>Task.FromResult(new LanguagePreferenceRead(new(Choice)));
+        public Task<PreferenceRead<LanguagePreference>> LoadAsync(CancellationToken c=default)=>Task.FromResult(new PreferenceRead<LanguagePreference>(new(Choice)));
         public async Task SaveAsync(LanguagePreference p,CancellationToken c=default){if(Held is not null)await Held.Task;if(Fail)throw new IOException("synthetic");Choice=p.Language;}
     }
     [Fact]public async Task ChineseOnlyBuildPreservesSavedChoiceAndCanReenableMultilingualLater()

@@ -9,6 +9,40 @@ namespace TheOrder.Tests;
 
 public sealed class PlaygroundModelCatalogProviderTests
 {
+    [Theory]
+    [InlineData(PlaygroundProviderKind.Claude)]
+    [InlineData(PlaygroundProviderKind.Gemini)]
+    public async Task CompleteDirectoryBudgetsFollowTheSelectedModelAndSurviveAnIncompleteRefresh(PlaygroundProviderKind kind)
+    {
+        bool google = kind == PlaygroundProviderKind.Gemini;
+        JsonObject Model(string id, int input, int output) => google
+            ? new() { ["name"] = "models/" + id, ["inputTokenLimit"] = input, ["outputTokenLimit"] = output }
+            : new() { ["id"] = id, ["max_input_tokens"] = input, ["max_tokens"] = output };
+        var models = new JsonArray(Model("small", 16000, 2048), Model("large", 200000, 32000));
+        var complete = google ? new JsonObject { ["models"] = models } : new() { ["data"] = models, ["has_more"] = false };
+        var partial = google ? new JsonObject { ["models"] = new JsonArray(Model("small", 200, 40)), ["nextPageToken"] = "next" }
+            : new() { ["data"] = new JsonArray(Model("small", 200, 40)), ["has_more"] = true, ["last_id"] = "small" };
+        var answer = JsonNode.Parse(google
+            ? """{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"OK"}]}]}"""
+            : """{"stop_reason":"end_turn","content":[{"type":"text","text":"OK"}]}""")!.AsObject();
+        using var fixture = new Fixture(kind, Json(complete), Json(partial), Json(new()), Json(answer), Json(answer));
+        var provider = fixture.Provider;
+        var list = await provider.ListModelsAsync(provider.DefaultEndpoint, default);
+        Assert.Equal(16000L, list[0].Capabilities.ContextTokens);
+        Assert.Equal(200000L, list[1].Capabilities.ContextTokens);
+        await Assert.ThrowsAsync<PlaygroundProviderException>(() => provider.ListModelsAsync(provider.DefaultEndpoint, default));
+        foreach (var (id, expected) in new[] { ("small", 2048), ("large", 12000) })
+        {
+            var request = new PlaygroundProviderRequest(Guid.NewGuid(), Guid.NewGuid(), kind, provider.DefaultEndpoint, id, "", [new("user", "hello")])
+                { Binding = "fixture", MaximumOutputTokens = 12000 };
+            var events = new List<PlaygroundProviderEvent>();
+            await foreach (var item in provider.SendAsync(request, default)) events.Add(item);
+            Assert.Contains(events, e => e.Kind == PlaygroundProviderEventKind.Completed);
+            var body = JsonNode.Parse(fixture.Handler.Requests[^1].Body!)!;
+            Assert.Equal(expected, (google ? body["generation_config"]!["max_output_tokens"] : body["max_tokens"])!.GetValue<int>());
+        }
+        Assert.Null(provider.Capabilities("unlisted", provider.DefaultEndpoint).ContextTokens);
+    }
     [Fact]
     public async Task GoogleReadsBeyondFivePagesAndPreservesCamelAndSnakeGenerationMetadata()
     {

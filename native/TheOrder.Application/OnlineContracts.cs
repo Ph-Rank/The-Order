@@ -4,7 +4,7 @@ using TheOrder.Domain;
 
 namespace TheOrder.Application;
 
-public enum OnlineFailure { NoCredential, InvalidCredential, Unauthorized, Forbidden, NotFound, RateLimited, Server, Offline, Timeout, InvalidResponse, ResponseTooLarge, InvalidRequest, RedirectBlocked, MergeLoop, MergeLimit, CredentialStorage, CredentialStorageCorrupt, LoginRequired, UserIdentityRequired, ScopeRequired, QuotaExceeded, Conflict }
+public enum OnlineFailure { NoCredential, InvalidCredential, Unauthorized, Forbidden, NotFound, RateLimited, Server, Offline, Timeout, InvalidResponse, ResponseTooLarge, InvalidRequest, RedirectBlocked, MergeLoop, MergeLimit, CredentialStorage, CredentialStorageCorrupt, LoginRequired, UserIdentityRequired, ScopeRequired, QuotaExceeded, Conflict, UnsupportedRatingDimensions }
 public sealed class OnlineException(OnlineFailure failure, TimeSpan? retryAfter = null) : Exception(MessageFor(failure))
 {
     public OnlineFailure Failure { get; } = failure;
@@ -16,6 +16,7 @@ public sealed class OnlineException(OnlineFailure failure, TimeSpan? retryAfter 
         OnlineFailure.ScopeRequired => "这项操作需要账号权限。请在「资料与账号」重新授权 NextMoe。",
         OnlineFailure.QuotaExceeded => "今天的在线额度已用完，已暂停请求。可稍后再试；本地书架仍可使用。",
         OnlineFailure.Conflict => "资料已在另一侧发生变化，请重新预览并选择要保留的结果。",
+        OnlineFailure.UnsupportedRatingDimensions => "这条云端评分含有新版维度，请在 NextMoe 编辑或更新客户端。",
         OnlineFailure.NoCredential => UiText.Get("请在设置中检查当前资料访问方式。"),
         OnlineFailure.InvalidCredential => UiText.Get("API 密钥格式不正确或已失效，请重新填写。"),
         OnlineFailure.Unauthorized => UiText.Get("当前访问未获授权，请在设置中检查登录状态或 API Key。"),

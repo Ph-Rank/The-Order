@@ -260,12 +260,16 @@ public sealed class RecognitionReviewService : IAsyncDisposable
                 var releases = await catalog.ReleasesAsync(work.Id, token).ConfigureAwait(false);
                 // Keep the competitors' original bounded release evidence. Dropping it can veto a
                 // still-valid competitor and fabricate uniqueness when the selected work changes.
-                IEnumerable<WorkMetadata> context = automatic ? result.Candidates.Select(c => c.Work.Id == work.Id ? work : c.Work) : [work];
+                IEnumerable<WorkMetadata> context = automatic
+                    ? result.Candidates.Select(c => c.Work.Id == work.Id ? work : c.Work).Concat(result.AdditionalCompetitors)
+                    : [work];
                 var releaseContext = automatic ? result.ReleaseContext.SetItem(work.Id, releases)
                     : ImmutableDictionary<string, ImmutableArray<ReleaseIdentity>>.Empty.Add(work.Id, releases);
                 var ranked = await Task.Run(() => ranker.Rank(result.Identity.Evidence, context, releaseContext, token), token).ConfigureAwait(false);
                 var current = ranked.FirstOrDefault(c => c.Work.Id == work.Id);
                 if (current is null || current.Vetoed) throw new InvalidDataException(UiText.Get("最新详情与本地证据存在冲突，请重新核对。"));
+                if (automatic && AutomaticRecognitionPolicy.ConflictsWithManualBinding(input.Entry.CollectionBindings, work))
+                    throw new InvalidDataException(UiText.Get("候选与手动绑定的网站编号冲突，请核对后选择作品。"));
                 if (automatic && (ranked[0].Work.Id != work.Id || !current.HighConfidence || !AutomaticRecognitionPolicy.Eligible(current)))
                     throw new InvalidDataException(UiText.Get("最新详情已不满足唯一且大于 0.9 的自动应用条件，请手动核对。"));
             }

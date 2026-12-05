@@ -21,7 +21,10 @@ public sealed partial class SettingsPage
         try { return await dialog.ShowInShellAsync(); }
         finally { if (ReferenceEquals(backupDialog, dialog)) backupDialog = null; }
     }
-    private void OnBackupState(object? sender, PropertyChangedEventArgs e) => SynchronizeBackups();
+    private void OnBackupState(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Backups.CanOperate) or nameof(Backups.Records)) SynchronizeBackups();
+    }
     private void SynchronizeBackups()
     {
         synchronizingBackups = true; AutomaticBackup.IsOn = Backups.Automatic;

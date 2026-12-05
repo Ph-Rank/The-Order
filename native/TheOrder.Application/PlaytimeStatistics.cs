@@ -17,24 +17,25 @@ public static class PlaytimeStatistics
         => Build(entries, zone, cancellation, null);
 
     internal static PlaytimeReport Build(IEnumerable<LibraryEntry> entries, TimeZoneInfo zone, CancellationToken cancellation,
-        Action<LibraryEntry, DateTimeOffset, DateTimeOffset>? addSession)
+        StatisticsSessionTimeline? timeline)
     {
         var rows = new Dictionary<(string, DateOnly), DailyPlaytime>(); long unknown = 0, total = 0;
         foreach (var e in entries)
         {
             cancellation.ThrowIfCancellationRequested();
             long attributed = 0; total = checked(total + e.EffectivePlaySeconds);
-            foreach (var s in e.RecordedSessions)
+            var earliest = DateTimeOffset.MaxValue;
+            foreach (var s in e.Sessions)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (s.Seconds <= 0 || !TryGetAccountingWindow(s, out var start, out var end)
-                    || end <= start || (end - start).TotalDays > 367 || s.Seconds > (end - start).TotalSeconds + 1) continue;
+                if (!TryGetWindow(s, includeIncomplete: true, out var start, out var end)) continue;
+                bool completed = s.Native is null or { Lifecycle: SessionLifecycle.Completed };
+                if (completed && start < earliest) earliest = start;
                 var first = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, zone).DateTime);
                 var last = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(end.AddTicks(-1), zone).DateTime);
                 if (first.Year is < 2 or > 9998 || last.Year > 9998) continue;
                 var duration = Math.Min(s.Seconds, Math.Max(0, e.TotalPlaySeconds - attributed));
-                if (duration > 0 && (s.Native is null or { Lifecycle: SessionLifecycle.Completed }))
-                    addSession?.Invoke(e, start, end);
+                if (duration > 0 && completed) timeline?.AddSession(e, start, end);
                 long left = duration; var cursor = start;
                 for (var day = first; day <= last; day = day.AddDays(1))
                 {
@@ -45,38 +46,33 @@ public static class PlaytimeStatistics
                     Add(day, seconds, 0, first != last || duration != s.Seconds);
                 }
             }
+            timeline?.RememberEarliest(e.Id, earliest);
             unknown = checked(unknown + Math.Max(0, e.TotalPlaySeconds - attributed));
             foreach (var m in e.ManualPlaytime.Where(m => !m.Undone)) Add(DateOnly.ParseExact(m.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture), 0, m.Seconds, false);
             void Add(DateOnly day, long automatic, long manual, bool estimated)
             {
-                var key = (e.Id, day); var old = rows.GetValueOrDefault(key) ?? new(e.Id, e.Name, day, 0, 0, false);
-                rows[key] = old with { RecordedSeconds = checked(old.RecordedSeconds + automatic), ManualSeconds = checked(old.ManualSeconds + manual), Estimated = old.Estimated || estimated };
+                var key = (e.Id, day);
+                rows[key] = rows.TryGetValue(key, out var old)
+                    ? old with { RecordedSeconds = checked(old.RecordedSeconds + automatic), ManualSeconds = checked(old.ManualSeconds + manual), Estimated = old.Estimated || estimated }
+                    : new(e.Id, e.Name, day, automatic, manual, estimated);
             }
         }
         return new([.. rows.Values.OrderBy(x => x.Date).ThenBy(x => x.GameId, StringComparer.Ordinal)], unknown, total);
     }
-    private static bool TryGetAccountingWindow(PlaySession session, out DateTimeOffset start, out DateTimeOffset end)
+    internal static bool TryGetWindow(PlaySession session, bool includeIncomplete, out DateTimeOffset start, out DateTimeOffset end)
     {
+        start = end = default;
+        if (session.Seconds <= 0 || session.Native?.AwaitingRecordingMinimum == true) return false;
         // ProcessGone seals confirmed samples. The accounting cutoff bounds those samples without asserting an exit time.
-        if (session.Native is { Lifecycle: SessionLifecycle.Incomplete, Reason: SessionReason.ProcessGone,
+        if (includeIncomplete && session.Native is { Lifecycle: SessionLifecycle.Incomplete, Reason: SessionReason.ProcessGone,
             StartedAtUtc: { } observedStart, AccountingCutoffAtUtc: { } cutoff })
         {
             start = observedStart;
             end = cutoff;
-            return true;
         }
-        start = end = default;
-        return (session.Native is null or { Lifecycle: SessionLifecycle.Completed })
-            && Parse(session.StartedAt, out start) && Parse(session.EndedAt, out end);
-    }
-
-    internal static bool TryGetCompletedWindow(PlaySession session, out DateTimeOffset start, out DateTimeOffset end)
-    {
-        start = end = default;
-        return session.Seconds > 0
-            && (session.Native is null or { Lifecycle: SessionLifecycle.Completed })
-            && Parse(session.StartedAt, out start) && Parse(session.EndedAt, out end)
-            && end > start && (end - start).TotalDays <= 367 && session.Seconds <= (end - start).TotalSeconds + 1;
+        else if (session.Native is not (null or { Lifecycle: SessionLifecycle.Completed })
+            || !Parse(session.StartedAt, out start) || !Parse(session.EndedAt, out end)) return false;
+        return end > start && (end - start).TotalDays <= 367 && session.Seconds <= (end - start).TotalSeconds + 1;
     }
 
     private static bool Parse(string text, out DateTimeOffset value) => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out value);

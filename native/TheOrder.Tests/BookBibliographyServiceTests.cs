@@ -11,11 +11,12 @@ public sealed class BookBibliographyServiceTests
     public static BookPublication Publication(string id = "000008005812") => new(id, "Clannad : 光見守る坂道で", "Clannad", null,
         ["9784840232500"], [], ["Key 文&原作", "ごとP イラスト"], ["メディアワークス"], [], "2005.11", null, ["jpn"], false, Stamp);
     private static BookSource Source() => new(new("Bangumi", "48", BookEntityLevel.Publication), "CLANNAD", "CLANNAD", "小说", ["Key"], ["9784840232500"], null);
-    private sealed class Store : IBookBibliographyCache, IBookPublicationBindings
+    private sealed class Store : IMediaMetadataCache<BookCacheValue>, IBookPublicationBindings
     {
         public Dictionary<string, BookCacheValue> Cached = new(); public Dictionary<string, BookPublicationBinding[]> Choices = new(); public bool Refuse;
         public Task<BookCacheValue?> ReadAsync(string key, CancellationToken c) { c.ThrowIfCancellationRequested(); return Task.FromResult(Cached.GetValueOrDefault(key)); }
-        public Task WriteAsync(BookCacheValue v, CancellationToken c) { c.ThrowIfCancellationRequested(); Cached[v.Key] = v; return Task.CompletedTask; }
+        public Action? AfterCacheWrite;
+        public Task WriteAsync(BookCacheValue v, CancellationToken c) { c.ThrowIfCancellationRequested(); Cached[v.Key] = v; AfterCacheWrite?.Invoke(); return Task.CompletedTask; }
         public Task<BookPublicationBinding[]> ReadAsync(BookIdentity key, CancellationToken c) { c.ThrowIfCancellationRequested(); return Task.FromResult(Choices.GetValueOrDefault(key.Key) ?? []); }
         public Task WriteAsync(BookIdentity key, BookPublicationBinding[] values, CancellationToken c) { c.ThrowIfCancellationRequested(); if (Refuse) throw new IOException(); Choices[key.Key] = values; return Task.CompletedTask; }
     }
@@ -88,6 +89,23 @@ public sealed class BookBibliographyServiceTests
         var pending = new BookBibliographyService(provider, store, store).LoadAsync(Publication().Id, false, c.Token); c.Cancel(); done.SetResult(Publication());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending); Assert.Empty(store.Cached); Assert.Empty(store.Choices);
     }
+    [Fact] public async Task CancellationAfterAtomicCacheReplacementRetainsAcknowledgedPublication()
+    {
+        var store = new Store(); var provider = new Provider();
+        var service = new BookBibliographyService(provider, store, clock: () => Stamp);
+        var id = Publication().Id;
+        var previous = await service.LoadAsync(id, false, default);
+        using var cancellation = new CancellationTokenSource();
+        store.AfterCacheWrite = cancellation.Cancel;
+        provider.Fetch = _ => Task.FromResult(previous.Publication with { Title = "Revised" });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.LoadAsync(id, true, cancellation.Token));
+        var current = await service.LoadAsync(id, false, default);
+        Assert.True(current.FromCache);
+        Assert.Equal("Revised", current.Publication.Title);
+        Assert.Equal(current.Publication, store.Cached["publication:" + id].Publication);
+        Assert.Equal(2, provider.Fetches);
+    }
+
     [Fact] public async Task RejectedFreshRecordDoesNotReturnFromDiskAfterRestart()
     {
         var store = new Store(); var provider = new Provider(); var service = new BookBibliographyService(provider, store, store, () => Stamp);

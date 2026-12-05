@@ -5,7 +5,7 @@ namespace TheOrder.WinUI.Views;
 public sealed partial class SettingsPage
 {
     private async void OnBangumiQuickLogin(object sender, RoutedEventArgs e)
-    { BangumiToken.Password = ""; BangumiEditor.Visibility = Visibility.Collapsed; await Bangumi.SignInAsync(); }
+    { CloseTokenEditor(BangumiEditor, BangumiToken); await Bangumi.SignInAsync(); }
     private void OnBangumiAuthorize(object sender, RoutedEventArgs e)
     { BangumiEditor.Visibility = Visibility.Visible; BangumiToken.Focus(FocusState.Programmatic); }
     private async void OnBangumiSave(object sender, RoutedEventArgs e)
@@ -16,9 +16,9 @@ public sealed partial class SettingsPage
             BangumiEditor.Visibility = Visibility.Collapsed;
     }
     private void OnBangumiCancelEditor(object sender, RoutedEventArgs e)
-    { Bangumi.Cancel(); BangumiToken.Password = ""; BangumiEditor.Visibility = Visibility.Collapsed; }
+    { Bangumi.Cancel(); CloseTokenEditor(BangumiEditor, BangumiToken); }
     private async void OnBangumiTest(object sender, RoutedEventArgs e) => await Bangumi.TestAsync();
     private async void OnBangumiRemove(object sender, RoutedEventArgs e)
-    { BangumiToken.Password = ""; BangumiEditor.Visibility = Visibility.Collapsed; await Bangumi.ClearAsync(); }
+    { CloseTokenEditor(BangumiEditor, BangumiToken); await Bangumi.ClearAsync(); }
     private void OnBangumiCancel(object sender, RoutedEventArgs e) => Bangumi.Cancel();
 }

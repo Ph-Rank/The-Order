@@ -162,14 +162,14 @@ public sealed class NextMoeSyncLifecycleTests
         Assert.Equal(0, f.Cloud.Deletes);
     }
 
-    [Fact] public async Task RealReturnedCursorIsReusedForAutomaticReadButCommitRechecksFullSnapshot()
+    [Fact] public async Task EachPollDiscoversChangesBeforeThePreviousPageBoundary()
     {
         var f = new PersonalSyncTests.Fixture(); await f.Login(); int phase = 0;
         f.Cloud.TimePages = cursor => phase == 0 ? cursor is null ? new([new("200", 10)], "cur_second", true) : new([new("201", 2)], null, false)
-            : new([new("200", 20)], null, false);
+            : cursor is null ? new([new("200", 20)], "cur_second", true) : new([new("201", 2)], null, false);
         await f.Sync.AutomaticAsync(default); int readIndex = f.Cloud.TimeCursors.Count; phase = 1;
         f.Identity.Time.Now += TimeSpan.FromMinutes(6);
-        await f.Sync.AutomaticAsync(default); Assert.Equal("cur_second", f.Cloud.TimeCursors[readIndex]); Assert.Null(f.Cloud.TimeCursors[readIndex + 1]);
+        await f.Sync.AutomaticAsync(default); Assert.Null(f.Cloud.TimeCursors[readIndex]); Assert.Equal("cur_second", f.Cloud.TimeCursors[readIndex + 1]);
         Assert.Equal(20, (await f.State()).Imported.Single().Minutes); Assert.Equal(0, f.Cloud.Writes);
     }
     [Fact] public async Task ExpiredUnknownJobCanBeReviewedWithoutResendingIt()

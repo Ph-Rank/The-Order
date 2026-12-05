@@ -10,6 +10,23 @@ namespace TheOrder.Tests;
 [Collection("Native profile resource")]
 public sealed class ProfileValidationPerformanceTests
 {
+    [Fact]
+    public async Task ReorderedLibraryFieldsAreAcceptedButCannotRepeatAnAlreadyMatchedPrefix()
+    {
+        using var fixture = new ProfileFixture(); var codec = new NativeLibraryCodec();
+        using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, fixture.Root), codec);
+        using var persistence = owner.CreateLibraryPersistence();
+        var canonical = JsonNode.Parse(codec.Encode(Program.Dataset(2), Program.Date))!.AsObject();
+        var reordered = new JsonObject();
+        foreach (var key in new[] { "format", "games", "version", "exportedAt" }) reordered[key] = canonical[key]!.DeepClone();
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(reordered);
+        await persistence.SaveAsync(owner.ReadComponent("library.json")!, bytes);
+        var duplicate = System.Text.Encoding.UTF8.GetBytes(reordered.ToJsonString()[..^1] + ",\"format\":\"kun-gal-manager\"}");
+        var error = await Assert.ThrowsAsync<NativeProfileException>(() => persistence.SaveAsync(bytes, duplicate));
+        Assert.Contains("DuplicateLibraryField", error.Message);
+        Assert.Equal(bytes, owner.ReadComponent("library.json"));
+    }
+
     [Theory][InlineData(1000)][InlineData(10000)]
     public async Task FullArrayValidationStillRejectsUnknownNestedFieldAtLastRecord(int count)
     {

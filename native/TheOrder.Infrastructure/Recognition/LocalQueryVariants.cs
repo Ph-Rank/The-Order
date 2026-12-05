@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Globalization;
 
 namespace TheOrder.Infrastructure.Recognition;
 
@@ -6,6 +7,22 @@ namespace TheOrder.Infrastructure.Recognition;
 // a parent/other chapter; the untouched full evidence and final release checks still decide.
 internal static class LocalQueryVariants
 {
+    // Distribution folders often prefix a release date and publisher. Keep the literal
+    // title available; the extracted name is only a query until the catalog confirms both.
+    internal static (string Title, string Company)? ReleaseFolder(string value)
+    {
+        if (value.Length is < 14 or > 500 || value[0] is not ('[' or '【' or '［')) return null;
+        var match = TitleMatching.Rx(@"^[\[【](?<date>\d{6}|\d{8}|\d{4}-\d{2}-\d{2})[\]】]\s*[\[【](?<company>[^\[\]【】]{2,60})[\]】]\s*(?<title>.+)$")
+            .Match(TitleMatching.Prepared(value));
+        if (!match.Success || !DateTime.TryParseExact(match.Groups["date"].Value, ["yyMMdd", "yyyyMMdd", "yyyy-MM-dd"],
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) return null;
+        var title = LocalTitleCleaner.Clean(match.Groups["title"].Value);
+        var key = TitleMatching.IndexKey(title);
+        return key.EnumerateRunes().Count() >= (key.All(char.IsAscii) ? 8 : 4) &&
+            TitleMatching.Compare(title, title) is { Distinctive: true, Conflict: null }
+            ? (title, match.Groups["company"].Value.Trim()) : null;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int LCMapStringEx(string locale, uint flags, string source, int sourceLength,
         [Out] char[]? destination, int destinationLength, nint version, nint reserved, nint sortHandle);

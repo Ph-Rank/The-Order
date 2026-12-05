@@ -31,11 +31,15 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
         if (disposed) return;
         var day = today();
         if (!force && ReferenceEquals(source, snapshot) && sourceDay == day && (Busy || Data is not null) && Error is null) return;
-        source = snapshot; sourceDay = day;
-        if (GameId is not null && snapshot?.Entries.Any(x => x.Id == GameId) != true) { GameId = null; Changed(nameof(GameId)); }
-        GameOptions = [new(null, "全部作品"), .. (snapshot?.Entries ?? []).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(x => x.Id, StringComparer.Ordinal).Select(x => new StatisticsGameOption(x.Id, x.Name))];
-        Changed(nameof(GameOptions));
+        if (sourceDay is null || !ReferenceEquals(source, snapshot))
+        {
+            source = snapshot;
+            if (GameId is not null && snapshot?.Entries.Any(x => x.Id == GameId) != true) { GameId = null; Changed(nameof(GameId)); }
+            GameOptions = [new(null, "全部作品"), .. (snapshot?.Entries ?? []).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(x => x.Id, StringComparer.Ordinal).Select(x => new StatisticsGameOption(x.Id, x.Name))];
+            Changed(nameof(GameOptions));
+        }
+        sourceDay = day;
         pending?.Cancel(); pending?.Dispose(); var cancellation = pending = new(); var current = ++generation;
         if (snapshot is null) { Data = null; Error = "书架尚未读取完成。"; Busy = false; Notify(); return; }
         Busy = true; Error = null; Changed(nameof(Busy)); Changed(nameof(Error));
@@ -61,7 +65,15 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
         if (GameId == id) return Task.CompletedTask;
         GameId = id; Changed(nameof(GameId)); return RefreshAsync(source, true);
     }
-    public void Leave() { if (disposed) return; generation++; pending?.Cancel(); Busy = false; sourceDay = null; Changed(nameof(Busy)); }
+    public void Leave()
+    {
+        if (disposed) return;
+        generation++;
+        if (Busy) sourceDay = null;
+        pending?.Cancel();
+        Busy = false;
+        Changed(nameof(Busy));
+    }
     private void Notify() { Changed(nameof(Data)); Changed(nameof(Busy)); Changed(nameof(Error)); }
     public void Dispose() { if (disposed) return; Leave(); disposed = true; pending?.Dispose(); pending = null; }
 }

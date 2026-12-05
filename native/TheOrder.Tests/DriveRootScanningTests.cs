@@ -83,6 +83,32 @@ public sealed class DriveRootScanningTests
         Assert.False(Assert.Single(repeated.Candidates).Preflight.CanAttach);
     }
     [Fact]
+    public async Task RootEnumerationFailureIsDifferentFromAnEmptyDirectory()
+    {
+        var drive = new Drive();
+        var scanner = new BoundedScanner(drive, drive);
+        drive.After = _ => throw new UnauthorizedAccessException();
+        Assert.Equal(ScanStatus.Failed, (await scanner.ScanAsync(@"E:\", [])).Status);
+        drive.After = null;
+        Assert.Equal(ScanStatus.NoCandidates, (await scanner.ScanAsync(@"E:\", [])).Status);
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IncompleteScanDoesNotReleaseCandidatesCollectedBeforeTheInterruption(bool cancel)
+    {
+        var drive = new Drive();
+        drive.Folder(@"E:\One"); drive.File(@"E:\One\game.exe");
+        drive.Folder(@"E:\Two"); drive.File(@"E:\Two\game.exe");
+        using var stop = new CancellationTokenSource();
+        if (cancel) drive.After = path => { if (path == @"E:\Two") stop.Cancel(); };
+        var scanner = new BoundedScanner(drive, drive);
+        var result = await scanner.ScanAsync(@"E:\", [], new(MaxCandidates: cancel ? 2 : 1), cancellation: stop.Token);
+        Assert.Equal(cancel ? ScanStatus.Cancelled : ScanStatus.Failed, result.Status);
+        Assert.True(result.Progress.Candidates >= 1);
+        Assert.Empty(result.Candidates);
+    }
+    [Fact]
     public async Task DataDriveStillHonorsLimitsCancellationAndRootReplacement()
     {
         var drive = new Drive(); drive.Folder(@"E:\One"); drive.File(@"E:\One\game.exe"); drive.Folder(@"E:\Two");

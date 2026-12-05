@@ -41,31 +41,26 @@ internal static class CatalogRosterDto
     internal static IEnumerable<JsonElement[]> Groups(JsonElement work)
     {
         var rows = Rows(work, "characters").Take(500).Where(c => ValidId(Text(c, "id"))).Select(c => new Row(c, Spellings(c), Rows(c, "voices").Take(16).ToArray()));
-        var groups = new List<List<Row>>();
-        foreach (var row in rows)
+        // GroupBy retains first-seen character and credit order. Evidence always
+        // comes from the original IDs, never from a supplement attached later.
+        var groups = rows.GroupBy(row => Text(row.Value, "id")).Select(g => g.ToArray()).ToArray();
+        var anchors = groups.Where(g => g.Any(r => r.IllustratedRoster)).ToArray();
+        var attachments = new Dictionary<Row[], Row[]>();
+        foreach (var supplement in groups.Where(g => g.All(r => r.Supplement)))
         {
-            // A shared name and actor can describe two distinct characters.
-            // Group exact character identities before considering incomplete
-            // supplemental display rows; never build transitive identity unions.
-            var matches = groups.Where(g => g.Any(other => Text(row.Value, "id") == Text(other.Value, "id"))).ToArray();
-            if (matches.Length == 0) groups.Add([row]);
-            else { var group = matches[0]; group.Add(row); foreach (var other in matches.Skip(1)) { group.AddRange(other); groups.Remove(other); } }
+            var precise = anchors.Where(anchor => anchor.Any(row => supplement.Any(extra =>
+                extra.Names.Overlaps(row.Names) && extra.Voices.Any(v => VoiceIdentity(v) is { } id
+                    && anchor.Any(member => member.Voices.Any(w => VoiceIdentity(w) == id))))));
+            var compatible = anchors.Where(anchor => anchor.Any(row => row.IllustratedRoster && supplement.Any(extra =>
+                extra.Names.Overlaps(row.Names) && extra.Voices.Any(v => row.Voices.Any(w => SameVoiceIdentity(v, w))))));
+            var matches = precise.Take(2).ToArray();
+            if (matches.Length == 0) matches = compatible.Take(2).ToArray();
+            if (matches.Length == 1) attachments.Add(supplement, matches[0]);
         }
-        // Incomplete supplemental rows can use a unique, independently illustrated
-        // roster record with both character and actor spelling corroboration. Two
-        // complete records, ambiguous matches or name-only actors are never collapsed.
-        var anchors = groups.ToDictionary(g => g, g => g.ToArray());
-        foreach (var group in groups.Where(g => g.All(r => r.Supplement)).ToArray())
-        {
-            // Freeze exact-ID evidence before absorbing supplemental rows. An
-            // absorbed row must not become proof for a later, different ID.
-            var exact = groups.Where(g => g != group && anchors[g].Any(r => r.IllustratedRoster)
-                && anchors[g].Any(r => group.Any(s => s.Names.Overlaps(r.Names)
-                    && s.Voices.Any(v => VoiceIdentity(v) is { } id && anchors[g].SelectMany(x => x.Voices).Any(w => VoiceIdentity(w) == id))))).ToArray();
-            var matches = exact.Length > 0 ? exact : groups.Where(g => g != group && anchors[g].Any(r => r.IllustratedRoster && group.Any(s => s.Names.Overlaps(r.Names) && s.Voices.Any(v => r.Voices.Any(w => SameVoiceIdentity(v, w)))))).ToArray();
-            if (matches.Length == 1) { matches[0].AddRange(group); groups.Remove(group); }
-        }
-        return groups.Select(g => g.Select(r => r.Value).ToArray()).ToArray();
+        var children = groups.Where(attachments.ContainsKey).ToLookup(group => attachments[group]);
+        return groups.Where(group => !attachments.ContainsKey(group))
+            .Select(group => group.Concat(children[group].SelectMany(extra => extra)).Select(row => row.Value).ToArray())
+            .ToArray();
     }
     internal static IEnumerable<JsonElement> Voices(IEnumerable<JsonElement> rows)
     {

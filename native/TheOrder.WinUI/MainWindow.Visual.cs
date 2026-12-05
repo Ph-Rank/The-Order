@@ -173,31 +173,29 @@ public sealed partial class MainWindow
     private void ApplyMaterialPolicy()
     {
         if (visualStopped || materialPolicy is null) return;
-        RefreshPlaygroundPolicy();
         var effectiveMode = EffectiveMaterialMode;
-        Views.InteractionMotion.ApplyPolicy(materialPolicy.MotionAllowed, materialPolicy.HighContrast);
         materialPolicy.AppOpaque = effectiveMode == Views.MaterialMode.Opaque;
-        materialPolicy.Apply(Microsoft.UI.Xaml.Application.Current.Resources);
-        RefreshCaptionTheme();
+        var state = materialPolicy.Apply(Microsoft.UI.Xaml.Application.Current.Resources);
+        Views.InteractionMotion.ApplyPolicy(state.MotionAllowed, state.HighContrast);
+        RefreshPlaygroundPolicy(state.HighContrast);
+        RefreshCaptionTheme(state.HighContrast);
         if (startupHomeFade is not null && !CanAnimateStartupHome) HideStartupSurface();
-        UpdateStartupTheme();
+        UpdateStartupTheme(state.HighContrast);
         RefreshStartupLogoLighting();
         var visible = visualWindowVisible && AppWindow.IsVisible && App.Instance?.WindowHidden != true;
         // Win10 uses a solid window canvas. That does not disable supported in-app
         // Acrylic or the artwork-owned banner glass; their existing policy is independent.
-        ApplyBackdrop(materialPolicy.EffectsAllowed);
+        ApplyBackdrop(state.EffectsAllowed);
         // Hidden windows hold no glass renderer: stages drop to their XAML layers and release swapchains.
-        var stageAllowed = materialPolicy.EffectsAllowed && visible;
-        var highContrast = materialPolicy.HighContrast;
-        libraryPage.SetStagePolicy(stageAllowed, highContrast, effectiveMode);
+        var stageAllowed = state.EffectsAllowed && visible;
+        var highContrast = state.HighContrast;
         detailsPage.SetStagePolicy(stageAllowed, highContrast, effectiveMode);
         onlinePage.SetStagePolicy(stageAllowed, highContrast, effectiveMode);
         statisticsPage.SetHighContrast(highContrast);
-        settingsPage.ShowMaterialState(materialMode, materialPolicy.EffectsAllowed, highContrast,
-            controlledAdvanced, materialReadOnly || !materialInitialized, materialPreferenceNotice);
-        gallery?.SetAdvanced(materialPolicy.EffectsAllowed && visible);
-        gallery?.SetMotionAllowed(materialPolicy.MotionAllowed && visible);
-        if (!materialPolicy.MotionAllowed && Root.XamlRoot is not null)
+        settingsPage.ShowMaterialState(materialMode, materialReadOnly || !materialInitialized, materialPreferenceNotice);
+        gallery?.SetAdvanced(state.EffectsAllowed && visible);
+        gallery?.SetMotionAllowed(state.MotionAllowed && visible);
+        if (!state.MotionAllowed && Root.XamlRoot is not null)
         {
             ResetPageMotion();
             QueueRailIndicator();
@@ -415,7 +413,7 @@ public sealed partial class MainWindow
                     await File.WriteAllTextAsync(Path.Combine(fixtureDirectory, "optical-probe.json"), JsonSerializer.Serialize(OpticalRenderer.Diagnostics()));
                     break;
                 case "stageAudit":
-                    var audit = await libraryPage.AuditStageAsync();
+                    var audit = libraryPage.StageEvidence;
                     await File.WriteAllTextAsync(Path.Combine(fixtureDirectory, "stage-audit.json"), JsonSerializer.Serialize(audit));
                     break;
                 case "heroFrames":

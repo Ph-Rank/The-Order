@@ -33,6 +33,7 @@ public sealed partial class LibraryPage : Page, IImageHost
     private string? scrollKey, lastOpenedId;
     private long returnRestorationVersion;
     private readonly bool diagnostics;
+    private readonly bool minimalPerformanceDiagnostics;
     private readonly Stopwatch display = Stopwatch.StartNew();
     private readonly ConditionalWeakTable<object, object> seenContainers = new();
     private int createdContainers;
@@ -43,9 +44,10 @@ public sealed partial class LibraryPage : Page, IImageHost
     private LibraryQuery? displayedQuery;
     private ListViewBase Active => ViewModel.Layout == "grid" ? GameGrid : GameList;
 
-    public LibraryPage(WorkspaceViewModel viewModel, bool diagnostics, IImagePipeline images)
+    public LibraryPage(WorkspaceViewModel viewModel, bool diagnostics, IImagePipeline images, bool minimalPerformanceDiagnostics = false)
     {
-        ViewModel = viewModel; Images = images; this.diagnostics = diagnostics; InitializeComponent();
+        ViewModel = viewModel; Images = images; this.diagnostics = diagnostics; this.minimalPerformanceDiagnostics = minimalPerformanceDiagnostics; InitializeComponent();
+        if (minimalPerformanceDiagnostics) DiagnosticsText.Text = "Performance viewport diagnostics streamed externally";
         BuildContinueBanner();
         foreach (var list in new ListViewBase[] { GameGrid, GameList })
         {
@@ -68,13 +70,18 @@ public sealed partial class LibraryPage : Page, IImageHost
     {
         // Normal browsing (SelectionMode None) holds no selection; SelectedItems may only be touched in selection mode.
         if (e.PropertyName == nameof(WorkspaceViewModel.SelectionVersion) && selectionMode) { GameGrid.SelectedItems.Clear(); GameList.SelectedItems.Clear(); }
-        if (e.PropertyName is nameof(WorkspaceViewModel.Items) or nameof(WorkspaceViewModel.Layout) or nameof(WorkspaceViewModel.Query))
+        if (e.PropertyName == nameof(WorkspaceViewModel.Query))
+        {
+            SynchronizeQuery();
+            UpdateContinue();
+        }
+        if (e.PropertyName is nameof(WorkspaceViewModel.Items) or nameof(WorkspaceViewModel.Layout))
         {
             // Explicit query/reload changes already clear SelectionVersion. A live Session
             // projection only updates records: retain selection by ID across ItemsSource rebinding.
-            var selected = selectionMode ? Active.SelectedItems.OfType<GameSummary>().Select(i => i.Id).ToHashSet(StringComparer.Ordinal) : [];
-            Synchronize();
-            if (selectionMode && selected.Count > 0)
+            var selected = selectionMode ? Active.SelectedItems.OfType<GameSummary>().Select(i => i.Id).ToHashSet(StringComparer.Ordinal) : null;
+            SynchronizeItems();
+            if (selected is { Count: > 0 })
                 foreach (var item in ViewModel.Items.Where(i => selected.Contains(i.Id)))
                     if (!Active.SelectedItems.Contains(item)) Active.SelectedItems.Add(item);
             if (e.PropertyName == nameof(WorkspaceViewModel.Items) && displayedQuery != ViewModel.Query)
@@ -82,9 +89,11 @@ public sealed partial class LibraryPage : Page, IImageHost
                 displayedQuery = ViewModel.Query;
                 if (ViewModel.Items.Count > 0) InteractionMotion.RevealContent(Active, .72f);
             }
+            UpdateContinue();
+            UpdateSelectionChrome();
         }
         if (e.PropertyName is nameof(WorkspaceViewModel.IsEmpty) or nameof(WorkspaceViewModel.EmptyText) or nameof(WorkspaceViewModel.Items)) UpdateEmptyActions();
-        UpdateSelectionChrome();
+        if (e.PropertyName == nameof(WorkspaceViewModel.CanEdit)) UpdateSelectionChrome();
     }
 
     public int SearchLength => LibrarySearch.Text.Length;
@@ -94,7 +103,8 @@ public sealed partial class LibraryPage : Page, IImageHost
     private async void OnSearchChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (synchronizing || args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-        CancelReturnRestorationForSearch();
+        restorePending = false;
+        returnRestorationVersion++;
         try { await ViewModel.SetQueryAsync(ViewModel.Query with { Text = sender.Text }); }
         catch (Exception) { ViewModel.ReportUnexpected(); }
     }
@@ -105,6 +115,14 @@ public sealed partial class LibraryPage : Page, IImageHost
     private static void Select(SelectedFirstComboBox box, string value) => box.SelectedOption = box.Options.OfType<ComboBoxItem>().FirstOrDefault(i => (i.Tag as string ?? "") == value);
     private void Synchronize()
     {
+        SynchronizeQuery();
+        SynchronizeItems();
+        UpdateContinue();
+        UpdateSelectionChrome();
+        UpdateEmptyActions();
+    }
+    private void SynchronizeQuery()
+    {
         synchronizing = true;
         var q = ViewModel.Query;
         if (LibrarySearch.Text != q.Text) LibrarySearch.Text = q.Text;
@@ -113,22 +131,24 @@ public sealed partial class LibraryPage : Page, IImageHost
         FavoriteFilter.IsChecked = q.Favorites;
         Select(ViewChoice, q.View); Select(StatusChoice, q.Status); Select(MinimumChoice, q.MinRating);
         Select(SortButton, q.Sort);
+        synchronizing = false;
+        UpdateBrowsingChrome();
+    }
+    private void SynchronizeItems()
+    {
+        synchronizing = true;
         var grid = ViewModel.Layout == "grid";
+        GridModeButton.IsChecked = grid; ListModeButton.IsChecked = !grid;
         if (measuredLayout != ViewModel.Layout)
         { measuredLayout = ViewModel.Layout; firstDisplay = 0; maxRealized = 0; modeStarted = measuredLayout == "grid" && createdContainers == 0 ? 0 : display.Elapsed.TotalMilliseconds; }
         GameGrid.Visibility = Visible(grid); GameList.Visibility = Visible(!grid); ListHeader.Visibility = Visible(!grid);
-        if (grid) { GameList.ItemsSource = null; if (!ReferenceEquals(GameGrid.ItemsSource, ViewModel.Items)) GameGrid.ItemsSource = ViewModel.Items; }
-        else { GameGrid.ItemsSource = null; if (!ReferenceEquals(GameList.ItemsSource, ViewModel.Items)) GameList.ItemsSource = ViewModel.Items; }
+        var source = PerformanceReplaySource();
+        if (grid) { GameList.ItemsSource = null; if (!ReferenceEquals(GameGrid.ItemsSource, source)) GameGrid.ItemsSource = source; }
+        else { GameGrid.ItemsSource = null; if (!ReferenceEquals(GameList.ItemsSource, source)) GameList.ItemsSource = source; }
         synchronizing = false;
-        UpdateBrowsingChrome();
-        UpdateContinue();
-        UpdateSelectionChrome();
-        UpdateEmptyActions();
     }
     private void UpdateBrowsingChrome()
     {
-        GridModeButton.IsChecked = ViewModel.Layout == "grid";
-        ListModeButton.IsChecked = ViewModel.Layout == "list";
         var query = ViewModel.Query;
         var chips = new List<(string Label, Func<LibraryQuery, LibraryQuery> Remove)>();
         if (query.View != "all") chips.Add(((ViewChoice.SelectedOption as ComboBoxItem)?.Content?.ToString() ?? query.View, q => q with { View = "all" }));
@@ -174,8 +194,8 @@ public sealed partial class LibraryPage : Page, IImageHost
     {
         if (sender is FrameworkElement { Tag: string sort } && sort != ViewModel.Query.Sort) await ViewModel.SetQueryAsync(ViewModel.Query with { Sort = sort });
     }
-    private async void OnGrid(object sender, RoutedEventArgs e) { await ViewModel.ChangeAppearanceAsync(ViewModel.Theme, "grid"); UpdateBrowsingChrome(); }
-    private async void OnList(object sender, RoutedEventArgs e) { await ViewModel.ChangeAppearanceAsync(ViewModel.Theme, "list"); UpdateBrowsingChrome(); }
+    private async void OnGrid(object sender, RoutedEventArgs e) => await ViewModel.ChangeAppearanceAsync(ViewModel.Theme, "grid");
+    private async void OnList(object sender, RoutedEventArgs e) => await ViewModel.ChangeAppearanceAsync(ViewModel.Theme, "list");
     private async void OnReload(object sender, RoutedEventArgs e) { if (ResolveUnsaved is null || await ResolveUnsaved()) await ViewModel.ReloadAsync(); }
     private async void OnImport(object sender, RoutedEventArgs e) { try { if (OpenImport is not null) await OpenImport(); } catch (Exception) { ViewModel.ReportUnexpected(); } }
     private async void OnClear(object sender, RoutedEventArgs e) { SavedChoice.SelectedOption = null; await ViewModel.SetQueryAsync(new(Sort: ViewModel.Query.Sort)); }
@@ -249,23 +269,15 @@ public sealed partial class LibraryPage : Page, IImageHost
         if (ListHeader is null || ListHeader.ColumnDefinitions.Count < 6 || headerWidth <= 0) return;
         var innerWidth = headerWidth - ListHeader.Padding.Left - ListHeader.Padding.Right;
         var compact = innerWidth < 560;
-        ListHeader.ColumnSpacing = compact ? 0 : 16;
+        SetListColumns(ListHeader, compact);
         if (HeaderNameButton is not null) HeaderNameButton.Margin = compact ? new Thickness(16, 0, 0, 0) : new Thickness(0);
-        ListHeader.ColumnDefinitions[2].Width = compact ? new GridLength(0) : new GridLength(84);
-        ListHeader.ColumnDefinitions[3].Width = compact ? new GridLength(0) : new GridLength(68);
-        ListHeader.ColumnDefinitions[4].Width = compact ? new GridLength(0) : new GridLength(88);
-        ListHeader.ColumnDefinitions[5].Width = compact ? new GridLength(0) : new GridLength(104);
         HeaderStatus.Visibility = HeaderRatingButton.Visibility = HeaderPlayTimeButton.Visibility = HeaderLastPlayedButton.Visibility = Visible(!compact);
     }
     private void OnRowSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (sender is not Grid row || row.ColumnDefinitions.Count < 6) return;
         var compact = e.NewSize.Width < 560;
-        row.ColumnSpacing = compact ? 0 : 16;
-        row.ColumnDefinitions[2].Width = compact ? new GridLength(0) : new GridLength(84);
-        row.ColumnDefinitions[3].Width = compact ? new GridLength(0) : new GridLength(68);
-        row.ColumnDefinitions[4].Width = compact ? new GridLength(0) : new GridLength(88);
-        row.ColumnDefinitions[5].Width = compact ? new GridLength(0) : new GridLength(104);
+        SetListColumns(row, compact);
         for (int i = 2; i < row.Children.Count; i++)
             if (row.Children[i] is FrameworkElement child && Grid.GetColumn(child) >= 2)
                 child.Visibility = Visible(!compact);
@@ -275,6 +287,14 @@ public sealed partial class LibraryPage : Page, IImageHost
             if (titles.Children.Count > 2 && titles.Children[2] is FrameworkElement narrowMeta)
                 narrowMeta.Visibility = Visible(compact);
         }
+    }
+    private static void SetListColumns(Grid row, bool compact)
+    {
+        row.ColumnSpacing = compact ? 0 : 16;
+        row.ColumnDefinitions[2].Width = compact ? new GridLength(0) : new GridLength(84);
+        row.ColumnDefinitions[3].Width = compact ? new GridLength(0) : new GridLength(68);
+        row.ColumnDefinitions[4].Width = compact ? new GridLength(0) : new GridLength(88);
+        row.ColumnDefinitions[5].Width = compact ? new GridLength(0) : new GridLength(104);
     }
     private ItemsWrapGrid? wrapGrid;
     private bool metricsQueued;
@@ -354,14 +374,6 @@ public sealed partial class LibraryPage : Page, IImageHost
         }
         catch (Exception) { ViewModel.ReportUnexpected(); }
     }
-    internal bool CancelReturnRestorationForSearch()
-    {
-        var pending = restorePending;
-        restorePending = false;
-        returnRestorationVersion++;
-        return pending;
-    }
-    internal void RestoreCancelledReturnIntent(bool pending) => restorePending |= pending;
     private async Task RestoreReturnAsync()
     {
         restorePending = false;
@@ -530,7 +542,8 @@ public sealed partial class LibraryPage : Page, IImageHost
             { await new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = UiText.Get("请选择作品"), Content = UiText.Get("批量修改支持 1 至 1000 个条目。"), CloseButtonText = UiText.Get("知道了") }.ShowInShellAsync(); return; }
             var status = new SelectedFirstComboBox { Header = UiText.Get("游玩状态"), OptionsSource = new[] { UiText.Get("保持不变") }.Concat(TheOrder.Domain.GameProgress.Ordered.Select(StatusNames.Display)).ToArray(), OptionIndex = 0 };
             var favorite = new SelectedFirstComboBox { Header = UiText.Get("收藏"), OptionsSource = new[] { UiText.Get("保持不变"), UiText.Get("收藏"), UiText.Get("取消收藏") }, OptionIndex = 0 };
-            var rating = new TextBox { Header = UiText.Get("个人评分"), PlaceholderText = UiText.Get("0–10，留空保持不变"), MaxLength = 20 };
+            var scores = new AspectRatingDraft();
+            var rating = new RatingAspectsEditor { IsBatch = true, Draft = scores };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(rating, "BatchPersonalRating");
             var categories = new TextBox { Header = UiText.Get("分类（逗号或换行分隔）") };
             var tags = new TextBox { Header = UiText.Get("个人标签（逗号或换行分隔）") };
@@ -555,7 +568,7 @@ public sealed partial class LibraryPage : Page, IImageHost
                 try
                 {
                     var result = await ViewModel.ApplyBatchAsync(ids, PreferenceValidation.Statuses[Math.Max(0, status.OptionIndex)],
-                        new[] { "keep", "yes", "no" }[Math.Max(0, favorite.OptionIndex)], categories.Text, tags.Text, remove.IsChecked == true, rating.Text);
+                        new[] { "keep", "yes", "no" }[Math.Max(0, favorite.OptionIndex)], categories.Text, tags.Text, remove.IsChecked == true, aspectScores: scores.Change);
                     e.Cancel = !result.IsCommitted;
                     if (e.Cancel)
                     {
@@ -595,7 +608,8 @@ public sealed partial class LibraryPage : Page, IImageHost
     private readonly Border continueHost = new() { Margin = new Thickness(6, 4, 6, 14) };
     private readonly TextBlock continueTitle = new() { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
     private readonly TextBlock continueMeta = new() { TextWrapping = TextWrapping.Wrap };
-    private GameSummary? continueGame;
+    private GameSummary? continueGame, recentGame;
+    private IReadOnlyList<GameSummary>? recentRows;
     private void BuildContinueBanner()
     {
         var resources = Microsoft.UI.Xaml.Application.Current.Resources;
@@ -629,15 +643,21 @@ public sealed partial class LibraryPage : Page, IImageHost
     private void UpdateContinue()
     {
         var q = ViewModel.Query;
-        GameSummary? candidate = null;
-        if (!selectionMode && q with { Sort = "" } == new LibraryQuery(Sort: ""))
+        var rows = ViewModel.Items;
+        var unfiltered = !selectionMode && q with { Sort = "" } == new LibraryQuery(Sort: "");
+        if (!ReferenceEquals(rows, recentRows))
         {
-            DateTimeOffset best = default;
-            foreach (var item in ViewModel.Items)
-                if (item.InstallationCount > 0 && item.LastPlayedAt is { } value && DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at) && (candidate is null || at > best))
-                { candidate = item; best = at; }
+            recentRows = null; recentGame = null;
+            if (unfiltered)
+            {
+                DateTimeOffset best = default;
+                foreach (var item in rows)
+                    if (item.InstallationCount > 0 && item.LastPlayedAt is { } value && DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at) && (recentGame is null || at > best))
+                    { recentGame = item; best = at; }
+                recentRows = rows;
+            }
         }
-        continueGame = candidate;
+        var candidate = continueGame = unfiltered ? recentGame : null;
         var grid = ViewModel.Layout == "grid";
         object? gridHeader = candidate is not null && grid ? continueHost : null, listHeader = candidate is not null && !grid ? continueHost : null;
         if (!ReferenceEquals(GameGrid.Header, gridHeader)) { if (gridHeader is null) GameGrid.Header = null; }
@@ -650,10 +670,8 @@ public sealed partial class LibraryPage : Page, IImageHost
         if (gridHeader is not null && !ReferenceEquals(GameGrid.Header, gridHeader)) GameGrid.Header = gridHeader;
         if (listHeader is not null && !ReferenceEquals(GameList.Header, listHeader)) GameList.Header = listHeader;
     }
-    internal void SetStagePolicy(bool effectsAllowed, bool highContrast, MaterialMode mode) { } // Theme resources handle the ordinary card.
     internal void ReleaseContinueCover() => continueCover.SourceKey = null;
     internal object StageEvidence => new { placement = UiText.Get("Library 继续游玩"), visible = continueGame is not null, game = continueGame?.Id, selectionMode, layout = "cover-and-text", material = "none", cover = continueCover.SourceStatus };
-    internal Task<object> AuditStageAsync() => Task.FromResult(StageEvidence);
 
     // ---- Test and diagnostics ------------------------------------------------------------------------------
     internal void ScrollTest(double fraction)
@@ -676,13 +694,15 @@ public sealed partial class LibraryPage : Page, IImageHost
     }
     private void OnLayout(object? sender, object e)
     {
-        var realized = Active.ItemsPanelRoot?.Children.Count ?? 0; maxRealized = Math.Max(maxRealized, realized);
+        var realized = RealizedContainerCount; maxRealized = Math.Max(maxRealized, realized);
+        if (minimalPerformanceDiagnostics) return;
         var value = $"{ViewModel.Layout} | items={ViewModel.Items.Count} | realized={realized} | max={maxRealized} | containers={createdContainers} | first={firstDisplay:F0}ms | query={ViewModel.LastQueryMilliseconds:F1}ms";
         if (DiagnosticsText.Text != value) DiagnosticsText.Text = value;
     }
+    internal int RealizedContainerCount => Active.ItemsPanelRoot?.Children.Count ?? 0;
     internal object RuntimeViewport() => new
     {
-        realizedContainerCount = Active.ItemsPanelRoot?.Children.Count ?? 0, maxRealized,
+        realizedContainerCount = RealizedContainerCount, maxRealized,
         firstContainerMs = firstDisplay, viewportWidth = Active.ActualWidth, viewportHeight = Active.ActualHeight,
         selectedCount = Active.SelectedItems.Count,
         scrollOffset = FindScroll(Active)?.VerticalOffset ?? 0
@@ -723,10 +743,8 @@ public static class LibraryFormat
 {
     public static Visibility Show(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility ShowText(string? value) => !string.IsNullOrWhiteSpace(value) ? Visibility.Visible : Visibility.Collapsed;
-    public static Visibility ShowRowSubtitle(string labels, int installations, bool favorite) => ShowText(RowSubtitle(labels, installations, favorite));
-    public static Visibility Wishlist(int installations) => installations == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public static Visibility ShowRowSubtitle(string labels, int installations, bool favorite) => Show(favorite || installations == 0 || !string.IsNullOrWhiteSpace(labels));
     public static string Rating(double? rating) => rating is null ? "—" : $"{rating:0.#}";
-    public static string CardMeta(string status, double? rating) => rating is null ? status : UiText.Format($"{status} · {rating:0.#} 分");
     public static string PlayTime(long seconds) => seconds <= 0 ? "—" : seconds < 3600 ? UiText.Format($"{Math.Max(1, seconds / 60)} 分钟") : UiText.Format($"{seconds / 3600d:0.#} 小时");
     public static string RowSubtitle(string labels, int installations, bool favorite) =>
         string.Join(" · ", new[] { favorite ? UiText.Get("收藏") : "", installations == 0 ? UiText.Get("愿望单") : "", labels }.Where(s => s.Length > 0));

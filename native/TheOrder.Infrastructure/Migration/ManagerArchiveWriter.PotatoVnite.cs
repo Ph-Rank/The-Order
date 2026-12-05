@@ -66,7 +66,7 @@ public sealed partial class ManagerArchiveWriter
             {
                 _id = g.SourceId,
                 metadata = new { name = g.Name, originalName = g.OriginalName, sortName = g.Name, releaseDate = "", description = "", developers = Array.Empty<string>(), publishers = Array.Empty<string>(),
-                    platforms = new[] { "PC (Windows)" }, genres = KnownGalgame(g) ? new[] { "Visual Novel" } : [], tags = g.Tags, relatedSites = links, steamId = Id(g, "steam"), vndbId = Id(g, "vndb"), igdbId = "", ymgalId = "", extra = Array.Empty<object>() },
+                    platforms = new[] { "PC (Windows)" }, genres = g.IsKnownGalgame() ? new[] { "Visual Novel" } : [], tags = g.Tags, relatedSites = links, steamId = Id(g, "steam"), vndbId = Id(g, "vndb"), igdbId = "", ymgalId = "", extra = Array.Empty<object>() },
                 record = new { addDate = Stamp(g.AddedAt), lastRunDate = Stamp(g.LastPlayed), score = g.Rating ?? -1, playTime = checked(g.TotalSeconds * 1000),
                     playStatus = g.Status switch { "playing" => "playing", "completed" => "finished", "paused" => "shelved", _ => "unplayed" }, hideFromRecentGames = false,
                     timers = (safeTimers ? g.Sessions : []).Select(s => new { start = Stamp(s.Start), end = Stamp(s.End) }).ToArray(),

@@ -16,6 +16,7 @@ internal sealed class LaunchFixtureObservation(IGameProcessPlatform inner, strin
     private ProcessLifetimeObservation? membership;
     private string? installationFolder;
     private int rootPid, observers, scopes;
+    private int expectedProcesses;
     private bool parentObserved, childObserved;
     private bool incompleteRecorded, parentExitRecorded;
     public int OpenObservers => Volatile.Read(ref observers);
@@ -33,6 +34,7 @@ internal sealed class LaunchFixtureObservation(IGameProcessPlatform inner, strin
     public IObservedProcess Start(LaunchSnapshot snapshot, CancellationToken cancellation)
     {
         var process = inner.Start(snapshot, cancellation); rootPid = process.Pid; installationFolder = snapshot.Folder.FinalPath;
+        expectedProcesses = snapshot.Installation.Arguments[1] == "chain" ? 3 : 2;
         Record("T1-process-created", new { pid = process.Pid });
         return Wrap(process);
     }
@@ -58,7 +60,7 @@ internal sealed class LaunchFixtureObservation(IGameProcessPlatform inner, strin
         var children = ancestors.Where(a => a.Identity is { } identity && identity.Pid != rootPid && a.State == ProcessTrackingState.RunningConfirmed
             && a.HasWindow && LaunchSelection.IsContinuationExecutable(Path.GetFileName(identity.ImagePath))
             && InstallationPreflightService.Within(identity.ImagePath, installationFolder!)).ToArray();
-        if (!childObserved && children.Length == 1 && scope.ActiveProcesses == 2)
+        if (!childObserved && children.Length == 1 && scope.ActiveProcesses == expectedProcesses)
         {
             childObserved = true; Record("T3-child-observed", new { child = children[0], scope });
             File.WriteAllText(Path.Combine(reports, "run.child-observed"), "child identity and window consumed by real observer");

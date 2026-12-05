@@ -94,13 +94,13 @@ public sealed partial class TransactionalLibrary
     internal Task<CommitResult<LibraryEntry>> BindCollectionAsync(CollectionBindingPreview preview, CancellationToken cancellation, bool catalogAssociation)
         => Mutate(games =>
         {
-            var entry = Find(games, preview.Details.Entry.Id);
+            var entry = Find(preview.Details.Entry.Id);
             AssertExtras(preview.Details.Token, entry);
             if (entry.CollectionBindings != preview.Details.Entry.CollectionBindings) throw new StaleLibraryRequestException();
             if (catalogAssociation && preview.Site == CollectionSite.NextMoe)
             {
                 var relinked = ReplaceCatalogAssociation(games, entry, preview.Work, replaceSyncBinding: true);
-                return (games.Replace(entry, relinked), relinked);
+                return (games.SetItem(EntryIndex(entry.Id), relinked), relinked);
             }
             if (games.Any(other => other.Id != entry.Id && CollectionUpdate.WorkIdFor(other, preview.Site) == preview.WorkId))
                 throw new InvalidDataException($"编号 {preview.WorkId} 已用于同步书架中的另一部作品。");
@@ -108,6 +108,6 @@ public sealed partial class TransactionalLibrary
             var changed = preview.WithBinding(entry);
             return changed.CollectionBindings == entry.CollectionBindings
                 ? (games, entry)
-                : (games.Replace(entry, changed), changed);
+                : (games.SetItem(EntryIndex(entry.Id), changed), changed);
         }, cancellation, skipUnchanged: true);
 }

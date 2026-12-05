@@ -26,6 +26,36 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
     public ImmutableArray<RankedRecognitionCandidate> Rank(RecognitionEvidence evidence, IEnumerable<WorkMetadata> works,
         IReadOnlyDictionary<string, ImmutableArray<ReleaseIdentity>>? releases = null, CancellationToken cancellation = default)
     {
+        // A parsed distributor prefix is not an observed game title. Project the title for
+        // ranking only when an official title and its publisher corroborate both parts.
+        // Keep the original evidence in the review; a refreshed card must confirm it again.
+        HashSet<string>? packagedWorks = null;
+        var (folder, parsed) = evidence.Titles.Where(t => t.Source == "folder").Select(t => (t, LocalQueryVariants.ReleaseFolder(t.Value)))
+            .FirstOrDefault(p => p.Item2.HasValue);
+        if (parsed is { } package)
+        {
+            var candidates = works.Take(1025).ToArray();
+            works = candidates;
+            bool Exact(string a, string b) => TitleMatching.Compare(a, b) is { Exact: true, Distinctive: true, Version: "same", Conflict: null };
+            if (!candidates.Any(w => Names(w).Any(n => Exact(n, folder.Value))))
+            {
+                var matches = candidates.Where(w => w.CatalogIdentity is { Companies.IsDefaultOrEmpty: false } info
+                    && info.Companies.Any(c => SameBrand(c, package.Company)) && Canonical(w).Any(n => Exact(n, package.Title)))
+                    .Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+                if (matches.Count > 0)
+                {
+                    packagedWorks = matches;
+                    evidence = evidence with { Titles = [.. evidence.Titles.Select(t => t.Value == folder.Value && t.Source is "folder" or "custom-name"
+                        ? t with { Value = package.Title } : t)] };
+                }
+            }
+        }
+        // Every downstream comparison uses this same view of the work's full releases.
+        // A patch, trial, or unrelated row cannot supply an edition name.
+        static bool FullRelease(string id, ReleaseIdentity r) => r.WorkId == id && r.Kind is "default" or "physical" or "digital";
+        if (releases is not null && releases.Any(p => !p.Value.IsDefault && p.Value.Any(r => !FullRelease(p.Key, r))))
+            releases = releases.ToDictionary(p => p.Key, p => p.Value.IsDefaultOrEmpty ? [] :
+                p.Value.Where(r => FullRelease(p.Key, r)).ToImmutableArray(), StringComparer.Ordinal);
         // Index identifiers plan retrieval and support explicit same-row proofs. They are inferred
         // from a title, not independently read identifiers that can veto a competing work.
         var ranked = compatibility.Rank(evidence with { References = [.. evidence.References.Where(r => r.Source != "title-index")] }, works, releases, cancellation);
@@ -38,7 +68,7 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
         {
             cancellation.ThrowIfCancellationRequested();
             if (candidate.Vetoed) return candidate;
-            var rows = releases is not null && releases.TryGetValue(candidate.Work.Id, out var r) && !r.IsDefault ? r : [];
+            var rows = FullReleaseRows(candidate.Work.Id, releases);
             if (Resolve(candidate, values, names, rows, ranked, cancellation) is { } problem)
                 return candidate with { Vetoed = true, VersionNeedsConfirmation = true, HighConfidence = false, EvidenceLevel = 0, Reason = problem };
             // Short product names are not identifying on their own. A binary's product title,
@@ -74,12 +104,15 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
         {
             var oracle = ranked[0];
             string? doubt = Uniqueness(top, ordered, evidence, locals, names, releases);
+            if (packagedWorks is not null && !packagedWorks.Contains(top.Work.Id))
+                doubt ??= "目录中的发行方与当前候选缺少对应关系，请核对。";
             // The oracle's identifier split verdict stands when it concerns the same work. Near ties
             // are recomputed above, with release evidence and specificity the oracle lacks.
             if (doubt is null && oracle.Work.Id == top.Work.Id && !oracle.HighConfidence && oracle.Reason == SplitReason
                 && ranked.Any(c => c.MatchedReferences.Length > 0 && c.Work.Id != top.Work.Id && !SameCatalogIdentity(top.Work, c.Work))) doubt = oracle.Reason;
             var reason = top.Reason.Replace("；" + TieReason, "", StringComparison.Ordinal).Replace("；" + SplitReason, "", StringComparison.Ordinal);
             if (reason is TieReason or SplitReason) reason = "名称与资料一致";
+            if (packagedWorks?.Contains(top.Work.Id) == true) reason += "；目录中的发行方和作品名称均与正式资料一致";
             if (doubt is null && ordered.Skip(1).Any(c => !c.Vetoed && SameCatalogIdentity(top.Work, c.Work)))
                 reason += "；同版本目录记录经标题及来源资料复核，优先采用身份资料更完整的记录";
             ordered[0] = doubt is null ? top with { HighConfidence = true, Reason = reason } : top with { Reason = reason + "；" + doubt };
@@ -87,12 +120,16 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
         return [.. ordered];
     }
 
-    // Local identity titles that exactly name this candidate or one of its known releases.
+    private static ImmutableArray<ReleaseIdentity> FullReleaseRows(string workId, IReadOnlyDictionary<string, ImmutableArray<ReleaseIdentity>>? releases)
+        => releases is not null && releases.TryGetValue(workId, out var rows) && !rows.IsDefaultOrEmpty
+            ? rows : [];
+
+    // Local identity titles that exactly name this candidate or one of its full releases.
     private static LocalTitleEvidence[] Supporting(RankedRecognitionCandidate candidate, LocalTitleEvidence[] locals, string[] own,
         IReadOnlyDictionary<string, ImmutableArray<ReleaseIdentity>>? releases)
     {
-        var rows = releases is not null && releases.TryGetValue(candidate.Work.Id, out var r) && !r.IsDefault ? r : [];
-        var names = own.Concat(rows.Select(x => LocalTitleCleaner.Clean(x.Title))).ToArray();
+        var rows = FullReleaseRows(candidate.Work.Id, releases);
+        var names = own.Concat(rows.SelectMany(r => new[] { r.Title, r.OriginalTitle }).Select(LocalTitleCleaner.Clean)).ToArray();
         return [.. locals.Where(t => names.Any(n => TitleMatching.Compare(t.Value, n) is { Exact: true, Version: "same" })
             || ChineseExact([t], candidate.Work) is not null)];
     }
@@ -121,8 +158,12 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
     {
         var supporting = Supporting(top, locals, names[top.Work.Id], releases);
         bool directIdentifier = top.MatchedReferences.Any(m => evidence.References.Any(e => e.Value == m && e.Source is not ("title-index" or "sidecar")));
-        var rows = releases is not null && releases.TryGetValue(top.Work.Id, out var available) && !available.IsDefault ? available : [];
+        var rows = FullReleaseRows(top.Work.Id, releases);
         var programProof = ProgramCompanyProof(evidence, top.Work, rows);
+        bool CompanyDistinguishes(WorkMetadata other) => programProof is not null
+            && other.CatalogIdentity is { Companies.IsDefaultOrEmpty: false } info
+            && info.Companies.Any(c => Brand(c).Length >= 3)
+            && !info.Companies.Any(c => evidence.Companies.Any(local => SameBrand(local, c)));
         // An inferred index row plus a release can raise the evidence level, but it cannot
         // distinguish two unrelated works with the same full local title. A lower-level exact
         // competitor still matters. Keep independently read identifiers and corroborated binary
@@ -130,8 +171,7 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
         if (!directIdentifier && supporting.Length > 0 && ordered.Skip(1).Any(o => !o.Vetoed
             && !SameCatalogIdentity(top.Work, o.Work) && !Dominates(top, o, locals, names, releases)
             && supporting.All(Supporting(o, locals, names[o.Work.Id], releases).Contains)
-            && !(programProof is not null && ProgramCompanyProof(evidence, o.Work,
-                releases is not null && releases.TryGetValue(o.Work.Id, out var otherRows) && !otherRows.IsDefault ? otherRows : []) is null)))
+            && !CompanyDistinguishes(o.Work)))
             return "完整本地标题同时对应不同作品，索引与同名发行资料不能区分，需要补充独立线索";
         // As in the oracle, only candidates with at least the same evidence level contend: a title
         // match does not tie with a matching physical identifier.
@@ -143,7 +183,16 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
         var refs = top.Work.References.Select(x => x.Source + ":" + x.Id).ToHashSet(StringComparer.Ordinal);
         bool Shared(LocalTitleEvidence t) => !evidence.Homonyms.IsDefault && evidence.Homonyms.Any(h => TitleMatching.IndexKey(h.ObservedTitle) == TitleMatching.IndexKey(t.Value) && h.Identities.Any(id => !refs.Contains(id)));
         bool physical = top.MatchedReferences.Any(m => evidence.References.Any(e => e.Value == m && e.Source is "steam-config" or "steam-file"));
-        if (supporting.Length > 0 && supporting.All(Shared) && !physical) return "本地标题与其他作品同名，需要补充线索";
+        if (supporting.Length > 0 && supporting.All(Shared) && !physical)
+        {
+            // Only known competitors with affirmative company information can eliminate a
+            // recorded homonym. A missing card or an omitted company is still unresolved.
+            var sharedTitles = evidence.Homonyms.Where(h => supporting.Any(s => TitleMatching.IndexKey(s.Value) == TitleMatching.IndexKey(h.ObservedTitle))).ToArray();
+            var rivals = sharedTitles.SelectMany(h => h.Identities).Where(id => !refs.Contains(id)).Distinct(StringComparer.Ordinal);
+            if (programProof is null || sharedTitles.Any(h => h.Identities.Length >= 8) ||
+                !rivals.All(id => ordered.Skip(1).Any(o => o.Work.References.Any(r => id == r.Source + ":" + r.Id)
+                && CompanyDistinguishes(o.Work)))) return "本地标题与其他作品同名，需要补充线索";
+        }
         // A short Latin word can name unrelated works, including one missing from both the
         // catalog result and our finite index. Repeating that word in an index/release is not
         // independent identity evidence. This is a narrow weak-input guard, not an index blacklist.
@@ -153,23 +202,27 @@ public sealed class ReleaseAwareRanking : IRecognitionRanker
         return null;
     }
 
+    private static string Brand(string value) => TitleMatching.Compact(TitleMatching.Rx("株式会社|有限会社").Replace(
+        TitleMatching.Rx(@"\b(?:copyright|corporation|company|co|ltd|limited|inc|llc|corp|\d{4})\b").Replace(TitleMatching.Normalize(value), ""), ""));
+
+    private static bool SameBrand(string a, string b) => Brand(a) is { Length: >= 3 } brand && brand == Brand(b);
+
     private static CandidateExplanation? ProgramCompanyProof(RecognitionEvidence evidence, WorkMetadata work, ImmutableArray<ReleaseIdentity> releases)
     {
         if (work.CatalogIdentity is not { } catalog || catalog.Companies.IsDefault || evidence.IndexProofs.IsDefault) return null;
-        static string Brand(string value) => TitleMatching.Compact(TitleMatching.Rx("株式会社|有限会社").Replace(
-            TitleMatching.Rx(@"\b(?:copyright|corporation|company|co|ltd|limited|inc|llc|corp|\d{4})\b").Replace(TitleMatching.Normalize(value), ""), ""));
         bool Same(string a, string b) => TitleMatching.Compare(a, b) is { Exact: true, Version: "same", Conflict: null };
-        bool Company(string value) => Brand(value) is { Length: >= 3 } brand && catalog.Companies.Take(32).Any(c => Brand(c) == brand);
+        bool Company(string value) => catalog.Companies.Take(32).Any(c => SameBrand(value, c));
         if (!evidence.Companies.Any(Company)) return null;
         var own = Canonical(work); var refs = work.References.Select(r => r.Source + ":" + r.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var program in evidence.Titles.Where(t => t.Source is "product-name" or "file-description"))
         {
             if (!own.Any(n => Same(program.Value, n)) || !evidence.Titles.Any(t => t.Source == "folder" && Same(t.Value, program.Value))) continue;
-            if (!evidence.IndexProofs.Any(p => p.Source is "folder" or "product-name" or "file-description" && Same(p.ObservedTitle, program.Value)
+            var indexed = evidence.IndexProofs.Any(p => p.Source is "folder" or "product-name" or "file-description" && Same(p.ObservedTitle, program.Value)
                 && p.RecordNames.Any(n => Same(n, program.Value)) && p.References.Any(refs.Contains)
-                && !p.References.GroupBy(r => r.Split(':')[0], StringComparer.Ordinal).Any(g => g.Distinct(StringComparer.Ordinal).Count() > 1))) continue;
-            if (!releases.Any(r => r.WorkId == work.Id && r.Kind is "default" or "digital" or "physical"
-                && new[] { r.Title, r.OriginalTitle }.Any(n => Same(n, program.Value)))) continue;
+                && !p.References.GroupBy(r => r.Split(':')[0], StringComparer.Ordinal).Any(g => g.Distinct(StringComparer.Ordinal).Count() > 1));
+            if (!indexed && (evidence.Homonyms.IsDefaultOrEmpty || !evidence.Homonyms.Any(h =>
+                Same(h.ObservedTitle, program.Value) && h.Identities.Any(refs.Contains)))) continue;
+            if (!releases.Any(r => new[] { r.Title, r.OriginalTitle }.Any(n => Same(n, program.Value)))) continue;
             return new(program.Source, program.Value, own.First(n => Same(program.Value, n)), 1, true, "same", null);
         }
         return null;

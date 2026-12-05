@@ -63,11 +63,13 @@ public sealed partial class MainWindow : Window
     private readonly SyntheticScenario? scenario;
     private readonly SyntheticOnline? onlineFixture;
     private readonly bool performanceFixture;
+    private readonly bool minimalPerformanceDiagnostics;
+    private readonly bool performanceVisualTreeObservation;
     private readonly NextMoeSettingsViewModel nextMoeSettings;
     private readonly BangumiSettingsViewModel bangumiSettings;
     private readonly LibraryBackupViewModel backups;
     private readonly DispatcherTimer backupTimer = new() { Interval = TimeSpan.FromMinutes(5) };
-    public MainWindow(WorkspaceViewModel workspace, NativeConfiguration configuration, FilesViewModel files, IImagePipeline images, IOfflineFilesClient filesClient, OnlineViewModel online, RecognitionViewModel recognition, LaunchViewModel launch, AppSessionHost sessions, IMaterialPreferencesStore materialPreferences, IPersonalBannerStore personalBanners, OnlineCoverSelectionClient coverSelection, IRemoteCoverRegistry coverRegistry, IOnlineCatalog catalog, IEntityCatalog entities, CatalogPresentationService presentations, OfflineLibraryClient library, CatalogBrowseClient browsing, CatalogBrowsePolicy browsingPolicy, CatalogBrowseSettings browsingSettings, LanguageSettings languages, ContentLanguageSettings contentLanguages, LaunchFileDiscovery launchFiles, AppUpdateViewModel updates, NextMoeSettingsViewModel nextMoeSettings, LibraryBackupViewModel backups, LibrarySourcesService sources, WindowsLibrarySourcesWatcher sourceWatcher, LibraryExtrasClient extras, MetadataSourceClient metadataSources, WindowsLocalResources resources, IBangumiRelationsReader bangumiRelations, IBangumiSubjectDetailsReader bangumiSubjects, IRelatedSemanticReader relationSemantics, IMusicBrainzReader musicBrainz, IAniListReader aniList, IWatchLinkPreferencesStore watchPreferences, IBangumiWatchLinksReader watchReader, BangumiSettingsViewModel bangumiSettings, IBookBibliographyReader bookBibliography, IBangumiBookRelationsReader bookRelations, IBangumiEpisodesReader episodes, ICatalogReleaseReader catalogReleases, IMusicBrainzEntityReader musicEntities, GlobalLaunchSettings launchDefaults, LaunchPolicy launchPolicy, GameVideoReader gameVideos, IMediaIdentityDecisions identityDecisions, LibraryMigrationService migrationService, DiscoveryFeedViewModel discovery, IsolatedHeroFrameCache heroFrames, WindowsClosePreference closePreference, ImageCacheStorage imageCacheStorage, VndbSettingsViewModel vndbSettings, IBangumiCollectionWriter bangumiWriter, INextMoeCollectionWriter nextMoeWriter, SyntheticScenario? scenario = null, SyntheticOnline? onlineFixture = null)
+    public MainWindow(WorkspaceViewModel workspace, NativeConfiguration configuration, FilesViewModel files, IImagePipeline images, IOfflineFilesClient filesClient, OnlineViewModel online, RecognitionViewModel recognition, LaunchViewModel launch, AppSessionHost sessions, IPreferenceStore<MaterialPreference> materialPreferences, IPersonalBannerStore personalBanners, OnlineCoverSelectionClient coverSelection, IRemoteCoverRegistry coverRegistry, IOnlineCatalog catalog, IEntityCatalog entities, CatalogPresentationService presentations, OfflineLibraryClient library, CatalogBrowseClient browsing, CatalogBrowsePolicy browsingPolicy, CatalogBrowseSettings browsingSettings, LanguageSettings languages, ContentLanguageSettings contentLanguages, LaunchFileDiscovery launchFiles, AppUpdateViewModel updates, NextMoeSettingsViewModel nextMoeSettings, LibraryBackupViewModel backups, LibrarySourcesService sources, WindowsLibrarySourcesWatcher sourceWatcher, LibraryExtrasClient extras, MetadataSourceClient metadataSources, WindowsLocalResources resources, IBangumiRelationsReader bangumiRelations, IBangumiSubjectDetailsReader bangumiSubjects, IRelatedSemanticReader relationSemantics, IMusicBrainzReader musicBrainz, IAniListReader aniList, IBangumiWatchLinksReader watchReader, BangumiSettingsViewModel bangumiSettings, IBookBibliographyReader bookBibliography, IBangumiBookRelationsReader bookRelations, IBangumiEpisodesReader episodes, ICatalogReleaseReader catalogReleases, IMusicBrainzEntityReader musicEntities, GlobalLaunchSettings launchDefaults, LaunchPolicy launchPolicy, GameVideoReader gameVideos, IMediaIdentityDecisions identityDecisions, LibraryMigrationService migrationService, DiscoveryFeedViewModel discovery, IsolatedHeroFrameCache heroFrames, WindowsClosePreference closePreference, ImageCacheStorage imageCacheStorage, VndbSettingsViewModel vndbSettings, IBangumiCollectionWriter bangumiWriter, INextMoeCollectionWriter nextMoeWriter, SiteLibraryReadback siteLibraryReadback, SyntheticScenario? scenario = null, SyntheticOnline? onlineFixture = null)
     {
         Sessions = sessions; this.launchDefaults = launchDefaults; this.launchPolicy = launchPolicy;
         this.nextMoeSettings = nextMoeSettings; this.bangumiSettings = bangumiSettings;
@@ -94,6 +96,9 @@ public sealed partial class MainWindow : Window
         controlledAdvanced = true; // Glass is an ordinary setting; Windows policy still takes precedence.
         performanceFixture = configuration.Diagnostics && Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test
             && Environment.GetEnvironmentVariable("THE_ORDER_NATIVE_PERFORMANCE_OUTPUT") is not null;
+        var performanceDiagnostics = Environment.GetEnvironmentVariable("THE_ORDER_NATIVE_PERFORMANCE_DIAGNOSTICS");
+        minimalPerformanceDiagnostics = performanceFixture && performanceDiagnostics is "minimal" or "external";
+        performanceVisualTreeObservation = !performanceFixture || performanceDiagnostics != "external";
         installationNavigation = new(files);
         ViewModel = workspace;
         InitializeComponent();
@@ -122,7 +127,7 @@ public sealed partial class MainWindow : Window
         Root.ActualThemeChanged += (_, _) => UpdateStartupTheme();
         initializePages = () =>
         {
-        libraryPage = new(workspace, configuration.Diagnostics, images) { OpenDetails = id => Navigate(WorkspacePage.Details, id), ResolveUnsaved = ResolveUnsavedAsync, OpenImport = () => Navigate(WorkspacePage.Import), QuickLaunch = QuickLaunchAsync };
+        libraryPage = new(workspace, configuration.Diagnostics, images, minimalPerformanceDiagnostics) { OpenDetails = id => Navigate(WorkspacePage.Details, id), ResolveUnsaved = ResolveUnsavedAsync, OpenImport = () => Navigate(WorkspacePage.Import), QuickLaunch = QuickLaunchAsync };
         statisticsPage = new(() => extras.Snapshot) { OpenDetails = id => Navigate(WorkspacePage.Details, id, WorkspacePage.Statistics), OpenImport = () => Navigate(WorkspacePage.Import), OpenStatus = () => Navigate(WorkspacePage.Status) };
         statisticsPage.ViewModel.PropertyChanged += OnStatisticsStatus;
         detailsPage = new(workspace, images, launch, recognition, heroFrames) { GoBack = GoBackAsync, ResolveUnsaved = ResolveUnsavedAsync, ActivateLaunch = ActivateLaunchAsync, ConfirmLaunchPosition = ConfirmLaunchPositionAsync, ManageInstallations = async () => { if (workspace.SelectedId is { } id) await installationNavigation.OpenAsync(id, ResolveUnsavedAsync, () => Navigate(WorkspacePage.Installations)); },
@@ -130,23 +135,16 @@ public sealed partial class MainWindow : Window
         detailsPage.ChooseWorkCover = () => ChooseWorkCoverAsync(coverSelection, coverRegistry);
         detailsPage.ConfigurePersonalSync(nextMoeSettings);
         detailsPage.ConfigureCatalog(browsing, browsing, coverRegistry, () => online.AuthGeneration, presentations, () => library.CurrentSnapshot, personalBanners, catalog as IRelatedGameIdentityReader);
-        detailsPage.ConfigureBangumi(bangumiRelations, bangumiSubjects, relationSemantics, () => bangumiSettings.Access.Capture().Scope);
-        detailsPage.ConfigureMusic(musicBrainz, musicEntities);
-        detailsPage.ConfigureAniList(aniList, watchPreferences, watchReader);
-        detailsPage.ConfigureBooks(bookBibliography, bookRelations);
+        var mediaReaders = new RelatedMediaReaders(bangumiSubjects, musicBrainz, musicEntities, aniList, watchReader, episodes, bookBibliography, bookRelations);
+        detailsPage.ConfigureBangumi(bangumiRelations, mediaReaders, relationSemantics, () => bangumiSettings.Access.Capture().Scope);
         detailsPage.ConfigureGameVideos(gameVideos, identityDecisions);
-        detailsPage.ConfigureEpisodes(episodes);
         detailsPage.ConfigureReleases(catalogReleases, () => online.AuthGeneration);
         detailsPage.ChangeBanner = () => ChangePersonalBannerAsync(personalBanners, restore: false);
         detailsPage.RestoreDefaultBanner = () => ChangePersonalBannerAsync(personalBanners, restore: true);
         detailsPage.RestoreDefaultCover = async () => { if (await ResolveUnsavedAsync() && workspace.Draft?.Source is { } details)
             await workspace.ExecuteFileMutationAsync(token => filesClient.CoverAsync(details, null, token), details.Id); };
         onlinePage = new(online, discovery, images, browsing, browsing, coverRegistry, presentations, () => library.CurrentSnapshot);
-        onlinePage.ConfigureRelatedWorks(bangumiRelations, bangumiSubjects, relationSemantics, catalog as IRelatedGameIdentityReader, () => bangumiSettings.Access.Capture().Scope);
-        onlinePage.ConfigureMusic(musicBrainz, musicEntities);
-        onlinePage.ConfigureAniList(aniList, watchPreferences, watchReader);
-        onlinePage.ConfigureBooks(bookBibliography, bookRelations);
-        onlinePage.ConfigureEpisodes(episodes);
+        onlinePage.ConfigureRelatedWorks(bangumiRelations, mediaReaders, relationSemantics, catalog as IRelatedGameIdentityReader, () => bangumiSettings.Access.Capture().Scope);
         onlinePage.ConfigureGameVideos(gameVideos, identityDecisions);
         onlinePage.ConfigureReleases(catalogReleases, () => online.AuthGeneration);
         onlinePage.NavigationChanged += RefreshBackNavigation;
@@ -167,6 +165,7 @@ public sealed partial class MainWindow : Window
             PrepareBackupAction = ResolveUnsavedAsync, RestoreLibrary = preview => RestoreLibraryAsync(preview, library),
             InstallUpdate = package => App.Instance?.RequestUpgradeAsync(package) ?? Task.FromResult(false),
             OpenFeedback = OpenFeedbackAsync };
+        settingsPage.PreviewSiteLibrary = site => ShowSiteLibraryAsync(site, siteLibraryReadback, library, bangumiWriter, nextMoeWriter);
         settingsPage.ImportNextMoeRatings = ImportNextMoeRatingsAsync;
         settingsPage.WriteCollections = () => WriteCollectionEditsAsync(library, bangumiWriter, nextMoeWriter,
             library.CurrentSnapshot?.Entries.Select(entry => new CollectionEdit(entry, CollectionFields.All)).ToImmutableArray() ?? [],
@@ -224,6 +223,7 @@ public sealed partial class MainWindow : Window
         if (configuration.Diagnostics && !CleanPlaygroundPreview)
         {
             DiagnosticsPanel.Visibility = Visibility.Visible;
+            if (minimalPerformanceDiagnostics) RuntimeState.Text = "THE_ORDER_RUNTIME minimal performance diagnostics (streamed externally)";
             if (onlineFixture?.BoundaryFixture == true) RecognitionBoundaryControls.Visibility = Visibility.Visible;
             diagnosticsTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
             diagnosticsTimer.Tick += OnDiagnostics; diagnosticsTimer.Start();
@@ -310,7 +310,7 @@ public sealed partial class MainWindow : Window
     }
     private void OnState(object? sender, PropertyChangedEventArgs e)
     {
-        backups.RefreshAvailability();
+        if (e.PropertyName == nameof(WorkspaceViewModel.CanEdit)) backups.RefreshAvailability();
         if (ViewModel.Page == WorkspacePage.Statistics && statisticsPage?.IsLoaded == true) _ = statisticsPage.RefreshAsync();
         if (e.PropertyName == nameof(WorkspaceViewModel.Page)) ShowPage();
         if (e.PropertyName == nameof(WorkspaceViewModel.Notice)) ReportWorkspaceNotice();
@@ -547,6 +547,7 @@ public sealed partial class MainWindow : Window
     private void OnCancelOperation(object sender, RoutedEventArgs e) => ViewModel.CancelPendingOperation();
     private void OnDiagnostics(object? sender, object e)
     {
+        if (minimalPerformanceDiagnostics) return;
         if (performanceFixture)
         {
             double now = Program.StartupClock.Elapsed.TotalMilliseconds;

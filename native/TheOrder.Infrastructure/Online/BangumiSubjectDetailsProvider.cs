@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using TheOrder.Application;
 
@@ -11,11 +10,10 @@ public sealed class BangumiSubjectDetailsProvider(HttpClient client, Func<DateTi
     Func<TimeSpan, CancellationToken, Task>? delay = null, TimeSpan? operationTimeout = null,
     BangumiAccessContext? access = null) : IBangumiSubjectDetailsProvider, IBangumiEpisodesProvider
 {
-    private readonly BangumiAccessContext authorization = access ?? new();
+    private readonly BangumiSubjectRequests requests = new(client, clock, delay, access, MaximumResponseBytes, Timeout, TooLarge, relations: false);
     public const int MaximumResponseBytes = 2 * 1024 * 1024;
     private readonly SemaphoreSlim queue = new(1);
-    private DateTimeOffset nextRequest, rateLimitedUntil;
-    private DateTimeOffset Now => (clock ?? (() => DateTimeOffset.UtcNow))();
+    private DateTimeOffset Now => requests.Now;
     public Task<BangumiSubjectDetails> FetchAsync(string subjectId, BangumiRelationKind expectedKind, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -33,80 +31,16 @@ public sealed class BangumiSubjectDetailsProvider(HttpClient client, Func<DateTi
             + BangumiEpisodesService.PageSize.ToString(CultureInfo.InvariantCulture) + "&offset=" + offset.ToString(CultureInfo.InvariantCulture),
             (root, stamp, _) => MapEpisodes(subjectId, offset, root, stamp), cancellation);
     }
-    private async Task<T> ReadCoreAsync<T>(string url, Func<JsonElement, DateTimeOffset, bool, T> map, CancellationToken cancellation)
-    {
-        var duration = operationTimeout ?? TimeSpan.FromSeconds(25);
-        var lease = authorization.Capture();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lease.Changed);
-        timeout.CancelAfter(duration); var token = timeout.Token; var deadline = Now + duration; bool entered = false;
-        try
+    private Task<T> ReadCoreAsync<T>(string url, Func<JsonElement, DateTimeOffset, bool, T> map, CancellationToken cancellation) =>
+        requests.ReadAsync(queue, operationTimeout, budget => requests.GetAsync(url, budget, bytes =>
         {
-            await queue.WaitAsync(token).ConfigureAwait(false); entered = true;
-            if (client.DefaultRequestHeaders.Authorization is not null || client.DefaultRequestHeaders.Contains("Cookie"))
-                throw Invalid("匿名资料网络配置无效，未发送请求。");
-            for (var retries = 0; ; retries++)
-            {
-                token.ThrowIfCancellationRequested();
-                if (Now >= deadline) throw Timeout();
-                if (rateLimitedUntil > Now && rateLimitedUntil >= deadline)
-                    throw new BangumiRelationsException(BangumiRelationsFailure.RateLimited, "Bangumi 请求过于频繁，请稍后重试。", rateLimitedUntil - Now);
-                var next = nextRequest > rateLimitedUntil ? nextRequest : rateLimitedUntil;
-                if (next > Now) await WaitAsync(next - Now, token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                if (Now >= deadline) throw Timeout();
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.UserAgent.ParseAdd(BangumiAccountProvider.UserAgent);
-                request.Headers.Accept.ParseAdd("application/json");
-                lease.Authorize(request);
-                nextRequest = Now.AddSeconds(2);
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                var status = (int)response.StatusCode;
-                if (status == 200)
-                {
-                    var media = response.Content.Headers.ContentType?.MediaType;
-                    if (media is null || !media.Equals("application/json", StringComparison.OrdinalIgnoreCase) && !media.EndsWith("+json", StringComparison.OrdinalIgnoreCase))
-                        throw Invalid("Bangumi 未返回有效的 JSON 资料，请稍后重试。");
-                    var bytes = await BangumiHttpResponse.ReadBodyAsync(response.Content, MaximumResponseBytes, TooLarge, token).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        _ = new UTF8Encoding(false, true).GetCharCount(bytes);
-                        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
-                        var result = map(document.RootElement, Now, lease.Authorized);
-                        token.ThrowIfCancellationRequested();
-                        if (Now >= deadline) throw Timeout();
-                        return result;
-                    }
-                    catch (Exception e) when (e is JsonException or DecoderFallbackException)
-                    { throw Invalid("Bangumi 返回的 JSON 资料损坏，请稍后重试。"); }
-                }
-                if (status == 401 && lease.Authorized)
-                {
-                    authorization.Reject(lease);
-                    throw new BangumiRelationsException(BangumiRelationsFailure.Unauthorized, "番组计划授权已失效，请在设置中重新授权。");
-                }
-                if (status is 401 or 403 or 404)
-                    throw new BangumiRelationsException(BangumiRelationsFailure.Unavailable, lease.Authorized
-                        ? "番组计划未返回该条目，请在原站核对编号或访问权限。"
-                        : "暂时无法匿名读取。可在设置中授权番组计划后重试，或到原站核对条目。");
-                var retryAfter = BangumiHttpResponse.ReadRetryAfter(response, Now);
-                var failure = status == 429 ? BangumiRelationsFailure.RateLimited : status >= 500 ? BangumiRelationsFailure.Server : BangumiRelationsFailure.InvalidResponse;
-                var message = status == 429 ? "Bangumi 请求过于频繁，请稍后重试。"
-                    : status >= 500 ? "Bangumi 服务暂时不可用，请稍后重试。" : "Bangumi 返回了无法读取的响应，请稍后重试。";
-                var wait = TimeSpan.FromMilliseconds(500 * Math.Pow(2, retries));
-                if (retryAfter > wait) wait = retryAfter.Value;
-                if (status == 429) rateLimitedUntil = Now + (retryAfter ?? TimeSpan.FromSeconds(2));
-                if (status != 429 && status is not (>= 500 and <= 599) || retries >= 2 || wait >= deadline - Now)
-                    throw new BangumiRelationsException(failure, message, retryAfter);
-                await WaitAsync(wait, token).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && !lease.Changed.IsCancellationRequested) { throw Timeout(); }
-        catch (HttpRequestException) { throw new BangumiRelationsException(BangumiRelationsFailure.Offline, "无法连接 Bangumi，请检查网络后重试。"); }
-        catch (IOException) { throw Invalid("Bangumi 响应未完整读取，请稍后重试。"); }
-        finally { if (entered) queue.Release(); }
-    }
-    private Task WaitAsync(TimeSpan duration, CancellationToken cancellation) => (delay ?? Task.Delay)(duration, cancellation);
+            using var document = BangumiSubjectRequests.Parse(bytes);
+            var result = map(document.RootElement, Now, budget.Access.Authorized);
+            budget.Token.ThrowIfCancellationRequested();
+            if (Now >= budget.Deadline) throw Timeout();
+            return result;
+        }), cancellation);
+
     public static BangumiSubjectDetails Map(string subjectId, BangumiRelationKind expectedKind, JsonElement root, DateTimeOffset fetchedAtUtc, bool authorized = false)
     {
         if (!BangumiRelationIdentityResolver.ValidSubjectId(subjectId) || !Enum.IsDefined(expectedKind)

@@ -65,18 +65,18 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
             // Keep current exploration and pending requests, but refresh visible
             // root facts. A root saved in history is refreshed when restored.
             if (Source?.Fingerprint == fingerprint)
-            { Bangumi = rootBangumi; AniList = rootAniList; Notify(); }
+            { Bangumi = rootBangumi; AniList = rootAniList; NotifyAll(); }
             return;
         }
         Stop(); history.Clear(); rootFingerprint = fingerprint; active = source is not null;
         Source = source; Bangumi = bg; AniList = bg is null ? aniList : null;
         Expanded = false; ResetResults(); Incoming = ""; Message = ""; State = source is null ? BookDetailsState.Idle : BookDetailsState.Ready;
-        Notify();
+        NotifyAll();
     }
     public Task ExpandAsync()
     {
         if (!active || disposed || Source is null) return Task.CompletedTask;
-        Expanded = true; Notify();
+        Expanded = true; NotifyAll();
         return BindingsLoaded || IsBusy ? Task.CompletedTask : ReloadBindingsAsync();
     }
     public void Collapse() { if (!Expanded) return; Expanded = false; Cancel(); }
@@ -106,7 +106,7 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
     {
         var item = Relations?.Snapshot.Items.FirstOrDefault(x => x.Id == id && x.Kind == BangumiRelationKind.Book);
         if (!CanLoad || item is null) return Task.CompletedTask;
-        if (history.Count >= 20) { Message = "已达到 20 层浏览记录，请先返回。"; Notify(); return Task.CompletedTask; }
+        if (history.Count >= 20) { Message = "已达到 20 层浏览记录，请先返回。"; NotifyAll(); return Task.CompletedTask; }
         var previous = Capture(); navigating = true;
         return RunAsync("读取所选书籍…", async (token, accept) =>
         {
@@ -130,7 +130,7 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
         if (history.Count == 0) return false;
         Stop(); Restore(history.Pop());
         if (Source?.Fingerprint == rootFingerprint) { Bangumi = rootBangumi; AniList = rootAniList; }
-        Expanded = true; State = BookDetailsState.Ready; Notify(); return true;
+        Expanded = true; State = BookDetailsState.Ready; NotifyAll(); return true;
     }
     public Task SearchAsync(string? title = null, string? isbn = null, bool refresh = false)
     {
@@ -139,7 +139,7 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
         var normalized = rawIsbn.Length == 0 ? null : BookIsbn.Normalize(rawIsbn);
         var query = new BookSearchQuery(text, normalized);
         if (rawIsbn.Length > 0 && normalized is null || !query.IsValid)
-        { Message = "请输入不超过 200 字的原标题，或有效的 ISBN。"; State = BookDetailsState.Failed; Notify(); return Task.CompletedTask; }
+        { Message = "请输入不超过 200 字的原标题，或有效的 ISBN。"; State = BookDetailsState.Failed; NotifyAll(); return Task.CompletedTask; }
         return SearchPageAsync(query, false, refresh);
     }
     public Task NextAsync()
@@ -171,7 +171,7 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
             State = BookDetailsState.Ready;
             Message = candidate.IsAggregate ? "这是集合记录，仅供参考，不能确认绑定。"
                 : "确认时独立核验版本和 ISBN。";
-            Message += CacheNotice(search.FromCache, search.IsStale, search.Warning); Notify();
+            Message += CacheNotice(search.FromCache, search.IsStale, search.Warning); NotifyAll();
             return Task.CompletedTask;
         }
         return RunAsync("读取独立出版记录…", async (token, accept) =>
@@ -217,9 +217,9 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
     {
         var wasBusy = IsBusy; Stop();
         if (wasBusy) { State = BookDetailsState.Cancelled; Message = "已取消当前操作；已显示的资料仍保留。保存操作如已完成，可重新读取确认记录。"; }
-        Notify();
+        NotifyAll();
     }
-    public void Deactivate() { Stop(); active = false; rootFingerprint = null; Expanded = false; Notify(); }
+    public void Deactivate() { Stop(); active = false; rootFingerprint = null; Expanded = false; NotifyAll(); }
     public void Dispose() { if (disposed) return; Deactivate(); disposed = true; history.Clear(); }
     private async Task RunAsync(string message, Func<CancellationToken, Func<bool>, Task> action, bool navigation = false)
     {
@@ -227,7 +227,7 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
         var stop = new CancellationTokenSource(); request = stop; var version = ++generation;
         // generation protects A→B→A as well as source changes made inside navigation.
         bool Accept() => active && !disposed && Expanded && version == generation && ReferenceEquals(request, stop) && !stop.IsCancellationRequested;
-        State = BookDetailsState.Loading; Message = message; Notify();
+        State = BookDetailsState.Loading; Message = message; NotifyAll();
         try { await action(stop.Token, Accept); if (Accept()) State = BookDetailsState.Ready; }
         catch (OperationCanceledException) { if (Accept()) { State = BookDetailsState.Cancelled; Message = "读取已取消。"; } }
         catch (Exception error)
@@ -242,7 +242,7 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
         }
         finally
         {
-            if (ReferenceEquals(request, stop)) { request = null; navigating = false; Notify(); }
+            if (ReferenceEquals(request, stop)) { request = null; navigating = false; NotifyAll(); }
             stop.Dispose();
         }
     }
@@ -254,7 +254,6 @@ public sealed class BookDetailsViewModel(IBangumiSubjectDetailsReader subjects,
     }
     private void Stop() { generation++; var old = request; request = null; navigating = false; old?.Cancel(); }
     private void ResetResults() { Relations = null; Search = null; Query = null; Candidates = []; Preview = null; Bindings = []; BindingsLoaded = false; }
-    private void Notify() => Changed(string.Empty);
     private static string CacheNotice(bool cached, bool stale, string? warning) => (stale ? " · 暂时显示上次资料" : "") + (string.IsNullOrWhiteSpace(warning) ? "" : " · " + warning);
     private Frame Capture() => new(Source!, Bangumi, AniList, Relations, Search, Query, Candidates, Preview, Bindings, BindingsLoaded, Incoming, Message);
     private void Restore(Frame value)

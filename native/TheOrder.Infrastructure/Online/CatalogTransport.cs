@@ -143,19 +143,10 @@ public sealed class CatalogTransport(HttpClient client, ICredentialProvider cred
     }
     public static async Task<byte[]> ReadBoundedAsync(HttpContent content, int maximum, CancellationToken cancellation)
     {
-        if (content.Headers.ContentLength > maximum) throw new OnlineException(OnlineFailure.ResponseTooLarge);
         try
         {
-            await using var input = await content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
-            using var output = new MemoryStream(); var buffer = new byte[16384];
-            while (true)
-            {
-                int count = await input.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, maximum + 1 - (int)output.Length)), cancellation).ConfigureAwait(false);
-                cancellation.ThrowIfCancellationRequested();
-                if (count == 0) return output.ToArray();
-                if (output.Length + count > maximum) throw new OnlineException(OnlineFailure.ResponseTooLarge);
-                output.Write(buffer, 0, count);
-            }
+            return await HttpResponseLimits.ReadBodyAsync(content, maximum,
+                static () => new OnlineException(OnlineFailure.ResponseTooLarge), cancellation).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or HttpRequestException) { throw new OnlineException(OnlineFailure.InvalidResponse); }
     }

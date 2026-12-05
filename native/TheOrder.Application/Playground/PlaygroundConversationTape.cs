@@ -101,7 +101,7 @@ public sealed partial class PlaygroundService
                 run.LibrarySnapshot is null ? null : new(run.LibrarySnapshot), run.LibrarySnapshot is null, run.TapeActivity, covered, tape);
         }
     }
-    private void AdmitNativeDependencies(Run run)
+    private void ValidateNativeDependencies(Run run)
     {
         if (run.ConversationTape is null) return;
         var snapshot = Snapshot; var admission = new MessageAdmission(this, run, snapshot);
@@ -110,25 +110,24 @@ public sealed partial class PlaygroundService
             var message = snapshot.Messages.FirstOrDefault(m => m.Id == id && m.ConversationId == run.Conversation.Id);
             if (message is null || !admission.Allows(message))
             { run.ConversationTape = null; run.ConversationBinding = Guid.NewGuid().ToString("N"); return; }
-            DependOn(run, message.Id);
         }
     }
-    private ImmutableArray<PlaygroundWireMessage> DiscussionMessages(Run run, bool imageInput)
+    private ImmutableArray<PlaygroundWireMessage> DiscussionMessages(Run run, bool imageInput, long controlCharacters)
     {
-        AdmitNativeDependencies(run);
-        var messages = PortableMessages(run, imageInput, run.ConversationTape is null);
+        ValidateNativeDependencies(run);
+        var messages = PortableMessages(run, imageInput, controlCharacters, run.ConversationTape is null);
         if (run.ConversationTape is { } tape)
         {
             // The opaque tape keeps its separate hard size bound. A protocol
             // signature is not user-visible prose, nor are JSON escape bytes.
-            long characters = NativeEnvelopeCharacters(tape.Data) + Instructions(run).Length + messages.Sum(m => (long)m.Text.Length)
-                + Definitions(run).Sum(t => (long)t.Name.Length + t.Description.Length + t.ParametersJson.Length);
+            long characters = NativeEnvelopeCharacters(tape.Data) + controlCharacters + messages.Sum(m => (long)m.Text.Length);
             if (characters > run.Settings.MaximumContextCharacters)
             {
                 run.ConversationTape = null; run.ConversationBinding = Guid.NewGuid().ToString("N");
                 Activity(run, "本轮改用可移植的历史引用，重新读取当前资料。");
-                messages = PortableMessages(run, imageInput);
+                messages = PortableMessages(run, imageInput, controlCharacters);
             }
+            else foreach (var id in run.TapeContextMessageIds) DependOn(run, id);
         }
         return messages;
     }

@@ -22,20 +22,16 @@ public sealed partial class CatalogBrowserView
     private double mediaReturnOffset;
     private Func<string> bangumiAccessScope = () => "anonymous";
 
-    public void ConfigureRelatedWorks(IBangumiRelationsReader reader, IBangumiSubjectDetailsReader subjects,
+    internal void ConfigureRelatedWorks(IBangumiRelationsReader reader, RelatedMediaReaders mediaReaders,
         IRelatedSemanticReader semantics, IRelatedGameIdentityReader? identities, Func<string>? accessScope = null)
     {
         bangumiAccessScope = accessScope ?? (() => "anonymous");
         relationsReader = reader; relationSemantics = semantics; relationIdentities = identities;
-        mediaDetail?.Dispose(); mediaDetail = new();
-        mediaDetail.Configure(subjects, Images, registry, OpenBangumiSourceAsync);
+        mediaDetail?.Dispose();
+        mediaDetail = new(mediaReaders, Images, registry, OpenBangumiSourceAsync);
         mediaHost.Children.Clear(); mediaHost.Children.Add(mediaDetail);
         if (!Children.Contains(mediaHost)) Children.Add(mediaHost);
     }
-    public void ConfigureMusic(IMusicBrainzReader music, IMusicBrainzEntityReader? entities = null) => mediaDetail?.ConfigureMusic(music, entities);
-    public void ConfigureAniList(IAniListReader reader, IWatchLinkPreferencesStore? watchPreferences = null, IBangumiWatchLinksReader? watchReader = null) => mediaDetail?.ConfigureAniList(reader, watchPreferences, watchReader);
-    public void ConfigureEpisodes(IBangumiEpisodesReader reader) => mediaDetail?.ConfigureEpisodes(reader);
-    public void ConfigureBooks(IBookBibliographyReader books, IBangumiBookRelationsReader relations) => mediaDetail?.ConfigureBooks(books, relations);
 
     private void ShowRelated(WorkMetadata work, long auth)
     {
@@ -129,11 +125,7 @@ public sealed partial class CatalogBrowserView
         });
     }
 
-    private static async Task OpenBangumiSourceAsync(string url)
-    {
-        if (!BangumiRelationIdentityResolver.TryReferenceId(url, out var id) || url != "https://bgm.tv/subject/" + id
-            || !await Windows.System.Launcher.LaunchUriAsync(new Uri(url))) throw new InvalidOperationException("未能打开来源网页。");
-    }
+    private static Task OpenBangumiSourceAsync(string url) => ExternalLinkButton.OpenBangumiSubjectAsync(url, "未能打开来源网页。");
 
     internal void DisposeRelated() { DisposeGameVideos(); StopRelated(); mediaDetail?.Dispose(); mediaDetail = null; }
     internal async Task RelatedFixtureAsync(string action, BangumiRelationKind? kind, string? id)

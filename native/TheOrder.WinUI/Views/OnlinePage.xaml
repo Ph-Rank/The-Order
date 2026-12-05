@@ -40,16 +40,16 @@
   <Grid x:Name="DiscoveryHome" RowSpacing="8">
    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
    <SelectorBar x:Name="DiscoveryTabs" HorizontalAlignment="Center" SelectionChanged="OnDiscoverySection"
-                AutomationProperties.AutomationId="DiscoveryTabs" l:Localize.Name="发现分类">
+                AutomationProperties.AutomationId="DiscoveryTabs" AutomationProperties.Name="{l:Localized Key='发现分类'}">
     <SelectorBar.Resources>
      <SolidColorBrush x:Key="SelectorBarItemForeground" Color="{ThemeResource TextFillColorSecondary}" />
      <SolidColorBrush x:Key="SelectorBarItemForegroundPointerOver" Color="{ThemeResource TextFillColorPrimary}" />
      <SolidColorBrush x:Key="SelectorBarItemForegroundPressed" Color="{ThemeResource TextFillColorPrimary}" />
     </SelectorBar.Resources>
-    <SelectorBarItem x:Name="SearchTab" l:Localize.Text="搜索" AutomationProperties.AutomationId="DiscoverySearchTab" />
-    <SelectorBarItem x:Name="CalendarTab" l:Localize.Text="发售月历" AutomationProperties.AutomationId="DiscoveryCalendarTab" />
-    <SelectorBarItem x:Name="RankingsTab" l:Localize.Text="评分榜" AutomationProperties.AutomationId="DiscoveryRankingsTab" />
-    <SelectorBarItem x:Name="NewsTab" l:Localize.Text="Galgame 资讯" AutomationProperties.AutomationId="DiscoveryNewsTab" />
+    <SelectorBarItem x:Name="SearchTab" Text="{l:Localized Key='搜索'}" AutomationProperties.AutomationId="DiscoverySearchTab" />
+    <SelectorBarItem x:Name="CalendarTab" Text="{l:Localized Key='发售月历'}" AutomationProperties.AutomationId="DiscoveryCalendarTab" />
+    <SelectorBarItem x:Name="RankingsTab" Text="{l:Localized Key='评分榜'}" AutomationProperties.AutomationId="DiscoveryRankingsTab" />
+    <SelectorBarItem x:Name="NewsTab" Text="{l:Localized Key='Galgame 资讯'}" AutomationProperties.AutomationId="DiscoveryNewsTab" />
    </SelectorBar>
   <Grid x:Name="SearchResults" Grid.Row="1">
    <Grid.RowDefinitions>
@@ -61,7 +61,7 @@
    <StackPanel x:Name="SearchHeader" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" MaxWidth="612">
     <TextBlock x:Name="DiscoveryTitle" Style="{StaticResource PageTitleStyle}" FontSize="32"
                TextAlignment="Center" Margin="0,0,0,16" AutomationProperties.HeadingLevel="Level1"
-               l:Localize.Text="发现作品" />
+               Text="{l:Localized Key='发现作品'}" />
     <Grid MinHeight="50">
      <Border Background="{ThemeResource DiscoverySearchFill}" BorderBrush="{ThemeResource DiscoverySearchStroke}"
              BorderThickness="1" CornerRadius="25" Tapped="OnSearchSurfaceTapped" />
@@ -75,7 +75,7 @@
       </Grid.ColumnDefinitions>
       <FontIcon x:Name="SearchGlyph" Glyph="&#xE721;" FontSize="16" Foreground="{ThemeResource TextSecondaryBrush}"
                 IsHitTestVisible="False" />
-      <local:LoadingMark x:Name="SearchInlineMark" Width="16" Height="16" Visibility="Collapsed" l:Localize.Name="正在搜索作品" />
+      <local:LoadingMark x:Name="SearchInlineMark" Width="16" Height="16" Visibility="Collapsed" AutomationProperties.Name="{l:Localized Key='正在搜索作品'}" />
       <TextBox x:Name="OnlineQueryBox" Grid.Column="1" MinWidth="0" MinHeight="36" Padding="2,6,2,6"
                Background="Transparent" BorderThickness="0" UseSystemFocusVisuals="False"
                Foreground="{ThemeResource TextPrimaryBrush}" PlaceholderForeground="{ThemeResource TextSecondaryBrush}"
@@ -83,7 +83,7 @@
                Text="{x:Bind ViewModel.Query, Mode=OneWay}" KeyDown="OnQueryKeyDown" TextChanged="OnQueryTextChanged"
                GotFocus="OnSearchFocusChanged" LostFocus="OnSearchFocusChanged"
                AutomationProperties.AutomationId="OnlineQuery"
-               l:Localize.PlaceholderText="搜索作品名、#编号或作品链接" l:Localize.Name="搜索在线作品目录，回车搜索">
+               PlaceholderText="{l:Localized Key='搜索作品名、#编号或作品链接'}" AutomationProperties.Name="{l:Localized Key='搜索在线作品目录，回车搜索'}">
        <TextBox.Resources>
         <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
         <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
@@ -93,12 +93,12 @@
       <Button x:Name="SearchButton" Grid.Column="2" Click="OnSearch" Style="{StaticResource DiscoverySearchButton}"
               Visibility="{x:Bind IdleVisibility(ViewModel.SearchLoading), Mode=OneWay}"
               IsEnabled="False"
-              AutomationProperties.AutomationId="OnlineSearch" l:Localize.Name="搜索" ToolTipService.ToolTip="搜索">
+              AutomationProperties.AutomationId="OnlineSearch" AutomationProperties.Name="{l:Localized Key='搜索'}" ToolTipService.ToolTip="搜索">
        <FontIcon Glyph="&#xE72A;" FontSize="16" />
       </Button>
       <Button Grid.Column="2" Click="OnCancel" Style="{StaticResource DiscoverySearchButton}"
               Visibility="{x:Bind BusyVisibility(ViewModel.SearchLoading), Mode=OneWay}"
-              AutomationProperties.AutomationId="OnlineCancel" l:Localize.Name="取消搜索" ToolTipService.ToolTip="取消搜索">
+              AutomationProperties.AutomationId="OnlineCancel" AutomationProperties.Name="{l:Localized Key='取消搜索'}" ToolTipService.ToolTip="取消搜索">
        <FontIcon Glyph="&#xE711;" FontSize="13" />
       </Button>
      </Grid>
@@ -109,7 +109,7 @@
                AutomationProperties.AutomationId="OnlineSearchMessage" AutomationProperties.LiveSetting="Polite" />
    </StackPanel>
    <Grid x:Name="SearchResultBody" Grid.Row="3">
-   <GridView x:Name="ResultsGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnWork" ItemContainerStyle="{StaticResource OnlineCardStyle}" SizeChanged="OnResultsSizeChanged" AutomationProperties.AutomationId="OnlineResults" l:Localize.Name="作品封面网格">
+   <GridView x:Name="ResultsGrid" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnWork" ItemContainerStyle="{StaticResource OnlineCardStyle}" SizeChanged="OnResultsSizeChanged" AutomationProperties.AutomationId="OnlineResults" AutomationProperties.Name="{l:Localized Key='作品封面网格'}">
     <GridView.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" Loaded="OnWrapLoaded" /></ItemsPanelTemplate></GridView.ItemsPanel>
     <GridView.ItemTemplate>
      <DataTemplate x:DataType="p:OnlineCard">
@@ -138,7 +138,7 @@
      <StackPanel Grid.Row="1" HorizontalAlignment="Center" Spacing="10">
       <local:LoadingMark x:Name="SearchLoadingMark" Width="108" Height="108" HorizontalAlignment="Center"
                          AutomationProperties.AccessibilityView="Raw" />
-      <TextBlock l:Localize.Text="正在搜索在线目录…" Style="{StaticResource MetadataTextStyle}"
+      <TextBlock Text="{l:Localized Key='正在搜索在线目录…'}" Style="{StaticResource MetadataTextStyle}"
                  HorizontalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
      </StackPanel>
     </Grid>

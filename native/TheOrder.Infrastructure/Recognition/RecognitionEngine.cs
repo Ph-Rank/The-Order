@@ -42,8 +42,15 @@ public sealed class RecognitionEngine(ITitleIndex index, IRecognitionEvidenceRea
                     token.ThrowIfCancellationRequested();
                     foreach (var candidate in candidates.Take(128)) { if (works.Count >= 128 && !works.ContainsKey(candidate.Id)) break; works[candidate.Id] = candidate; }
                 }
-                var retrievalReferences = identity.References.Concat(RecognitionIdentityBuilder.References(identity.LocalCandidates.Where(c => !c.Exact).SelectMany(c => c.Record.References)))
-                    .Distinct(StringComparer.Ordinal).Take(8).ToImmutableArray();
+                // Exact homonyms cannot supply an identity proof, but their different index
+                // identifiers can retrieve alternatives a literal title search never returns.
+                // Give each row a first identifier before spending slots on its other sources.
+                var homonymIds = identity.Evidence.Homonyms.IsDefaultOrEmpty ? [] :
+                    identity.Evidence.Homonyms.SelectMany(h => h.Identities).ToHashSet(StringComparer.Ordinal);
+                var indexRows = identity.LocalCandidates.Where(c => !c.Exact || c.Record.References.Any(homonymIds.Contains))
+                    .Select(c => RecognitionIdentityBuilder.References(c.Record.References)).ToArray();
+                var retrievalReferences = identity.References.Concat(indexRows.Where(r => !r.IsEmpty).Select(r => r[0]))
+                    .Concat(indexRows.SelectMany(r => r)).Distinct(StringComparer.Ordinal).Take(8).ToImmutableArray();
                 if (!retrievalReferences.IsEmpty) Accept(await catalog.ResolveReferencesAsync(retrievalReferences, token).ConfigureAwait(false));
                 var exactQueries = identity.Evidence.Titles.Where(t => ReleaseAwareRanking.IdentitySource(t.Source)).Select(t => TitleMatching.IndexKey(t.Value)).ToHashSet(StringComparer.Ordinal);
                 var singletonQueries = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -96,15 +103,22 @@ public sealed class RecognitionEngine(ITitleIndex index, IRecognitionEvidenceRea
         // Discard the entire remote aggregate on an epoch change, including earlier successful queries.
         if (authSnapshot is { } captured && (captured.Changed.IsCancellationRequested || auth!.Generation != captured.Generation))
         { works.Clear(); releases.Clear(); if (input.EvidenceEntry.Metadata is { } priorLocal) works[priorLocal.Id] = priorLocal; unavailable = true; message = "凭据已变化，请重新补充在线候选。"; authSnapshot = null; }
-        var ranked = ranker.Rank(identity.Evidence, works.Values, releases, cancellation).Take(5).ToImmutableArray();
+        var allCandidates = ranker.Rank(identity.Evidence, works.Values, releases, cancellation);
+        var ranked = allCandidates.Take(5).ToImmutableArray();
         if (works.Count >= 128 || identity.LocalCandidates.Length >= 128)
             ranked = [.. ranked.Select(c => c with { HighConfidence = false, Reason = c.Reason + "；候选达到上限，无法确认唯一性。" })];
         var result = new RecognitionResult(generation, input, local, identity, ranked, TitleMatching.AlgorithmVersion,
             RecognitionFingerprint.Identity(input.Entry), unavailable, message, authSnapshot?.Generation)
         { ReleaseContext = releases.ToImmutableDictionary(StringComparer.Ordinal) };
+        if (allCandidates.Length > ranked.Length && AutomaticRecognitionPolicy.Select(result) is not null)
+            result = result with { AdditionalCompetitors = [.. allCandidates.Skip(ranked.Length).Select(c => RankingIdentity(c.Work))] };
         // Final result admission shares the auth boundary; the queue also checks it when publishing.
         try { return authSnapshot is { } accepted ? auth!.Accept(accepted, () => { cancellation.ThrowIfCancellationRequested(); return result; }) : result; }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         { return result.WithoutEnrichment(); }
     }, cancellation);
+
+    private static WorkMetadata RankingIdentity(WorkMetadata work) => new(work.Id, work.Title, work.OriginalTitle, work.Aliases,
+        work.TitleEvidence, null, null, null, "", null, null, work.Developers, [], [], [],
+        [.. work.References.Select(r => r with { Url = null })], null, null, work.FetchedAt) { CatalogIdentity = work.CatalogIdentity };
 }

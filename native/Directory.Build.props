@@ -6,13 +6,15 @@
     <LangVersion>14.0</LangVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
+    <!-- Use the SDK's repository-relative document paths in shipped CodeView records. -->
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>1.3.1</Version>
-    <AssemblyVersion>1.3.1.0</AssemblyVersion>
+    <Version>1.3.2-beta.1</Version>
+    <AssemblyVersion>1.3.2.0</AssemblyVersion>
     <!-- Published clients validate both Setup and the installed payload as core.beta.
          SemVer orders stable after beta; manifest hashes drive file replacement. -->
-    <FileVersion>1.3.1.0</FileVersion>
-    <InformationalVersion>1.3.1</InformationalVersion>
+    <FileVersion>1.3.2.1</FileVersion>
+    <InformationalVersion>1.3.2-beta.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>The Order</Product>
     <Authors>The Order contributors</Authors>

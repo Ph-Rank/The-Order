@@ -127,7 +127,7 @@ internal static class MigrationHistoryDates
     }
 
     internal static long AddedDailySeconds(LibraryEntry target, MigrationHistoryAddition addition)
-        => addition.ManualPlaytime.Where(m => !m.Undone).Sum(m => m.Seconds) - target.ManualPlaytime.Where(m => !m.Undone).Sum(m => m.Seconds);
+        => ManualPlaytime.SumActive(addition.ManualPlaytime) - ManualPlaytime.SumActive(target.ManualPlaytime);
     internal static bool CanRepair(LibraryEntry target, string manager, ImportGame source)
     {
         var origin = target.MigrationOrigins.SingleOrDefault(o => o.Manager == manager && o.RecordId == source.SourceId);

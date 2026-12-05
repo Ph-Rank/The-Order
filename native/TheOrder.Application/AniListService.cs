@@ -3,17 +3,13 @@ using System.Text;
 
 namespace TheOrder.Application;
 
-public sealed partial class AniListService(IAniListProvider provider, IAniListCache? disk = null,
+public sealed partial class AniListService(IAniListProvider provider, IMediaMetadataCache<AniListCacheValue>? disk = null,
     Func<DateTimeOffset>? clock = null, IMediaIdentityDecisions? identityDecisions = null,
-    IBookOutletSupplementProvider? bookSupplementProvider = null) : IAniListReader, IMediaUserLinkReader, IBookOutletSupplementReader
+    IBookOutletSupplementProvider? bookSupplementProvider = null) : MediaUserLinkService(identityDecisions, disk as IMediaIdentityDecisionOwner, clock,
+        "已保存的关联身份不可验证，未自动匹配。"), IAniListReader, IBookOutletSupplementReader
 {
-    private readonly IMediaIdentityDecisions decisions = identityDecisions ?? (disk as IMediaIdentityDecisionOwner)?.IdentityDecisions ?? new SessionMediaIdentityDecisions();
     public static readonly TimeSpan FreshFor = TimeSpan.FromHours(24), SearchFreshFor = TimeSpan.FromHours(6), MaximumStaleAge = TimeSpan.FromDays(14);
-    private readonly SemaphoreSlim commits = new(1);
-    private readonly MediaMetadataMemory<AniListCacheValue> memory = new(static value => value.Key, static value => value);
-    private object Gate => memory.Gate;
-    private readonly Dictionary<string, long> latest = new(); private long sequence;
-    private DateTimeOffset Now => (clock ?? (() => DateTimeOffset.UtcNow))();
+    private readonly MediaMetadataMemory<AniListCacheValue> memory = new(disk, static value => value.Key, static value => value);
     public Task<AniListMatch> MatchAsync(AniListSource source, string? query, bool refresh, CancellationToken cancellation)
         => MatchCoreAsync(source, query, refresh, true, cancellation);
     public Task<AniListMatch> FindCandidatesAsync(AniListSource source, bool refresh, CancellationToken cancellation)
@@ -85,12 +81,6 @@ public sealed partial class AniListService(IAniListProvider provider, IAniListCa
             ? "来源外部编号不完整或有歧义，未自动关联；请先核对来源记录。"
             : result.Warning ?? (!result.Value.SearchComplete && result.Value.Search!.Length > 0 ? "候选检索可能不完整，请核对后选择。" : null))).ConfigureAwait(false);
     }
-    private async Task<MediaIdentityDecisionDocument> ReadDecisions(MediaIdentityContext context, CancellationToken cancellation)
-    {
-        var value = await decisions.ReadAsync(context, cancellation).ConfigureAwait(false);
-        if (!MediaIdentityDecisionRules.Valid(value) || value.Anchor != context.Anchor) throw new IOException("已保存的关联身份不可验证，未自动匹配。");
-        return value;
-    }
     public async Task<AniListResult> LoadAsync(int id, AniListMediaKind kind, bool refresh, int peoplePage, CancellationToken cancellation)
     {
         if (id <= 0 || !Enum.IsDefined(kind) || peoplePage is < 1 or > 10) throw new InvalidDataException("AniList 作品身份无效。");
@@ -105,39 +95,24 @@ public sealed partial class AniListService(IAniListProvider provider, IAniListCa
     {
         if (!source.IsValid || !AniListValidation.Details(details) || !AniListMatching.ManualCompatible(source, details.Media))
             throw new InvalidDataException("作品类型或发行证据不一致，未保存此关联。");
-        var context = MediaIdentityContext.From(source);
-        var current = await ReadDecisions(context, cancellation).ConfigureAwait(false);
-        await decisions.ApplyAsync(new(MediaIdentityDecisionRules.Target(details.Media), MediaIdentityDecisionKind.Confirmed, context,
-            details.Media.Format, null, Now, MediaIdentityDecisionOrigin.User, "用户核对确认 · Bangumi → AniList（手动选择，非自动匹配）"), current.Revision, cancellation).ConfigureAwait(false);
+        await SetDecisionAsync(MediaIdentityContext.From(source), MediaIdentityDecisionRules.Target(details.Media), MediaIdentityDecisionKind.Confirmed,
+            details.Media.Format, null, "用户核对确认 · Bangumi → AniList（手动选择，非自动匹配）", cancellation).ConfigureAwait(false);
     }
     public async Task RejectAsync(AniListSource source, AniListMedia media, CancellationToken cancellation)
     {
         if (!source.IsValid || !AniListValidation.Media(media) || source.Kind != media.Kind) throw new InvalidDataException("排除条目的媒体身份无效。");
-        var context = MediaIdentityContext.From(source); var current = await ReadDecisions(context, cancellation).ConfigureAwait(false);
-        await decisions.ApplyAsync(new(MediaIdentityDecisionRules.Target(media), MediaIdentityDecisionKind.Rejected, context, media.Format,
-            null, Now, MediaIdentityDecisionOrigin.User, "用户排除此条目 · 不再自动关联"), current.Revision, cancellation).ConfigureAwait(false);
+        await SetDecisionAsync(MediaIdentityContext.From(source), MediaIdentityDecisionRules.Target(media), MediaIdentityDecisionKind.Rejected,
+            media.Format, null, "用户排除此条目 · 不再自动关联", cancellation).ConfigureAwait(false);
     }
     public async Task RevokeAsync(AniListSource source, int expectedMediaId, CancellationToken cancellation)
     {
         if (!source.IsValid || expectedMediaId <= 0) throw new InvalidDataException("待解除的关联身份无效。");
-        var context = MediaIdentityContext.From(source); var current = await ReadDecisions(context, cancellation).ConfigureAwait(false);
-        if (current.Confirmed is not { } selected || selected.Target.Id != expectedMediaId.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            throw new IOException("已保存的关联已经改变，请重新读取后再解除。");
-        await decisions.ApplyAsync(selected with { Kind = MediaIdentityDecisionKind.Rejected, Context = context, DecidedAtUtc = Now,
-            Origin = MediaIdentityDecisionOrigin.User, Evidence = "用户解除已保存关联 · 不再自动接受" }, current.Revision, cancellation).ConfigureAwait(false);
-    }
-    public Task<MediaUserLinks> ReadUserLinksAsync(MediaIdentityContext source, CancellationToken cancellation)
-        => decisions.ReadLinksAsync(source, cancellation);
-    public Task<MediaUserLinks> ChangeUserLinkAsync(MediaIdentityContext source, MediaUserLink? link, MediaIdentityReference target,
-        long expectedRevision, CancellationToken cancellation) => decisions.ChangeLinkAsync(source, link, target, expectedRevision, cancellation);
-    public async Task RestoreAutomaticAsync(MediaIdentityContext source, CancellationToken cancellation)
-    {
-        var current = await ReadDecisions(source, cancellation).ConfigureAwait(false);
-        await decisions.ResetAsync(source, current.Revision, cancellation).ConfigureAwait(false);
+        await RevokeDecisionAsync(MediaIdentityContext.From(source), expectedMediaId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "已保存的关联已经改变，请重新读取后再解除。", "用户解除已保存关联 · 不再自动接受", cancellation).ConfigureAwait(false);
     }
     private async Task<AniListBinding> SaveAutomaticProofAsync(AniListBinding binding, CancellationToken cancellation)
     {
-        await commits.WaitAsync(cancellation).ConfigureAwait(false);
+        await memory.Writer.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
             cancellation.ThrowIfCancellationRequested();
@@ -145,10 +120,10 @@ public sealed partial class AniListService(IAniListProvider provider, IAniListCa
             if (disk is not null) await disk.WriteAsync(value, cancellation).ConfigureAwait(false);
             // A completed atomic replacement is the committed state, even if
             // cancellation arrived after the namespace switch.
-            lock (Gate) memory.Commit(value);
+            memory.Commit(value);
             return binding;
         }
-        finally { commits.Release(); }
+        finally { memory.Writer.Release(); }
     }
     private async Task<(AniListCacheValue Value, bool Cached, bool Stale, string? Warning)> LoadCacheAsync(string key, bool refresh,
         TimeSpan fresh, Func<CancellationToken, Task<AniListCacheValue>> fetch, CancellationToken cancellation, bool preservePreviousOnFailure = false)
@@ -156,13 +131,13 @@ public sealed partial class AniListService(IAniListProvider provider, IAniListCa
         cancellation.ThrowIfCancellationRequested(); var previous = await ReadAsync(key, cancellation).ConfigureAwait(false);
         var needsPlayback = previous?.Details is { Media.Kind: AniListMediaKind.Anime, HasPlaybackMetadata: false };
         if (!refresh && previous is not null && !needsPlayback && Now - previous.CachedAtUtc < fresh) return (previous, true, false, null);
-        long version; lock (Gate) latest[key] = version = ++sequence;
+        var version = memory.Begin(key);
         try
         {
             var value = await fetch(cancellation).ConfigureAwait(false); cancellation.ThrowIfCancellationRequested();
             if (value.Key != key || !AniListValidation.Cache(value) || value.CachedAtUtc > Now.AddMinutes(5))
                 throw new AniListException(AniListFailure.InvalidResponse, "AniList 资料格式不一致。");
-            await SaveIfCurrentAsync(key, version, value, cancellation).ConfigureAwait(false); return (value, false, false, null);
+            await memory.SaveIfCurrentAsync(version, value, cancellation).ConfigureAwait(false); return (value, false, false, null);
         }
         catch (AniListException e) when (previous is not null && (preservePreviousOnFailure || e.Failure is AniListFailure.Offline or AniListFailure.Timeout or AniListFailure.Server or AniListFailure.RateLimited))
         {
@@ -170,30 +145,11 @@ public sealed partial class AniListService(IAniListProvider provider, IAniListCa
         }
         catch (AniListException)
         {
-            await SaveIfCurrentAsync(key, version, new(key, Now, Rejected: true), cancellation).ConfigureAwait(false); throw;
+            await memory.SaveIfCurrentAsync(version, new(key, Now, Rejected: true), cancellation).ConfigureAwait(false); throw;
         }
-        finally { lock (Gate) { if (latest.GetValueOrDefault(key) == version) latest.Remove(key); } }
-    }
-    private async Task SaveIfCurrentAsync(string key, long version, AniListCacheValue value, CancellationToken cancellation)
-    {
-        await commits.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            bool owns; lock (Gate) owns = latest.GetValueOrDefault(key) == version;
-            if (!owns) return;
-            var persisted = false;
-            if (disk is not null) try { await disk.WriteAsync(value, cancellation).ConfigureAwait(false); persisted = true; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            if (!persisted) cancellation.ThrowIfCancellationRequested();
-            lock (Gate)
-            {
-                if (persisted || latest.GetValueOrDefault(key) == version) memory.Commit(value);
-            }
-        }
-        finally { commits.Release(); }
+        finally { memory.End(key, version); }
     }
     private Task<AniListCacheValue?> ReadAsync(string key, CancellationToken cancellation) =>
         memory.ReadAsync(key, value => value is not null && value.Key == key && AniListValidation.Cache(value) && !value.Rejected
-            && value.CachedAtUtc <= Now.AddMinutes(5) && (value.Binding is not null || Now - value.CachedAtUtc <= MaximumStaleAge),
-            disk is null ? null : disk.ReadAsync, cancellation);
+            && value.CachedAtUtc <= Now.AddMinutes(5) && (value.Binding is not null || Now - value.CachedAtUtc <= MaximumStaleAge), cancellation);
 }

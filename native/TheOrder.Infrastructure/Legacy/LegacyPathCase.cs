@@ -20,33 +20,33 @@ internal static class LegacyPathCase
     }
     public static string Lower(string value)
     {
-        var scalars = new List<int>(value.Length);
-        for (int i = 0; i < value.Length; i++)
+        StringBuilder? result = null;
+        int copyFrom = 0;
+        for (int index = 0; index < value.Length;)
         {
-            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) scalars.Add(char.ConvertToUtf32(value[i], value[++i]));
-            else scalars.Add(value[i]); // Preserve lone UTF-16 code units exactly, like JavaScript.
+            int start = index;
+            Rune.DecodeFromUtf16(value.AsSpan(index), out var rune, out int length);
+            index += length;
+            if (!Data.Lower.TryGetValue(rune.Value, out var mapping)) continue;
+            if (rune.Value == 0x03a3 && AdjacentCased(value, start, before: true) && !AdjacentCased(value, index, before: false))
+                mapping = "\u03c2";
+            (result ??= new StringBuilder(value.Length)).Append(value, copyFrom, start - copyFrom).Append(mapping);
+            copyFrom = index;
         }
-        var result = new StringBuilder(value.Length);
-        for (int i = 0; i < scalars.Count; i++)
+        // Unmapped slices retain the original UTF-16, including unpaired surrogates.
+        return result is null ? value : result.Append(value, copyFrom, value.Length - copyFrom).ToString();
+    }
+    private static bool AdjacentCased(string value, int index, bool before)
+    {
+        while (before ? index > 0 : index < value.Length)
         {
-            var cp = scalars[i];
-            if (cp == 0x03a3 && CasedBeyond(i, -1) && !CasedBeyond(i, 1)) result.Append('\u03c2');
-            else if (Data.Lower.TryGetValue(cp, out var lower)) result.Append(lower);
-            else if (cp <= char.MaxValue) result.Append((char)cp);
-            else result.Append(char.ConvertFromUtf32(cp));
+            Rune rune;
+            int length;
+            if (before) { Rune.DecodeLastFromUtf16(value.AsSpan(0, index), out rune, out length); index -= length; }
+            else { Rune.DecodeFromUtf16(value.AsSpan(index), out rune, out length); index += length; }
+            if (!InRanges(Data.Ignorable, rune.Value)) return InRanges(Data.Cased, rune.Value);
         }
-        return result.ToString();
-
-        bool CasedBeyond(int index, int step)
-        {
-            for (index += step; index >= 0 && index < scalars.Count; index += step)
-            {
-                var cp = scalars[index];
-                if (InRanges(Data.Ignorable, cp)) continue;
-                return InRanges(Data.Cased, cp);
-            }
-            return false;
-        }
+        return false;
     }
     private static bool InRanges(int[][] ranges, int cp)
     {

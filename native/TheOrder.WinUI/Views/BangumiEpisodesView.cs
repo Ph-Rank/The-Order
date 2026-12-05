@@ -22,13 +22,11 @@ public sealed class BangumiEpisodesView : Grid, IDisposable
     private BangumiEpisodesViewModel? model;
     private BangumiEpisode[]? shown;
     private int? shownType;
-    private readonly Dictionary<int, Action> expandEpisode = [];
+    private int shownCount;
     private readonly HashSet<int> expandedEpisodes = [];
     private readonly Dictionary<int, (BangumiEpisode Episode, BangumiEpisodeRowView View, Border Container)> renderedRows = [];
     private readonly Dictionary<int, TextBlock> groupHeadings = [];
     private readonly Dictionary<int, ToggleButton> filterButtons = [];
-    private readonly List<HyperlinkButton> episodeLinks = [];
-    private readonly List<BangumiEpisodeRowView> episodeRows = [];
     private Task expanding = Task.CompletedTask;
     private bool disposed;
 
@@ -72,18 +70,20 @@ public sealed class BangumiEpisodesView : Grid, IDisposable
         more.Update(model is { HasUnloadedEpisodes: true, AtDisplayLimit: false }
             ? (model.SubjectId, model.NextOffset) : null, model?.IsBusy == true);
         source.IsEnabled = model?.SubjectId is not null;
-        var displayed = model?.VisibleEpisodes ?? [];
+        var changed = !ReferenceEquals(shown, model?.Episodes) || shownType != model?.SelectedType;
+        var displayed = changed ? model?.VisibleEpisodes : null;
+        if (changed) shownCount = displayed?.Length ?? 0;
         filterNotice.Text = model?.HasUnloadedEpisodes == true
             ? $"已载入 {model.Episodes.Length} / {model.Total} 项；筛选仅作用于已载入章节。"
-            : model?.Result is not null ? $"显示 {displayed.Length} / {model.Episodes.Length} 项" : "";
+            : model?.Result is not null ? $"显示 {shownCount} / {model.Episodes.Length} 项" : "";
         filterNotice.Visibility = filterNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ReferenceEquals(shown, model?.Episodes) && shownType == model?.SelectedType) return;
+        if (!changed) return;
+        displayed ??= [];
         var filterChanged = shownType != model?.SelectedType;
         shown = model?.Episodes; shownType = model?.SelectedType;
         var ids = (shown ?? []).Select(x => x.Id).ToHashSet();
         expandedEpisodes.IntersectWith(ids);
         foreach (var stale in renderedRows.Keys.Where(id => !ids.Contains(id)).ToArray()) renderedRows.Remove(stale);
-        expandEpisode.Clear(); episodeLinks.Clear(); episodeRows.Clear();
         var chips = new List<UIElement>();
         var types = model?.TypeFilters ?? [];
         foreach (var filter in types)
@@ -128,8 +128,7 @@ public sealed class BangumiEpisodesView : Grid, IDisposable
                 saved = (episode, row, frame); renderedRows[episode.Id] = saved;
                 if (!filterChanged) InteractionMotion.RevealContent(frame, .72f);
             }
-            if (saved.View.CanExpand) expandEpisode[episode.Id] = saved.View.Expand;
-            episodeRows.Add(saved.View); episodeLinks.Add(saved.View.SourceLink); elements.Add(saved.Container);
+            elements.Add(saved.Container);
         }
         Reconcile(rows.Children, elements);
         if (filterChanged && displayed.Length > 0) InteractionMotion.RevealContent(rows, .74f);
@@ -168,7 +167,6 @@ public sealed class BangumiEpisodesView : Grid, IDisposable
         section.IsExpanded = true;
         await expanding;
     }
-    internal Task VisualExpandAsync() => ExpandAsync();
     public bool FilterForFixture(int? type)
     {
         if (disposed || model is null || !BangumiEpisodeDisplay.ValidType(type)) return false;
@@ -176,14 +174,25 @@ public sealed class BangumiEpisodesView : Grid, IDisposable
     }
     public bool ExpandEpisodeForFixture(int episodeId)
     {
-        if (disposed || !expandEpisode.TryGetValue(episodeId, out var expand)) return false;
-        expand(); return true;
+        if (disposed || !renderedRows.TryGetValue(episodeId, out var row) ||
+            !row.View.CanExpand || !ReferenceEquals(row.Container.Parent, rows)) return false;
+        row.View.Expand();
+        return true;
     }
-    public object Inspect() => new { SubjectId = model?.SubjectId, Expanded = section.IsExpanded, State = model?.State.ToString(), Count = model?.Episodes.Length ?? 0, Total = model?.Total ?? 0, Message = model?.Message, CanMore = model?.CanMore ?? false,
-        SelectedType = model?.SelectedType, DisplayedCount = model?.VisibleEpisodes.Length ?? 0, HasUnloaded = model?.HasUnloadedEpisodes ?? false,
-        Types = model?.TypeFilters, ExpandedEpisodes = expandedEpisodes.Order().ToArray(), VisibleEpisodes = model?.VisibleEpisodes.Select(x => new { x.Id, x.Type, x.Sort }).ToArray(),
-        Links = episodeLinks.Select(InteractiveCardEvidence.Hit).ToArray(), Rows = episodeRows.Select(x => x.Evidence).ToArray() };
-    public void Dispose() { if (disposed) return; disposed = true; if (model is not null) { model.PropertyChanged -= ModelChanged; model.Dispose(); } rows.Children.Clear(); filters.Children.Clear(); expandEpisode.Clear(); expandedEpisodes.Clear(); renderedRows.Clear(); groupHeadings.Clear(); filterButtons.Clear(); episodeLinks.Clear(); episodeRows.Clear(); shown = null; }
+    public object Inspect()
+    {
+        var visible = rows.Children.OfType<Border>().Select(border => border.Child).OfType<BangumiEpisodeRowView>().ToArray();
+        var episodes = model?.VisibleEpisodes;
+        return new
+        {
+            SubjectId = model?.SubjectId, Expanded = section.IsExpanded, State = model?.State.ToString(),
+            Count = model?.Episodes.Length ?? 0, Total = model?.Total ?? 0, Message = model?.Message, CanMore = model?.CanMore ?? false,
+            SelectedType = model?.SelectedType, DisplayedCount = episodes?.Length ?? 0, HasUnloaded = model?.HasUnloadedEpisodes ?? false,
+            Types = model?.TypeFilters, ExpandedEpisodes = expandedEpisodes.Order().ToArray(), VisibleEpisodes = episodes?.Select(x => new { x.Id, x.Type, x.Sort }).ToArray(),
+            Links = visible.Select(row => InteractiveCardEvidence.Hit(row.SourceLink)).ToArray(), Rows = visible.Select(row => row.Evidence).ToArray()
+        };
+    }
+    public void Dispose() { if (disposed) return; disposed = true; if (model is not null) { model.PropertyChanged -= ModelChanged; model.Dispose(); } rows.Children.Clear(); filters.Children.Clear(); expandedEpisodes.Clear(); renderedRows.Clear(); groupHeadings.Clear(); filterButtons.Clear(); shown = null; }
 }
 
 // A shared page scroller, a readable title column, and separate source/detail actions.

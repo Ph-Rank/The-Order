@@ -23,7 +23,7 @@ public sealed partial class PlaygroundView
     private readonly TextBlock currentModelProvider = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly Button systemPrompt = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(14, 12, 14, 12), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12) };
     private readonly TextBlock systemPromptPreview = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
-    private bool modelsLoading, contextConfirmation;
+    private bool contextConfirmation;
     private static string Endpoint(PlaygroundProviderKind kind) => PlaygroundEndpointPolicy.Default(kind);
     private static readonly Dictionary<string, PlaygroundProviderKind> EndpointProviders = Enum.GetValues<PlaygroundProviderKind>()
         .GroupBy(kind => new Uri(PlaygroundEndpointPolicy.Default(kind)).IdnHost, StringComparer.OrdinalIgnoreCase)
@@ -121,7 +121,7 @@ public sealed partial class PlaygroundView
             systemPromptPreview.Text = string.IsNullOrWhiteSpace(options.SystemInstructions) ? "设定 AI 的角色、语气和交流方式" : options.SystemInstructions;
         }
         finally { synchronizing = previous; }
-        UpdateCapabilities(); UpdateProgressStatus();
+        UpdateCapabilities();
     }
     private string? DefaultEffort(PlaygroundProviderKind kind, string address, string modelId)
     {
@@ -145,8 +145,12 @@ public sealed partial class PlaygroundView
         }
         finally { synchronizing = old; }
         ToolTipService.SetToolTip(effort, capabilities.Notice ?? (effort.IsEnabled ? "调节本模型的思考投入；应用于后续消息。" : "当前模型的思考等级尚未核实，使用服务商默认值。"));
+        ToolTipService.SetToolTip(generationContext, "字符预算包含当前问题、历史、指令和工具资料。"
+            + (capabilities.ContextTokens is { } input ? $" 此模型目录报告的输入上限为 {input:N0} token。" : ""));
+        ToolTipService.SetToolTip(generationOutput, capabilities.MaximumOutputTokens is { } output
+            ? $"此模型目录报告的输出上限为 {output:N0} token，发送时取它与此处设置的较小值。"
+            : Draft.Provider == PlaygroundProviderKind.ChatGPT ? "ChatGPT 额度连接由服务端决定输出上限。" : "请求使用此处设置的输出上限，实际可用容量由模型决定。");
     }
-    private void UpdateProgressStatus() { }
     private async Task RefreshCredentialAsync()
     {
         if (disposed || !initialized) return;
@@ -159,7 +163,7 @@ public sealed partial class PlaygroundView
             bool available = await HasConversationCredential(options);
             if (!IsCurrentOptionsOwner(owner) || request != credentialGeneration || credentialBinding != binding || OptionsBinding(Draft) != binding) return;
             credentialAvailable = available; UpdateConnectionStatus(); UpdateActions(); SyncModelCatalogue();
-            if (modelPickerOptions is null && available && CanLoadModels && !modelCatalogues.ContainsKey(binding) && !modelLoadAttempts.Contains(binding)) _ = LoadModelsAsync();
+            if (modelPickerOptions is null && available && CanLoadModels && !modelCatalogues.ContainsKey(binding)) _ = LoadModelsAsync();
         }
         catch (OperationCanceledException) { }
         catch { if (IsCurrentOptionsOwner(owner) && request == credentialGeneration) connectionStatus.Text = "本机凭据无法读取，请在连接设置中重新保存。"; }

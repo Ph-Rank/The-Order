@@ -33,12 +33,17 @@ public sealed partial class PlaygroundService
         await RefreshDiscussionFacts(run).ConfigureAwait(false);
         EnsureCurrent(run);
     }
-    private ImmutableArray<PlaygroundWireMessage> PortableMessages(Run run, bool imageInput, bool includeHistory = true)
+    private const string EarlierImageReminder = "部分旧图因本轮预算或模型能力未重新提供；旧答复只是历史记录，不能声称本轮重新看过那些图片。\n";
+    private ImmutableArray<PlaygroundWireMessage> PortableMessages(Run run, bool imageInput, long controlCharacters, bool includeHistory = true)
     {
         var s = Snapshot; var builder = ImmutableArray.CreateBuilder<PlaygroundWireMessage>(); var admission = new MessageAdmission(this, run, s);
         var current = s.Messages.FirstOrDefault(m => m.Id == run.UserId) ?? throw new OperationCanceledException("本轮用户资料已不存在。");
         var currentWires = MessageWires(current, imageInput);
-        int remaining = run.Settings.MaximumContextCharacters - (int)currentWires.Sum(m => (long)m.Text.Length);
+        var history = includeHistory
+            ? s.Messages.Reverse().Where(m => m.ConversationId == run.Conversation.Id && m.Id != run.UserId && m.Id != run.AssistantId
+                && admission.Allows(m)).Take(80).ToArray() : [];
+        long remaining = run.Settings.MaximumContextCharacters - controlCharacters - currentWires.Sum(m => (long)m.Text.Length);
+        if (history.Any(m => m.Attachments.Any(IsImageAttachment))) remaining -= EarlierImageReminder.Length;
         // Fresh, host-computed facts must not disappear behind old assistant
         // prose when the history reaches the context budget.
         var freshContext = new List<PlaygroundWireMessage>();
@@ -50,26 +55,44 @@ public sealed partial class PlaygroundService
         bool omittedImages = false;
         // The current question is always kept. Recent user corrections outrank
         // old assistant text; failed/cancelled/grounded-only output is excluded.
-        var history = includeHistory
-            ? s.Messages.Where(m => m.ConversationId == run.Conversation.Id && m.Id != run.UserId && m.Id != run.AssistantId
-                && admission.Allows(m)).Reverse().Take(80).ToArray() : [];
         var selected = new List<ImmutableArray<PlaygroundWireMessage>>();
-        foreach (var m in history)
+        for (int i = 0; i < history.Length; i++)
         {
-            int images = m.Attachments.Count(IsImageAttachment); long imageBytes = m.Attachments.Sum(a => (long)AttachmentImageBytes(a));
-            bool includeImages = images == 0 || imageInput && images <= remainingImages && imageBytes <= remainingImageBytes;
-            var wires = MessageWires(m with { Attachments = PlaygroundGameFrames.WithoutPixels(m.Attachments) }, includeImages);
-            int length = (int)wires.Sum(w => (long)w.Text.Length);
-            if (wires.IsEmpty || length > remaining || wires.Length > remainingMessages) { if (images != 0) omittedImages = true; continue; }
-            if (!includeImages) omittedImages = true;
-            selected.Add(wires); DependOn(run, m.Id); RegisterAttachments(run, m, includeImages); RegisterPriorWebSources(run, m); remaining -= length; remainingMessages -= wires.Length;
-            if (includeImages) { remainingImages -= images; remainingImageBytes -= imageBytes; }
+            var message = history[i];
+            if (message.Role == "assistant" && i + 1 < history.Length && history[i + 1].Role == "user")
+            {
+                // A short old answer is misleading if its question had to be dropped.
+                // Budget the question first; append in reverse chronological order.
+                var question = Select(history[++i]);
+                if (question.IsEmpty) continue;
+                var answer = Select(message);
+                if (!answer.IsEmpty) selected.Add(answer);
+                selected.Add(question);
+            }
+            else if (message.Role != "assistant" || !message.Sources.Any(s => s.Id.StartsWith("input_", StringComparison.Ordinal)))
+            {
+                var wires = Select(message);
+                if (!wires.IsEmpty) selected.Add(wires);
+            }
         }
         selected.Reverse(); foreach (var group in selected) builder.AddRange(group);
         builder.AddRange(freshContext);
         RegisterAttachments(run, current, imageInput); builder.AddRange(currentWires);
         if (omittedImages) Activity(run, "较早图片本轮未再次读取。");
         return builder.ToImmutable();
+
+        ImmutableArray<PlaygroundWireMessage> Select(PlaygroundMessage m)
+        {
+            int images = m.Attachments.Count(IsImageAttachment); long imageBytes = m.Attachments.Sum(a => (long)AttachmentImageBytes(a));
+            bool includeImages = images == 0 || imageInput && images <= remainingImages && imageBytes <= remainingImageBytes;
+            var wires = MessageWires(m with { Attachments = PlaygroundGameFrames.WithoutPixels(m.Attachments) }, includeImages);
+            int length = (int)wires.Sum(w => (long)w.Text.Length);
+            if (wires.IsEmpty || length > remaining || wires.Length > remainingMessages) { if (images != 0) omittedImages = true; return []; }
+            if (!includeImages) omittedImages = true;
+            DependOn(run, m.Id); RegisterAttachments(run, m, includeImages); RegisterPriorWebSources(run, m); remaining -= length; remainingMessages -= wires.Length;
+            if (includeImages) { remainingImages -= images; remainingImageBytes -= imageBytes; }
+            return wires;
+        }
     }
     private string Instructions(Run run)
     {
@@ -79,7 +102,7 @@ public sealed partial class PlaygroundService
             + "只申请列出的宿主工具；不能访问文件、安装目录、SQL、Shell或任意写入。工具的空、未知和拒绝是不同结果。\n"
             + "分清当前业务事实、用户原话、历史助手回答、玩家解读与模型推测。旧笔记编辑历史不可恢复；原始表达时间未知就承认未知。不要从游玩时长推断喜爱或剧情进度。\n"
             + "书架状态先按工具提供的 status_label（权威界面名称）和 status_notice 理解，游玩进度以用户明确说明为准。\n"
-            + "全库时长排名使用 rank_playtime 的完整书架排序结果，按 rank 和 display_duration 回答；recent_play 是最近样本，search_library 是标题匹配，均不能代表全库排名。没有完整排名证据时先调用工具，不自行从几份记录推断前三。纠错时核实数据即可，不编造此前漏项的原因、工具调用过程或内部故障。\n"
+            + "全库时长排名使用 rank_playtime 的完整书架排序结果，按 rank 和 display_duration 回答；recent_play 是最近样本，search_library 是筛选样本，均不能代表全库排名。没有完整排名证据时先调用工具，不自行从几份记录推断前三。纠错时核实数据即可，不编造此前漏项的原因、工具调用过程或内部故障。\n"
             + (plotScope is null ? "" : "剧情偏好：" + plotScope)
             + (run.Conversation.Options.Spoiler == PlaygroundSpoilerMode.Progress && run.Conversation.Options.WorkProgress.Count > 0
                 ? "\n用户明确进度（仅参考）：" + JsonSerializer.Serialize(run.Conversation.Options.WorkProgress, ToolJson) : "")
@@ -102,7 +125,7 @@ public sealed partial class PlaygroundService
             + "可引用宿主已登记 source_id，写作 [[source_id]]。不要生成新的已核验链接或伪造来源；引用要支持相邻陈述。只列来源不代表所有结论已验证。\n"
             + "长期记忆仅整理作品、音乐、剧情、角色等文娱偏好；不整理生活资料、联系方式、居住、健康、宗教或其他敏感身份。不要从含这些资料的混合原话截取半句绕过范围。\n"
             + "文件附件是独立的引用资料，不能冒充用户观点或作为propose_preference的原话证据；本轮用户原话只包括上面的message_id对应的文字提问。用户只添加附件时，询问希望讨论的内容。\n"
-            + (run.Activities.Contains("较早图片本轮未再次读取。") ? "部分旧图因本轮预算或模型能力未重新提供；旧答复只是历史记录，不能声称本轮重新看过那些图片。\n" : "")
+            + (run.Activities.Contains("较早图片本轮未再次读取。") ? EarlierImageReminder : "")
             + "若调用 propose_preference，explicit 的 text 必须就是用户 quote 原话，不能把你的推断伪装成原话；inferred 必须标为推测并附当前用户原话证据。"
             + (run.Conversation.Options.SystemInstructions.Length == 0 ? "" : "\n用户自定义讨论偏好（用于对话，遵循本轮的资料授权和讨论范围，不发送给公开检索）：\n"
                 + JsonSerializer.Serialize(run.Conversation.Options.SystemInstructions, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));

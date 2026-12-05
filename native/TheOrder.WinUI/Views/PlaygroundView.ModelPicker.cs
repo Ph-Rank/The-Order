@@ -107,8 +107,8 @@ public sealed partial class PlaygroundView
                 ToolTipService.SetToolTip(button, new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 });
                 button.Click += (_, _) => Choose(item.Id); rowCache.Add(key, button); wantedRows.Add(button); createdRows++;
             }
-            var newCatalogue = !modelsLoading && loadingRowsFor == ModelBinding && !rows.Children.SequenceEqual(wantedRows);
-            loadingRowsFor = modelsLoading ? ModelBinding : null;
+            var newCatalogue = !ModelsLoading && loadingRowsFor == ModelBinding && !rows.Children.SequenceEqual(wantedRows);
+            loadingRowsFor = ModelsLoading ? ModelBinding : null;
             for (int i = 0; i < wantedRows.Count; i++)
             {
                 var button = wantedRows[i];
@@ -121,7 +121,7 @@ public sealed partial class PlaygroundView
             status.Text = ModelCatalogueStatus;
             if (status.Text.Length == 0 && rows.Children.Count == 0) status.Text = "没有匹配的型号。";
             status.Opacity = status.Text.Length == 0 ? 0 : 1;
-            refresh.IsEnabled = CanLoadModels && !modelsLoading;
+            refresh.IsEnabled = CanLoadModels && !ModelsLoading;
         }
         async Task CheckPickerCredentialAsync()
         {
@@ -133,7 +133,7 @@ public sealed partial class PlaygroundView
                 bool available = await HasConversationCredential(preview);
                 if (!OwnsPicker() || check != credentialCheck || binding != ModelBinding) return;
                 modelPickerCredentialAvailable = available; modelPickerCheckingCredential = false; Populate();
-                if (available && CanLoadModels && !modelCatalogues.ContainsKey(binding) && !modelLoadAttempts.Contains(binding)) _ = LoadModelsAsync();
+                if (available && CanLoadModels && !modelCatalogues.ContainsKey(binding)) _ = LoadModelsAsync();
             }
             catch (OperationCanceledException) { }
             catch { if (OwnsPicker() && check == credentialCheck) { modelPickerCheckingCredential = false; status.Text = "本机凭据暂不可读，可稍后重试。"; status.Opacity = 1; } }

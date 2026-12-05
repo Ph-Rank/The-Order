@@ -176,6 +176,7 @@ public sealed class LibrarySourcesService(ILibrarySourcesStore store, IFilesyste
                         : scan.Message;
                     result = new(source.Id, scan.Status, message + (scan.IsPartial ? " 部分项目未能检查。" : ""), scan.Candidates);
                 }
+                linked.Token.ThrowIfCancellationRequested();
                 lock (gate) { scans = scans.RemoveAll(x => x.SourceId == source.Id).Add(result); if (dirty.GetValueOrDefault(source.Id) == stamp) dirty.Remove(source.Id); }
             }
         }

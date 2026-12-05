@@ -13,15 +13,11 @@ public sealed class WindowsManagerExportSink(NativeConfiguration configuration) 
         var parent = Path.GetDirectoryName(target)!; NativeProfilePaths.CheckChain(parent);
         var bytes = package.Archive.ToArray();
         if (bytes.Length is < 4 or > 64 * 1024 * 1024 || bytes[0] != 'P' || bytes[1] != 'K') throw new InvalidDataException("兼容备份内容无效。");
-        var held = IsolatedLibraryPersistence.PinDirectoryChain(parent);
-        try
-        {
-            cancellation.ThrowIfCancellationRequested();
-            var receipt = await WindowsAtomicFile.WriteAsync(target, bytes).ConfigureAwait(false);
-            using var verify = IsolatedLibrarySource.OpenChecked(target);
-            if (verify.Length != bytes.Length || !System.Security.Cryptography.SHA256.HashData(verify).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(bytes))) throw new InvalidDataException("导出后校验失败。");
-            return receipt.Warning;
-        }
-        finally { foreach (var handle in held) handle.Dispose(); }
+        using var held = IsolatedLibraryPersistence.PinDirectoryChain(parent);
+        cancellation.ThrowIfCancellationRequested();
+        var receipt = await WindowsAtomicFile.WriteAsync(target, bytes).ConfigureAwait(false);
+        using var verify = IsolatedLibrarySource.OpenChecked(target);
+        if (verify.Length != bytes.Length || !System.Security.Cryptography.SHA256.HashData(verify).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(bytes))) throw new InvalidDataException("导出后校验失败。");
+        return receipt.Warning;
     }, cancellation);
 }

@@ -15,6 +15,14 @@ public sealed class MusicManualExperienceTests
     private static MusicTestProvider Provider() => new() { Search = (_, _) => Task.FromResult(new MusicBrainzSearchResult(
         [MusicTestData.Candidate(), MusicTestData.Candidate(MusicTestData.Other)], 2, false, null, null)) };
     [Fact]
+    public async Task LateSavedLinksReadCannotReplaceTheNewMusicSubject()
+    {
+        var choices = new DelayedMediaUserLinks();
+        using var vm = new MusicAlbumViewModel(new Subjects(), new MusicBrainzService(Provider(), identityDecisions: choices));
+        await choices.AssertSecondSubjectOwnsLinks(id => vm.OpenAsync(MusicTestData.Item() with { Id = id }), () => vm.UserLinks);
+    }
+
+    [Fact]
     public async Task ConflictingReleaseIsSavedAsOtherEditionWithoutChangingConfirmedRelease()
     {
         var choices = new SessionMediaIdentityDecisions(); var service = new MusicBrainzService(Provider(), identityDecisions: choices);

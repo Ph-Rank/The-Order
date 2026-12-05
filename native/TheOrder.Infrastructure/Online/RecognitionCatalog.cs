@@ -21,10 +21,8 @@ public sealed partial class NextMoeCatalog
             var missing = Field(body.RootElement, "missing");
             if (missing.ValueKind != JsonValueKind.Undefined && (missing.ValueKind != JsonValueKind.Array || missing.EnumerateArray().Any(r => r.ValueKind != JsonValueKind.String || !requested.Contains(r.GetString()!)))) throw new OnlineException(OnlineFailure.InvalidResponse);
             var works = new Dictionary<string, WorkMetadata>(StringComparer.Ordinal);
-            foreach (var dto in Rows(body.RootElement, "items"))
+            foreach (var dto in GameRows(Rows(body.RootElement, "items"), validateReferences: true))
             {
-                var refs = Field(dto, "refs");
-                if (refs.ValueKind != JsonValueKind.Undefined && (refs.ValueKind != JsonValueKind.Array || refs.EnumerateArray().Any(r => Field(r, "source").ValueKind != JsonValueKind.String || Text(r, "source").Length == 0 || Field(r, "external_id").ValueKind != JsonValueKind.String || Text(r, "external_id").Length == 0))) throw new OnlineException(OnlineFailure.InvalidResponse);
                 var work = new RemoteWorkDto(dto).Map(includeExplicit, Now);
                 if (Rows(dto, "refs").Any(r => requested.Contains(Text(r, "source") + ":" + Text(r, "external_id")))) works.TryAdd(work.Id, work);
             }
@@ -32,6 +30,47 @@ public sealed partial class NextMoeCatalog
             return works.Values.OrderBy(w => w.Id, StringComparer.Ordinal).ToImmutableArray();
         }, cancellation);
     }
+
+    // A catalog work search also finds adaptations. Duplicate rows for one catalog ID
+    // must agree on its identity before one of them can supply a game candidate.
+    private static IEnumerable<JsonElement> GameRows(IEnumerable<JsonElement> rows, bool validateReferences = false)
+    {
+        var seen = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var id = Text(row, "id");
+            if (Text(row, "object") != "work" || !ValidId(id)) throw new OnlineException(OnlineFailure.InvalidResponse);
+            if (validateReferences)
+            {
+                var refs = Field(row, "refs");
+                if (refs.ValueKind != JsonValueKind.Undefined && (refs.ValueKind != JsonValueKind.Array
+                    || refs.EnumerateArray().Any(r => Text(r, "source").Length == 0 || Text(r, "external_id").Length == 0)))
+                    throw new OnlineException(OnlineFailure.InvalidResponse);
+            }
+            var medium = Medium(row);
+            if (!seen.TryAdd(id, row))
+            {
+                var first = seen[id];
+                if (medium != Medium(first) || !WorkReferences(first).SetEquals(WorkReferences(row)))
+                    throw new OnlineException(OnlineFailure.InvalidResponse);
+                continue;
+            }
+            if (medium == "galgame") yield return row;
+        }
+
+        static string Medium(JsonElement row)
+        {
+            if (Field(row, "medium").ValueKind == JsonValueKind.Undefined) return "galgame";
+            var value = Text(row, "medium");
+            return value is "galgame" or "anime" or "manga" or "novel" or "music"
+                ? value : throw new OnlineException(OnlineFailure.InvalidResponse);
+        }
+
+        static HashSet<(string Source, string Id)> WorkReferences(JsonElement row)
+            => Rows(row, "refs").Select(r => (Source: Text(r, "source"), Id: Text(r, "external_id")))
+                .Where(r => r.Source is "bangumi" or "steam" || r.Source == "vndb" && r.Id.StartsWith('v')).ToHashSet();
+    }
+
     public Task<ImmutableArray<ReleaseIdentity>> ReleasesAsync(string id, CancellationToken cancellation)
     {
         if (!ValidId(id)) throw new OnlineException(OnlineFailure.InvalidRequest);

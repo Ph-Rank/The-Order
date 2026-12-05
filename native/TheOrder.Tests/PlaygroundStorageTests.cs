@@ -92,6 +92,26 @@ public sealed class PlaygroundStorageTests
         await Assert.ThrowsAsync<InvalidDataException>(() => rig.Store.LoadAsync(default)); await rig.Store.RestoreLastGoodAsync(default);
         Assert.Equal(1, (await rig.Store.LoadAsync(default))!.Revision); Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "state-preserved-*.dpapi"));
     }
+    [Theory] [InlineData(false)] [InlineData(true)]
+    public async Task MissingOrEmptyChatStateProtectsTheLastBackupUntilExplicitRestore(bool emptyFile)
+    {
+        using var rig = new Rig(); var now = DateTimeOffset.UtcNow;
+        var original = rig.State with { Revision = 1, Conversations = [new(Guid.NewGuid(), "需要恢复的对话", now, now, new())] };
+        await rig.Store.SaveAsync(original, 0, default);
+        await rig.Store.SaveAsync(original with { Revision = 2 }, 1, default);
+        string folder = Path.Combine(rig.Root, "playground"), main = Path.Combine(folder, "state-v1.dpapi");
+        string lastGood = Path.Combine(folder, "state-v1.lastgood.dpapi");
+        var backup = await File.ReadAllBytesAsync(lastGood);
+        if (emptyFile) await File.WriteAllBytesAsync(main, []); else File.Delete(main);
+        await Assert.ThrowsAsync<InvalidDataException>(() => rig.Store.LoadAsync(default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => rig.Store.SaveAsync(rig.State with { Revision = 1 }, 0, default));
+        Assert.Equal(backup, await File.ReadAllBytesAsync(lastGood));
+        await rig.Store.RestoreLastGoodAsync(default);
+        Assert.Equal(backup, await File.ReadAllBytesAsync(main));
+        Assert.Equal(original.Conversations[0].Id, Assert.Single((await rig.Store.LoadAsync(default))!.Conversations).Id);
+        var preserved = Directory.GetFiles(folder, "state-preserved-*.dpapi");
+        if (emptyFile) Assert.Empty(await File.ReadAllBytesAsync(Assert.Single(preserved))); else Assert.Empty(preserved);
+    }
     [Theory] [InlineData("https://api.openai.com.evil.invalid/v1")] [InlineData("http://api.openai.com/v1")]
     [InlineData("https://api.openai.com:444/v1")] [InlineData("https://user@api.openai.com/v1")]
     [InlineData("https://api.openai.com/v1?key=synthetic")]

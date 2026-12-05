@@ -9,8 +9,7 @@ public sealed partial class TitleIndex
     {
         if (names.Length > 6 || names.Any(n => n.Length > 500)) throw new InvalidDataException("相近标题查询超过上限。");
         if (names.IsEmpty) return [];
-        await FindAsync([], cancellation).ConfigureAwait(false);
-        var snapshot = current!;
+        var snapshot = await LoadAsync(cancellation).ConfigureAwait(false);
         return await Task.Run(() =>
         {
             var matches = new Dictionary<int, (string Observed, int Distance, int Length)>();

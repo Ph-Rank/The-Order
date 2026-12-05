@@ -257,7 +257,14 @@ public sealed class OnlineViewModel(IOnlineCatalog catalog, ICredentialSettings 
     private static OnlineState State(OnlineException e) => e.Failure switch { OnlineFailure.Offline => OnlineState.Offline,
         OnlineFailure.NoCredential or OnlineFailure.InvalidCredential or OnlineFailure.Unauthorized or OnlineFailure.Forbidden or OnlineFailure.LoginRequired => OnlineState.Unauthorized,
         OnlineFailure.RateLimited => OnlineState.RateLimited, OnlineFailure.CredentialStorageCorrupt => OnlineState.CredentialCorrupt, _ => OnlineState.Error };
-    private void Notify() { foreach (var property in new[] { nameof(Items), nameof(SearchState), nameof(SearchMessage), nameof(SearchBusy), nameof(SearchLoading), nameof(CanLoadMore), nameof(Details), nameof(DetailCoverKey), nameof(DetailState), nameof(DetailMessage), nameof(DetailTitle), nameof(DetailDescription), nameof(DetailFacts), nameof(DetailBusy), nameof(CredentialMessage), nameof(HasCredential), nameof(CanAccessCatalog), nameof(CatalogReminder), nameof(ConnectionMessage), nameof(ConnectionState), nameof(SettingsBusy) }) Changed(property); }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] StateProperties = NotificationGroup(
+        nameof(Items), nameof(SearchState), nameof(SearchMessage), nameof(SearchBusy), nameof(SearchLoading),
+        nameof(CanLoadMore), nameof(Details), nameof(DetailCoverKey), nameof(DetailState),
+        nameof(DetailMessage), nameof(DetailTitle), nameof(DetailDescription), nameof(DetailFacts),
+        nameof(DetailBusy), nameof(CredentialMessage), nameof(HasCredential), nameof(CanAccessCatalog),
+        nameof(CatalogReminder), nameof(ConnectionMessage), nameof(ConnectionState), nameof(SettingsBusy));
+
+    private void Notify() => NotifyGroup(StateProperties);
     public async ValueTask DisposeAsync()
     {
         if (disposed) return; disposed = true; Leave(); lifetime.Cancel(); workspace.CancelPendingOperation();

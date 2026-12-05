@@ -3,7 +3,7 @@ namespace TheOrder.Presentation;
 
 // Selection is persisted immediately; apply on the next ordinary launch, so a
 // language change cannot destroy a draft, queued import or running game/session.
-public sealed class LanguageSettings(ILanguagePreferencesStore store, string systemLanguage, bool enableSelection = true) : ObservableState, IAsyncDisposable
+public sealed class LanguageSettings(IPreferenceStore<LanguagePreference> store, string systemLanguage, bool enableSelection = true) : ObservableState, IAsyncDisposable
 {
     private bool initialized, readOnly, saving, disposed;
     private Task write = Task.CompletedTask;

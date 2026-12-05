@@ -53,13 +53,13 @@ internal static class Program
         if (mode == "waiting-launcher") { Spawn("child_game.exe", "game", name + "-game", waitForChild: true); return; }
         if (mode is "launcher" or "chain" or "helper" or "multiple" or "quick-launcher")
         {
-            bool observedHandoff = mode == "launcher" && args.Skip(3).Contains("--observed-handoff");
+            bool observedHandoff = args.Skip(3).Contains("--observed-handoff");
             if (observedHandoff)
             {
                 if (!WaitForObservation("parent")) return;
             }
             else Thread.Sleep(600);
-            if (mode == "chain") Spawn("helper.exe", "helper", name + "-helper");
+            if (mode == "chain") Spawn("helper.exe", "helper", name + "-helper", observeChain: observedHandoff);
             else
             {
                 Spawn("child_game.exe", mode == "quick-launcher" ? "quick" : "game", name + "-game");
@@ -86,10 +86,11 @@ internal static class Program
         timer.Start();
         System.Windows.Forms.Application.Run(form);
         return;
-        void Spawn(string executable, string childMode, string childName, bool waitForChild = false)
+        void Spawn(string executable, string childMode, string childName, bool waitForChild = false, bool observeChain = false)
         {
             var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, executable)) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };
             start.ArgumentList.Add(root); start.ArgumentList.Add(childMode); start.ArgumentList.Add(childName);
+            if (observeChain) start.ArgumentList.Add("--observed-handoff");
             using var child = Process.Start(start);
             if (waitForChild && child is not null)
             {
@@ -99,7 +100,9 @@ internal static class Program
         }
         bool WaitForObservation(string stage)
         {
-            var ready = Path.Combine(root, name + "." + stage + "-observed");
+            // Both launchers in the confirmed chain stay alive until Windows has
+            // observed their generations and the final game's window together.
+            var ready = Path.Combine(root, "run." + stage + "-observed");
             var deadline = Stopwatch.StartNew();
             while (!File.Exists(ready))
             {

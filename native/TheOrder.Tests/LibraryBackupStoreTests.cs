@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -23,6 +24,52 @@ public sealed class LibraryBackupStoreTests
     {
         public DateTimeOffset Utc = DateTimeOffset.Parse(Clock);
         public override DateTimeOffset GetUtcNow() => Utc;
+    }
+    private sealed class CountingCodec : ILibraryCodec
+    {
+        public int Reads, Inspections;
+        public ImmutableArray<LibraryEntry> Decode(ReadOnlyMemory<byte> bytes) { Reads++; return Codec.Decode(bytes); }
+        public byte[] Encode(ImmutableArray<LibraryEntry> entries, string time) => Codec.Encode(entries, time);
+        public LibraryDocument Inspect(ReadOnlyMemory<byte> bytes, string time) { Inspections++; return Codec.Inspect(bytes, time); }
+        public string EvidenceIdentity(LibraryEntry entry) => Codec.EvidenceIdentity(entry);
+        public bool ProtectsName(LibraryEntry entry) => Codec.ProtectsName(entry);
+        public string InstallationKey(string path) => Codec.InstallationKey(path);
+        public WorkMetadata NormalizeWork(WorkMetadata work) => Codec.NormalizeWork(work);
+    }
+    [Fact]
+    public async Task ProfileOpenInspectsDistinctPayloadsAndValidatesIdenticalCopiesOncePerOpen()
+    {
+        using var fixture = new ProfileFixture();
+        var request = new NativeProfileRequest(NativeProfileKind.Test, fixture.Root);
+        using (var writer = NativeProfileStore.Open(request, Codec))
+        using (var persistence = writer.CreateLibraryPersistence())
+            await persistence.SaveAsync(writer.ReadComponent("library.json")!, Document());
+
+        var codec = new CountingCodec();
+        using (var reader = NativeProfileStore.Open(request, codec))
+        {
+            Assert.Equal(2, codec.Inspections);
+            reader.CheckpointBackups();
+        }
+        var checkpointInspections = codec.Inspections;
+        using (NativeProfileStore.Open(request, codec)) { }
+        using (NativeProfileStore.Open(request, codec)) { }
+        Assert.Equal(checkpointInspections + 2, codec.Inspections);
+    }
+
+    [Fact]
+    public async Task RepeatedListingAvoidsDecodingAnUnchangedDocumentAndRestoreStillChecksIt()
+    {
+        using var fixture = new ProfileFixture(); using var profile = fixture.Open();
+        var saved = await Store(profile).SaveSnapshotAsync(Document(), 1, "自动", default);
+        var codec = new CountingCodec();
+        var store = new WindowsLibraryBackupStore(profile.Configuration(false), codec);
+        Assert.Equal(saved.Record, Assert.Single((await store.ReadStateAsync(default)).Records));
+        Assert.Equal(1, codec.Reads);
+        Assert.Equal(saved.Record, Assert.Single((await store.ReadStateAsync(default)).Records));
+        Assert.Equal(1, codec.Reads);
+        Assert.Equal(Document(), await store.ReadSnapshotAsync(saved.Record.Id, default));
+        Assert.Equal(2, codec.Reads);
     }
     [Fact]
     public async Task ExternalBackupIsPortableLibraryOnlyAndCannotOverwriteProfile()
@@ -77,6 +124,26 @@ public sealed class LibraryBackupStoreTests
         await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadStateAsync(default));
         await Assert.ThrowsAsync<InvalidDataException>(() => store.SaveSnapshotAsync(Document("new"), 1, "自动", default));
         Assert.Equal(bytes, File.ReadAllBytes(path)); Assert.Single(Directory.GetFiles(DirectoryPath(fixture), "*.snapshot.json"));
+    }
+    [Fact]
+    public async Task RepeatedListingChecksAllEnvelopeBytesEvenWhenSizeAndTimestampMatch()
+    {
+        using var fixture = new ProfileFixture(); using var profile = fixture.Open(); var store = Store(profile);
+        var saved = await store.SaveSnapshotAsync(Document(), 1, "自动", default);
+        Assert.Equal(saved.Record, Assert.Single((await store.ReadStateAsync(default)).Records));
+        var path = SnapshotPath(fixture, saved.Record.Id);
+        var original = File.ReadAllBytes(path);
+        var stamp = File.GetLastWriteTimeUtc(path);
+        var rewritten = original.ToArray();
+        var start = rewritten.AsSpan().IndexOf(Encoding.UTF8.GetBytes(saved.Record.Digest));
+        Assert.True(start >= 0);
+        rewritten[start] = rewritten[start] == (byte)'0' ? (byte)'1' : (byte)'0';
+        File.WriteAllBytes(path, rewritten); File.SetLastWriteTimeUtc(path, stamp);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadStateAsync(default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadSnapshotAsync(saved.Record.Id, default));
+        File.WriteAllBytes(path, original); File.SetLastWriteTimeUtc(path, stamp);
+        Assert.Equal(saved.Record, Assert.Single((await store.ReadStateAsync(default)).Records));
+        Assert.Equal(Document(), await store.ReadSnapshotAsync(saved.Record.Id, default));
     }
     [Fact]
     public async Task UnsupportedPreferencesAndUnknownSnapshotNameAreNeverSilentlyReplaced()

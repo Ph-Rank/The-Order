@@ -4,8 +4,15 @@
   'use strict';
   const secondary=n=>n.kind==='collect'||['ending','reference'].includes(n.kind)&&['after','cg','collect'].includes(n.endingType);
   globalThis.guidePrimaryEdges=(nodes,edges)=>{
-    const outgoing=new Set(edges.map(e=>e.from)),keep=new Set(nodes.filter(n=>!secondary(n)&&(!outgoing.has(n.id)||n.kind==='ending')).map(n=>n.id));
-    for(let pass=0;pass<nodes.length;pass++){let changed=false;for(const edge of edges)if(keep.has(edge.to)&&!keep.has(edge.from)){keep.add(edge.from);changed=true;}if(!changed)break;}
+    const outgoing = new Set(), parents = new Map();
+    for (const {from, to} of edges) {
+      outgoing.add(from);
+      if (!parents.has(to)) parents.set(to, []);
+      parents.get(to).push(from);
+    }
+    const keep = new Set(nodes.filter(n => !secondary(n) && (!outgoing.has(n.id) || n.kind === 'ending')).map(n => n.id));
+    // Set iterators visit newly added ancestors. Return the original edge order for both readers.
+    for (const id of keep) for (const parent of parents.get(id) || []) keep.add(parent);
     return edges.filter(e=>keep.has(e.to));
   };
   const weight=n=>n.kind==='collect'?0:({heroine:3,true:3,good:3,normal:1,bad:1,after:0,cg:0,collect:0}[n.endingType]??2);

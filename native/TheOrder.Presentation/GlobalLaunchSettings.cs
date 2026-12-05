@@ -53,9 +53,10 @@ public sealed class GlobalLaunchSettings(IGlobalLaunchDefaultsStore store, Launc
         finally { saving = false; if (!disposed) Notify(); }
     }
     public void Cancel() { if (!CanChange) return; draft = Saved; Message = "已放弃未保存的修改。"; Notify(); }
-    private void Notify()
-    {
-        foreach (var name in new[] { nameof(LocaleEmulatorEnabled), nameof(LocaleEmulatorPath), nameof(MagpieEnabled), nameof(MagpiePath), nameof(BackgroundMuteEnabled), nameof(CanChange), nameof(CanSave), nameof(HasChanges), nameof(Message) }) Changed(name);
-    }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] StateProperties = NotificationGroup(
+        nameof(LocaleEmulatorEnabled), nameof(LocaleEmulatorPath), nameof(MagpieEnabled), nameof(MagpiePath),
+        nameof(BackgroundMuteEnabled), nameof(CanChange), nameof(CanSave), nameof(HasChanges), nameof(Message));
+
+    private void Notify() => NotifyGroup(StateProperties);
     public async ValueTask DisposeAsync() { disposed = true; await write; }
 }

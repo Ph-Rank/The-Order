@@ -56,7 +56,7 @@ public sealed class SessionWindowsTests(ITestOutputHelper output)
         // This scenario requires a confirmed live-parent/live-child handoff. Use
         // the existing real-observer handshake instead of assuming that two fixed
         // sleeps also establish those facts during a full-suite CPU load.
-        await using var fixture = new LaunchFixture(observedHandoff: mode == "launcher"); fixture.Set(mode);
+        await using var fixture = new LaunchFixture(observedHandoff: mode is "launcher" or "chain"); fixture.Set(mode);
         var entry = SessionTestRig.Entry() with { Installations = fixture.Library.Entry.Installations };
         File.WriteAllBytes(Path.Combine(fixture.Profile.Root, "library.json"), SessionTestRig.Codec.Encode([entry], SessionTestRig.Date));
         await using var library = TransactionalLibrary.Open(SessionTestRig.Codec, new IsolatedLibraryPersistence(fixture.Profile.Root));

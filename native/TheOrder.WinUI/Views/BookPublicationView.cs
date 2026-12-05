@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 using TheOrder.Presentation;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 // All content participates in the host's single outer ScrollViewer.
@@ -359,11 +361,8 @@ public sealed class BookPublicationView : StackPanel, IDisposable
         row.Children.Add(label); Grid.SetColumn(content, 1); row.Children.Add(content); target.Children.Add(row);
     }
     private static void Fact(StackPanel target, string name, string[] values) { if (values.Length > 0) Fact(target, name, string.Join(" / ", values)); }
-    private static TextBlock Text(double size, string value = "") => new() { Text = value, FontSize = size, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private static TextBlock Secondary(double size, string value) { var text = Text(size, value); text.Opacity = .75; return text; }
     private static TextBlock SectionTitle(string value) { var text = Text(16, value); text.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; return text; }
-    private static Button Button(string value) => new() { Content = value, CornerRadius = new(6), MinHeight = 32, HorizontalAlignment = HorizontalAlignment.Left };
-    private static SmoothExpander Expand(string value) => new() { Header = value, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private static TagFlowPanel Flow() => new() { HorizontalSpacing = 10, VerticalSpacing = 8, MaximumItemWidth = 340, CenterInlineItems = false };
     private static Button Card(string title, string subtitle)
     {

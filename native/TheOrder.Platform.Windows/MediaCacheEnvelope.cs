@@ -21,6 +21,43 @@ internal static class MediaCacheEnvelope
         JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId,
             key, Convert.ToHexString(SHA256.HashData(payload)), payload), ProfileMetadataCache.JsonOptions);
 
+    public static async Task<T?> ReadAsync<T>(ProfileMetadataCache storage, string key,
+        Func<string, NativeProfileStore, string?, T?> verify, CancellationToken cancellation) where T : class
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (key is null || key.Length > MaximumKeyLength) return null;
+        try
+        {
+            return await storage.InDirectoryAsync((root, profile) =>
+                Task.FromResult(verify(Path.Combine(root, FileName(key)), profile, key)), false, cancellation).ConfigureAwait(false);
+        }
+        catch (Exception e) when (ProfileMetadataCache.IsReadFailure(e)) { return null; }
+    }
+
+    public static async Task WriteAsync<T>(ProfileMetadataCache storage, string key, T value,
+        Func<string, NativeProfileStore, string?, T?> verify, Func<T, bool> evictable,
+        string label, string writeFailure, CancellationToken cancellation) where T : class
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(value, ProfileMetadataCache.JsonOptions);
+        if (payload.Length > MaximumPayload) throw new IOException(label + "超过大小限制。");
+        try
+        {
+            var stored = await storage.InDirectoryAsync((root, profile) =>
+            {
+                var bytes = Encode(profile, key, payload);
+                if (bytes.Length > MaximumBytes) return Task.FromResult(false);
+                var target = Path.Combine(root, FileName(key));
+                return storage.ReplaceAsync(target, bytes,
+                    () => verify(target, profile, key) is not null,
+                    path => verify(path, profile, null) is { } saved && evictable(saved),
+                    cancellation.ThrowIfCancellationRequested, label + "身份已改变，保留原文件。", label + "维护条件已改变。");
+            }, true, cancellation).ConfigureAwait(false);
+            if (!stored) throw new IOException(writeFailure);
+        }
+        catch (Exception e) when (e is NativeProfileException or DataIsolationException)
+        { throw new IOException(label + "资料路径不可用。", e); }
+    }
+
     public static T? ReadVerified<T>(string path, NativeProfileStore profile, string? expected,
         Func<T, string> keyOf, Func<T?, bool> validate) where T : class
     {

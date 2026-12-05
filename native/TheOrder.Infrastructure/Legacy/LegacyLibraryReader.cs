@@ -5,7 +5,7 @@ using TheOrder.Domain;
 
 namespace TheOrder.Infrastructure.Legacy;
 
-public sealed class LegacyLibraryReader(IIsolatedLibrarySource source, NativeConfiguration configuration) : IReadOnlyLibrary
+public sealed class LegacyLibraryReader(IIsolatedLibrarySource source, NativeConfiguration configuration)
 {
     public const int MaximumBytes = 32 * 1024 * 1024;
 
@@ -40,18 +40,23 @@ public sealed class LegacyLibraryReader(IIsolatedLibrarySource source, NativeCon
 
     public static ImmutableArray<LibraryEntry> Parse(ReadOnlyMemory<byte> utf8, CancellationToken cancellationToken = default)
     {
-        if (utf8.Length > MaximumBytes) throw new InvalidDataException("书架文件超过 32 MiB。");
-        return ParseCanonical(utf8, cancellationToken);
+        using var document = Open(utf8);
+        return ReadEntries(document.RootElement, cancellationToken);
     }
 
-    // Only codec-generated JSON reaches this internal path. Input bytes remain capped above;
-    // indentation expansion is a writer capability, not an input validity condition.
-    internal static ImmutableArray<LibraryEntry> ParseCanonical(ReadOnlyMemory<byte> utf8, CancellationToken cancellationToken = default)
+    internal static JsonDocument Open(ReadOnlyMemory<byte> utf8)
     {
-        using var document = JsonDocument.Parse(utf8, new() { MaxDepth = 64 });
-        LegacyValidation.Validate(document.RootElement, cancellationToken);
-        var dto = document.RootElement.Deserialize<LegacyLibraryDto>(LegacyJson.Options) ?? throw new InvalidDataException("缺少书架对象。");
-        var elements = document.RootElement.GetProperty("games").EnumerateArray().ToArray();
-        return dto.Games.Select((g, index) => LegacyMapping.Map(g, elements[index].TryGetProperty("nonPortraitCoverDisplay", out _))).ToImmutableArray();
+        if (utf8.Length > MaximumBytes) throw new InvalidDataException("书架文件超过 32 MiB。");
+        return JsonDocument.Parse(utf8, new() { MaxDepth = 64 });
+    }
+
+    internal static ImmutableArray<LibraryEntry> ReadEntries(JsonElement root, CancellationToken cancellation = default)
+    {
+        LegacyValidation.Validate(root, cancellation);
+        var dto = root.Deserialize<LegacyLibraryDto>(LegacyJson.Options) ?? throw new InvalidDataException("缺少书架对象。");
+        var entries = ImmutableArray.CreateBuilder<LibraryEntry>(dto.Games.Length);
+        foreach (var element in root.GetProperty("games").EnumerateArray())
+            entries.Add(dto.Games[entries.Count].ToEntry(element.TryGetProperty("nonPortraitCoverDisplay", out _)));
+        return entries.MoveToImmutable();
     }
 }

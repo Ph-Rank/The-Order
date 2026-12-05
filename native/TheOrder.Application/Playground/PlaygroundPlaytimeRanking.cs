@@ -9,8 +9,9 @@ public sealed partial class PlaygroundService
 {
     // Rank the complete admitted snapshot before paging. A recent-play sample,
     // session sum, or title search is never a substitute for lifetime totals.
-    private string PlaytimeRanking(Run run, JsonElement args)
+    private string PlaytimeRanking(Run run, JsonElement args, out bool containsPlayData)
     {
+        containsPlayData = false;
         Activity(run, "核对全书架时长排名");
         var snapshot = ReadLibrary(run);
         if (snapshot is null) return Result("unknown", notice: "书架尚未就绪，无法核对全库排名。");
@@ -26,14 +27,16 @@ public sealed partial class PlaygroundService
             int rank = offset + index + 1;
             long seconds = entry.EffectivePlaySeconds;
             string duration = string.Create(CultureInfo.InvariantCulture, $"{seconds / 3600} 小时 {seconds % 3600 / 60} 分 {seconds % 60} 秒");
-            string sourceId = RecordSourceId(entry);
+            string workKey = WorkKeyFor(entry);
+            string sourceId = RecordSourceId(workKey);
             LocalSource(run, new(sourceId, PlaygroundSourceKind.LocalRecord, "时长排名 · " + Redacted(entry.Name, 160))
-            { TargetId = entry.Id, WorkKey = WorkKeyFor(entry), At = observedAt,
+            { TargetId = entry.Id, WorkKey = workKey, At = observedAt,
                 Quote = $"在当前完整书架中按累计记录时长降序第 {rank} 项：{duration}。包含未撤销人工修正；不代表剧情进度或喜好。" });
-            return new { rank, sourceId, workKey = WorkKeyFor(entry), title = Redacted(entry.Name, 160),
+            return new { rank, sourceId, workKey, title = Redacted(entry.Name, 160),
                 recordedPlaySeconds = seconds, displayDuration = duration,
                 tiedWithPrevious = rank > 1 && ordered[rank - 2].EffectivePlaySeconds == seconds };
         }).ToArray();
+        containsPlayData = true;
         return Result(rows.Length == 0 ? "empty" : "ok", new
         {
             scope = "entire_current_library", metric = "effective_recorded_play_seconds", observedAt,
@@ -43,9 +46,9 @@ public sealed partial class PlaygroundService
         }, "已在完整书架上排序后分页，不受最近游玩日期、安装或分类影响；每个书架条目只计一次。累计含有效人工修正，不另加 session 或本次会话以免重复计时；零时长条目不入榜。只按此处 rank 和 display_duration 回答，不能用最近样本或聊天旧答案改排。");
     }
 
-    private static string PlaytimeRankingIdentity(LibrarySnapshot? snapshot) => Hash(JsonSerializer.Serialize(
+    private static string PlaytimeRankingIdentity(LibrarySnapshot? snapshot) => Hash(JsonSerializer.SerializeToUtf8Bytes(
         snapshot?.Entries.OrderBy(entry => entry.Id, StringComparer.Ordinal).Select(entry => new
-        { key = WorkKeyFor(entry), entry.Name, seconds = entry.EffectivePlaySeconds }).ToArray(), ToolJson));
+        { key = WorkKeyFor(entry), entry.Name, seconds = entry.EffectivePlaySeconds }), ToolJson));
 
     private static bool PlaytimeRankingQuestion(string question) => Regex.IsMatch(question,
         @"(?:游玩|游戏|作品|玩过|玩得|玩了|玩的).{0,20}(?:时长|时间).{0,16}(?:最[长多]|排行|排名|前\s*[一二两三四五六七八九十0-9]+)|(?:时长|时间).{0,12}(?:排行|排名|最[长多])|\bmost[-\s]+played\b|\b(?:longest|top\s*\d+).{0,20}(?:play|game)",

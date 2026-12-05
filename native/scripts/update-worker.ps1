@@ -50,13 +50,17 @@ function SnapshotProfile($Job) {
     $pending = New-Object 'Collections.Generic.Stack[string]'; $pending.Push($root)
     $records = New-Object 'Collections.Generic.List[object]'; [long]$total = 0
     $excluded = @('updates','channel-backups','WebView2','webview2','PVWebView2','logs',
-        'native-bangumi-relations-v1','native-bangumi-subjects-v1','native-anilist-v1','native-musicbrainz-v1',
+        'native-bangumi-relations-v1','native-bangumi-subjects-v1',
         'native-book-bibliography-v1','native-watch-snapshots-v1')
+    # Both v1 stores can contain the only copy of a user's confirmed binding.
+    # Preserve their opaque, hash-named envelopes without interpreting or migrating them.
+    $mixedMedia = @((Join-Path $root 'native-anilist-v1'), (Join-Path $root 'native-musicbrainz-v1'))
     while ($pending.Count -gt 0) {
         $folder = $pending.Pop(); $null = PlainPath $folder
         foreach ($entry in [IO.Directory]::GetFileSystemEntries($folder)) {
             $null = PlainPath $entry; $name = [IO.Path]::GetFileName($entry)
             if ((Same $folder $root) -and ($name -in $excluded -or $name -eq '.the-order-writer.lock')) { continue }
+            if ($folder -in $mixedMedia -and ($name -notmatch '^[0-9a-f]{64}\.json$' -or [IO.Directory]::Exists($entry))) { continue }
             if ([IO.Directory]::Exists($entry)) { $pending.Push($entry); continue }
             $info = [IO.FileInfo]::new($entry); $total += $info.Length
             if ($total -gt 2147483648 -or $records.Count -ge 8192) { throw 'SnapshotLimit' }

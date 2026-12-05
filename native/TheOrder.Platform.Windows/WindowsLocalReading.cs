@@ -24,15 +24,14 @@ public sealed class WindowsLocalReading(IFilesystemIdentity identity, ILocalDocu
         string path = Path.GetFullPath(file.Path);
         var before = identity.Inspect(path, false);
         if (!before.IsValid || before.Observation!.ViaReparsePoint) throw new InvalidDataException("文件不存在、是链接或无法访问，请重新定位。");
-        byte[] bytes; var held = IsolatedLibraryPersistence.PinDirectoryChain(Path.GetDirectoryName(path)!);
-        try
+        byte[] bytes;
+        using (var held = IsolatedLibraryPersistence.PinDirectoryChain(Path.GetDirectoryName(path)!))
         {
             using var stream = IsolatedLibrarySource.OpenChecked(path);
             if (stream.Length is < 1 or > 64 * 1024 * 1024) throw new InvalidDataException("文档为空或超过 64 MiB。");
             bytes = new byte[checked((int)stream.Length)]; await stream.ReadExactlyAsync(bytes, cancellation).ConfigureAwait(false);
             new InstallationPreflightService(identity).Revalidate(before.Observation);
         }
-        finally { foreach (var lease in held) lease.Dispose(); }
         if (extension == ".pdf") return (ILocalReadingDocument)await PdfReading.OpenAsync(file.Name, bytes, cancellation).ConfigureAwait(false);
         if (extension is ".png" or ".jpg" or ".jpeg") return await ImageReading.OpenAsync(file.Name, bytes, cancellation).ConfigureAwait(false);
         return await TextReading.OpenAsync(file.Name, parser.Parse(extension, bytes, cancellation), extension is ".doc" or ".docx" or ".rtf" ? "只读阅读版 · 正文与表格" : extension is ".xls" or ".xlsx" ? "只读表格 · 公式显示文件中已保存的结果" : "只读", cancellation).ConfigureAwait(false);

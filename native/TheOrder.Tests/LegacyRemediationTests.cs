@@ -14,6 +14,19 @@ public sealed class LegacyRemediationTests
     public static IEnumerable<object[]> StringCases() => Cases("strings");
     public static IEnumerable<object[]> PathCases() => Cases("paths");
     public static IEnumerable<object[]> NumberCases() => Cases("numbers");
+
+    [Fact] public void NativeDecodeKeepsOriginalPathsAndJavaScriptCodeUnitsAcrossCanonicalValidation()
+    {
+        const string folder = @"D:\Games\Novel\..\Novel";
+        var entry = RecognitionBoundaryTests.Entry("𠮷 \u2028 \"esc\" \udab0 \\ \u0001", folder) with { Notes = " \udc01中文 " };
+        var codec = new NativeLibraryCodec();
+        var bytes = codec.Encode([entry], RecognitionBoundaryTests.Clock);
+        var decoded = Assert.Single(codec.Decode(bytes));
+        Assert.Equal(entry.Name, decoded.Name);
+        Assert.Equal("\udc01中文", decoded.Notes);
+        Assert.Equal(folder, Assert.Single(decoded.Installations).Folder);
+        Assert.Equal(bytes, codec.Encode([decoded with { Notes = entry.Notes }], RecognitionBoundaryTests.Clock));
+    }
     private static IEnumerable<object[]> Cases(string group)
     {
         using var doc = Vectors();

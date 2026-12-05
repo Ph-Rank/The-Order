@@ -50,8 +50,9 @@
     ? ['#00799f','#7655a0','#347b65','#96702c','#a24f69','#526fa6']
     : ['#55b5db','#a18bc8','#75b59c','#c5a166','#cd8eab','#8fa9da'];
   const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
-  const sectionTitle = key => payload.sections.find(s=>s.key===key)?.title || '路线';
-  const edgeColor = edge => edge.kind === 'unlock' ? css('--muted') : palette()[Math.max(0,payload.sections.findIndex(s=>s.key===edge.section)) % palette().length];
+  let sectionIndex, nodesById;
+  const sectionTitle = key => payload.sections[sectionIndex.get(key)]?.title || '路线';
+  const edgeColor = edge => edge.kind === 'unlock' ? css('--muted') : palette()[(sectionIndex.get(edge.section) ?? 0) % palette().length];
   const edgeCaption = edge => edge.kind === 'unlock' ? '通关后解锁' : edge.choices ? `${edge.choices} 个选项` : edge.count ? `${edge.count} 个步骤` : '继续';
   const endingWeight = node => node.kind==='collect'?0:node.kind!=='ending'?2:({heroine:3,true:3,good:3,normal:1,bad:1,after:0,cg:0,collect:0}[node.endingType]??2);
   const nodeHeight = node => node.kind==='save'?48:node.kind==='ending'||node.kind==='collect'?[24,34,38,46][endingWeight(node)]:34;
@@ -86,7 +87,7 @@
   }
   function inspectEdge(edge) {
     selectedEdge=edge.id;highlight(edge.id);select(edge.kind==='unlock'?'解锁条件':sectionTitle(edge.section));
-    const nodes=payload.graph.nodes,from=nodes.find(n=>n.id===edge.from),to=nodes.find(n=>n.id===edge.to);
+    const from=nodesById.get(edge.from),to=nodesById.get(edge.to);
     $('selectionBody').append(el('p',`${from?.label||''} → ${to?.label||''}`));
     if(edge.kind==='unlock') {
       $('selectionBody').append(el('p','先完成这一结局，再从对应起点开始。','muted'));
@@ -104,7 +105,7 @@
     for(const [label,edges] of [['到达这里',activeEdges.filter(e=>e.to===node.id)],['从这里继续',activeEdges.filter(e=>e.from===node.id)]]) {
       if(!edges.length)continue;$('selectionBody').append(el('p',label,'muted'));
       for(const edge of edges) {
-        const other=payload.graph.nodes.find(n=>n.id===(edge.to===node.id?edge.from:edge.to));
+        const other=nodesById.get(edge.to===node.id?edge.from:edge.to);
         $('selectionBody').append(button(`${sectionTitle(edge.section)} · ${edgeCaption(edge)}\n${other?.label||''}`,()=>inspectEdge(edge)));
       }
     }
@@ -165,7 +166,12 @@
     for(const edge of activeEdges)g.setEdge(edge.from,edge.to,{width:Math.max(edge.choices?90:72,widthOf(edgeCaption(edge))+28),height:edge.choices?28:24,labelpos:'c',labeloffset:0},edge.id);
     const routedGraph=guideBuildRoutes(g,activeEdges),routes=new Map(routedGraph.edges.map(e=>[e.id,e]));bounds={width:routedGraph.width,height:routedGraph.height};
     const edgeLayer=svg('g'),nodeLayer=svg('g');viewport.append(edgeLayer,nodeLayer);
+    const firstOutgoing = new Map(), firstIncoming = new Map();
     for(const edge of activeEdges) {
+      if (edge.kind !== 'unlock') {
+        if (!firstOutgoing.has(edge.from)) firstOutgoing.set(edge.from, edge);
+        if (!firstIncoming.has(edge.to)) firstIncoming.set(edge.to, edge);
+      }
       const layout=g.edge({v:edge.from,w:edge.to,name:edge.id}),color=edgeColor(edge);
       const marker=svg('marker',{id:'arrow-'+edge.id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'});
       marker.append(svg('path',{d:'M 0 1 L 9 5 L 0 9 z',fill:color}));$('defs').append(marker);
@@ -183,7 +189,7 @@
       interactive(label,()=>inspectEdge(edge),`${sectionTitle(edge.section)}，${edgeCaption(edge)}，查看步骤`);group.append(label);
     }
     for(const node of activeNodes) {
-      const layout=g.node(node.id),out=activeEdges.find(e=>e.from===node.id&&e.kind!=='unlock'),incoming=activeEdges.find(e=>e.to===node.id&&e.kind!=='unlock');
+      const layout=g.node(node.id),out=firstOutgoing.get(node.id),incoming=firstIncoming.get(node.id);
       const color=node.kind==='save'?css('--muted'):node.kind==='entry'||node.kind==='start'?palette()[2]:edgeColor(out||incoming||{section:'',kind:'route'});
       const emphasis=endingWeight(node),group=svg('g',{class:`node emphasis-${emphasis}`,'data-node':node.id,'data-ending-type':node.endingType||'',transform:`translate(${layout.x} ${layout.y})`});
       if(node.kind==='save'){
@@ -205,6 +211,8 @@
     if(message.kind==='graph') {
       const previousFilter=payload?.guideId===message.guideId?$('section').value:null;
       payload=message;revision=message.revision;document.body.dataset.theme=message.theme;
+      nodesById = new Map(message.graph.nodes.map(n => [n.id, n]));
+      sectionIndex = new Map(message.sections.map((s, i) => [s.key, i]));
       if(typeof message.hideCollections==='boolean')$('hideCollections').checked=message.hideCollections;
       $('section').replaceChildren(el('option','全部路线'));$('section').firstChild.value='';
       for(const section of message.sections){const option=el('option',section.title);option.value=section.key;$('section').append(option);}

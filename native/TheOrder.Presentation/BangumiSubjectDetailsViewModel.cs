@@ -6,8 +6,7 @@ public enum BangumiSubjectDetailsState { Idle, Loading, Ready, Cancelled, Failed
 
 public sealed class BangumiSubjectDetailsViewModel(IBangumiSubjectDetailsReader reader) : ObservableState, IDisposable
 {
-    private CancellationTokenSource? operation;
-    private long generation;
+    private readonly PageRequest pendingPage = new();
     private bool active, disposed;
     public BangumiRelationItem? Item { get; private set; }
     public BangumiSubjectDetailsResult? Result { get; private set; }
@@ -20,10 +19,10 @@ public sealed class BangumiSubjectDetailsViewModel(IBangumiSubjectDetailsReader 
     public Task OpenAsync(BangumiRelationItem item, CancellationToken cancellation = default)
     {
         if (disposed) return Task.CompletedTask;
-        StopRequest(); Result = null; Item = item; active = true;
+        pendingPage.Cancel(); Result = null; Item = item; active = true;
         State = BangumiSubjectDetailsState.Idle;
         if (item is null || !BangumiRelationIdentityResolver.ValidSubjectId(item.Id) || !Enum.IsDefined(item.Kind))
-        { Item = null; State = BangumiSubjectDetailsState.Failed; Message = "作品身份无效，请返回关联列表重试。"; Notify(); return Task.CompletedTask; }
+        { Item = null; State = BangumiSubjectDetailsState.Failed; Message = "作品身份无效，请返回关联列表重试。"; NotifyAll(); return Task.CompletedTask; }
         return LoadAsync(false, cancellation);
     }
     public Task RefreshAsync(CancellationToken cancellation = default) => LoadAsync(true, cancellation);
@@ -31,12 +30,10 @@ public sealed class BangumiSubjectDetailsViewModel(IBangumiSubjectDetailsReader 
     private async Task LoadAsync(bool forceRefresh, CancellationToken cancellation)
     {
         if (!CanLoad || Item is not { } item) return;
-        StopRequest(); var version = generation;
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        operation = request;
-        bool Owns() => !disposed && active && generation == version && Item == item;
+        using var request = pendingPage.Begin(out var version, cancellation);
+        bool Owns() => !disposed && active && pendingPage.Version == version && Item == item;
         bool Accept() => Owns() && !request.IsCancellationRequested;
-        State = BangumiSubjectDetailsState.Loading; Message = "正在读取作品资料…"; Notify();
+        State = BangumiSubjectDetailsState.Loading; Message = "正在读取作品资料…"; NotifyAll();
         try
         {
             var result = await reader.LoadAsync(item.Id, item.Kind, forceRefresh, request.Token);
@@ -62,28 +59,26 @@ public sealed class BangumiSubjectDetailsViewModel(IBangumiSubjectDetailsReader 
         }
         finally
         {
-            if (ReferenceEquals(operation, request)) operation = null;
+            pendingPage.Complete(request);
             if (Owns())
             {
                 if (State == BangumiSubjectDetailsState.Loading)
                 { State = BangumiSubjectDetailsState.Cancelled; Message = CancelledMessage(); }
-                Notify();
+                NotifyAll();
             }
         }
     }
     public void Cancel()
     {
         if (disposed || !IsBusy) return;
-        StopRequest(); State = BangumiSubjectDetailsState.Cancelled; Message = CancelledMessage(); Notify();
+        pendingPage.Cancel(); State = BangumiSubjectDetailsState.Cancelled; Message = CancelledMessage(); NotifyAll();
     }
     public void Deactivate()
     {
         if (disposed) return;
-        Cancel(); StopRequest(); active = false; Notify();
+        Cancel(); pendingPage.Cancel(); active = false; NotifyAll();
     }
     private string CancelledMessage() => Result is null ? "已取消读取，可重试或返回关联列表。" : "已取消刷新，保留上次资料。";
-    private void StopRequest() { generation++; operation?.Cancel(); operation = null; }
-    private void Notify() => Changed(string.Empty);
     public void Dispose()
     {
         if (disposed) return;

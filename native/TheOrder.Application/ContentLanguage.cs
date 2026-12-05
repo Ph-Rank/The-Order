@@ -13,12 +13,6 @@ public sealed record ContentText(ContentIdentity Identity, string Field, string 
     public bool IsMachine => Origin is ContentTextOrigin.MachineTranslation or ContentTextOrigin.ProviderMachineTranslation;
 }
 public sealed record ContentLanguagePreference(string Preferred = "zh-Hans", string Fallback = "original");
-public sealed record ContentLanguagePreferenceRead(ContentLanguagePreference Preference, string? Warning = null, bool ReadOnly = false);
-public interface IContentLanguagePreferencesStore
-{
-    Task<ContentLanguagePreferenceRead> LoadAsync(CancellationToken cancellation = default);
-    Task SaveAsync(ContentLanguagePreference value, CancellationToken cancellation = default);
-}
 public sealed record ContentSelection(ContentText? Selected, ContentText? Original, ImmutableArray<ContentText> Variants)
 {
     public string Text => Selected?.Text ?? "";

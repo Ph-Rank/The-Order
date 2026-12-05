@@ -149,7 +149,7 @@
       <TextBlock Text="{x:Bind Summary}" Visibility="{x:Bind HasSummary}" Foreground="{ThemeResource TextSecondaryBrush}"
                  FontSize="13" TextWrapping="Wrap" LineHeight="21" MaxLines="3" TextTrimming="CharacterEllipsis" />
       <local:ExternalLinkButton Visibility="{x:Bind HasArticleLink}" Tag="{Binding}" Click="OnArticleLink" Margin="0,3,0,0"
-                                l:Localize.Content="阅读原文" l:Localize.ToolTip="在浏览器中打开"
+                                Content="{l:Localized Key='阅读原文'}" ToolTipService.ToolTip="{l:Localized Key='在浏览器中打开'}"
                                 AutomationProperties.AutomationId="DiscoveryReadArticle" />
      </StackPanel>
     </Grid>
@@ -165,38 +165,38 @@
    <TextBlock x:Name="Heading" Style="{StaticResource SectionTitleStyle}" FontSize="29" FontWeight="SemiBold"
               AutomationProperties.HeadingLevel="Level1" />
    <Button x:Name="ReloadButton" Grid.Column="1" VerticalAlignment="Top" Style="{StaticResource SubtleButtonStyle}"
-           Click="OnReload" l:Localize.Name="刷新" l:Localize.ToolTip="刷新" AutomationProperties.AutomationId="DiscoveryRefresh">
+           Click="OnReload" AutomationProperties.Name="{l:Localized Key='刷新'}" ToolTipService.ToolTip="{l:Localized Key='刷新'}" AutomationProperties.AutomationId="DiscoveryRefresh">
     <Grid Width="16" Height="16">
      <FontIcon x:Name="ReloadIcon" Glyph="&#xE72C;" FontSize="15" />
-     <local:LoadingMark x:Name="FeedProgress" Width="16" Height="16" Visibility="Collapsed" l:Localize.Name="正在读取…" />
+     <local:LoadingMark x:Name="FeedProgress" Width="16" Height="16" Visibility="Collapsed" AutomationProperties.Name="{l:Localized Key='正在读取…'}" />
     </Grid>
    </Button>
   </Grid>
   <StackPanel x:Name="RankingHeader" Grid.Row="1" Spacing="11" Visibility="Collapsed">
    <local:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="6">
    <local:SelectedFirstComboBox x:Name="RankingSourceBox" OptionIndex="0" MinWidth="120" OptionChanged="OnRankingSource"
-             l:Localize.Name="评分来源" AutomationProperties.AutomationId="DiscoveryRankingSource">
-    <ComboBoxItem Tag="Consensus" l:Localize.Content="综合榜" l:Localize.ToolTip="NextMoe 汇总各来源的评分。综合分采用偏差值，50 为基准。" />
+             AutomationProperties.Name="{l:Localized Key='评分来源'}" AutomationProperties.AutomationId="DiscoveryRankingSource">
+    <ComboBoxItem Tag="Consensus" Content="{l:Localized Key='综合榜'}" ToolTipService.ToolTip="{l:Localized Key='NextMoe 汇总各来源的评分。综合分采用偏差值，50 为基准。'}" />
     <ComboBoxItem Tag="Vndb" Content="VNDB" />
     <ComboBoxItem Tag="Bangumi" Content="Bangumi" />
-    <ComboBoxItem Tag="ErogameScape" l:Localize.Content="批评空间" />
+    <ComboBoxItem Tag="ErogameScape" Content="{l:Localized Key='批评空间'}" />
     <ComboBoxItem Tag="DLsite" Content="DLsite" />
     <ComboBoxItem Tag="HowLongToBeat" Content="HowLongToBeat" />
-    <ComboBoxItem Tag="NextMoe" l:Localize.Content="NextMoe 评分" />
+    <ComboBoxItem Tag="NextMoe" Content="{l:Localized Key='NextMoe 评分'}" />
    </local:SelectedFirstComboBox>
    <Button x:Name="RankingFilterButton" AutomationProperties.AutomationId="DiscoveryRankingFilters">
     <StackPanel Orientation="Horizontal" Spacing="6">
      <FontIcon Glyph="&#xE71C;" FontSize="13" />
-     <TextBlock x:Name="RankingFilterCaption" l:Localize.Text="筛选" />
+     <TextBlock x:Name="RankingFilterCaption" Text="{l:Localized Key='筛选'}" />
     </StackPanel>
    </Button>
    </local:TagFlowPanel>
    <Grid ColumnSpacing="10" Margin="4,0,9,0" Padding="0,0,0,6"
          BorderBrush="{ThemeResource DividerBrush}" BorderThickness="0,0,0,1">
     <Grid.ColumnDefinitions><ColumnDefinition Width="40" /><ColumnDefinition Width="*" /><ColumnDefinition Width="64" /></Grid.ColumnDefinitions>
-    <TextBlock TextAlignment="Center" Style="{StaticResource MetadataTextStyle}" l:Localize.Text="名次" />
-    <TextBlock Grid.Column="1" Style="{StaticResource MetadataTextStyle}" l:Localize.Text="作品" />
-    <TextBlock Grid.Column="2" TextAlignment="Right" Style="{StaticResource MetadataTextStyle}" l:Localize.Text="评分" />
+    <TextBlock TextAlignment="Center" Style="{StaticResource MetadataTextStyle}" Text="{l:Localized Key='名次'}" />
+    <TextBlock Grid.Column="1" Style="{StaticResource MetadataTextStyle}" Text="{l:Localized Key='作品'}" />
+    <TextBlock Grid.Column="2" TextAlignment="Right" Style="{StaticResource MetadataTextStyle}" Text="{l:Localized Key='评分'}" />
    </Grid>
   </StackPanel>
   <TextBlock x:Name="Status" Grid.Row="2" Margin="0,4,0,8" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap"
@@ -210,10 +210,10 @@
      <Grid ColumnSpacing="6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
       <local:SelectedFirstComboBox x:Name="CalendarWindowBox" OptionIndex="0" OptionChanged="OnCalendarWindow" HorizontalAlignment="Left"
-                l:Localize.Name="月历范围" AutomationProperties.AutomationId="DiscoveryCalendarWindow">
-       <ComboBoxItem l:Localize.Content="按月" />
-       <ComboBoxItem l:Localize.Content="年内待定" />
-       <ComboBoxItem l:Localize.Content="日期未定" />
+                AutomationProperties.Name="{l:Localized Key='月历范围'}" AutomationProperties.AutomationId="DiscoveryCalendarWindow">
+       <ComboBoxItem Content="{l:Localized Key='按月'}" />
+       <ComboBoxItem Content="{l:Localized Key='年内待定'}" />
+       <ComboBoxItem Content="{l:Localized Key='日期未定'}" />
       </local:SelectedFirstComboBox>
       <Button x:Name="TodayButton" Grid.Column="1" Click="OnToday" Style="{StaticResource SubtleButtonStyle}"
               AutomationProperties.AutomationId="DiscoveryToday" />
@@ -239,7 +239,7 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <TextBlock x:Name="CalendarCount" TextWrapping="Wrap" VerticalAlignment="Center" Style="{StaticResource MetadataTextStyle}" />
         <Button x:Name="CalendarAllButton" Grid.Column="1" Click="OnAllDays" Style="{StaticResource SubtleButtonStyle}"
-                FontSize="12" l:Localize.Content="全部日期" />
+                FontSize="12" Content="{l:Localized Key='全部日期'}" />
        </Grid>
       </StackPanel>
      </Border>
@@ -265,7 +265,7 @@
     <StackPanel Grid.Row="1" HorizontalAlignment="Center" Spacing="10">
      <local:LoadingMark x:Name="FeedLoadingMark" Width="108" Height="108" HorizontalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw" />
-     <TextBlock l:Localize.Text="正在读取…" Style="{StaticResource MetadataTextStyle}" HorizontalAlignment="Center"
+     <TextBlock Text="{l:Localized Key='正在读取…'}" Style="{StaticResource MetadataTextStyle}" HorizontalAlignment="Center"
                 AutomationProperties.LiveSetting="Polite" />
     </StackPanel>
    </Grid>
@@ -273,14 +273,14 @@
   <Grid x:Name="DetachedHeaders" Visibility="Collapsed">
    <StackPanel x:Name="NewsRail" Spacing="8">
     <local:SelectedFirstComboBox x:Name="NewsLaneBox" OptionIndex="0" HorizontalAlignment="Stretch" OptionChanged="OnNewsLane"
-              l:Localize.Header="栏目" l:Localize.Name="资讯分类" AutomationProperties.AutomationId="DiscoveryNewsLane">
-     <ComboBoxItem l:Localize.Content="全部栏目" />
-     <ComboBoxItem l:Localize.Content="资讯" />
-     <ComboBoxItem l:Localize.Content="专栏" />
+              Header="{l:Localized Key='栏目'}" AutomationProperties.Name="{l:Localized Key='资讯分类'}" AutomationProperties.AutomationId="DiscoveryNewsLane">
+     <ComboBoxItem Content="{l:Localized Key='全部栏目'}" />
+     <ComboBoxItem Content="{l:Localized Key='资讯'}" />
+     <ComboBoxItem Content="{l:Localized Key='专栏'}" />
     </local:SelectedFirstComboBox>
     <local:SelectedFirstComboBox x:Name="NewsSourceBox" OptionIndex="0" HorizontalAlignment="Stretch" OptionChanged="OnNewsSource"
-              l:Localize.Header="来源" l:Localize.Name="资讯来源" AutomationProperties.AutomationId="DiscoveryNewsSource">
-     <ComboBoxItem l:Localize.Content="全部来源" />
+              Header="{l:Localized Key='来源'}" AutomationProperties.Name="{l:Localized Key='资讯来源'}" AutomationProperties.AutomationId="DiscoveryNewsSource">
+     <ComboBoxItem Content="{l:Localized Key='全部来源'}" />
      <ComboBoxItem Content="NextMoe 用户投稿" />
      <ComboBoxItem Content="Galgame 批评" />
      <ComboBoxItem Content="月幕 Galgame" />

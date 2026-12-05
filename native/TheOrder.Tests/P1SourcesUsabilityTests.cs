@@ -54,12 +54,14 @@ public sealed class P1SourcesUsabilityTests
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Action? BeforeReturn { get; set; }
         private int calls;
         public int Calls => Volatile.Read(ref calls);
         public async Task<ScanResult> ScanAsync(PathObservation root, ImmutableArray<ExistingInstallation> existing, CancellationToken cancellation)
         {
             if (Interlocked.Increment(ref calls) == 1)
             { Entered.TrySetResult(); await Release.Task.WaitAsync(cancellation); }
+            BeforeReturn?.Invoke();
             return new(ScanStatus.NoCandidates, [], new(1, 0, 0, root.StoredPath), [], "Synthetic scan complete.");
         }
     }
@@ -105,6 +107,19 @@ public sealed class P1SourcesUsabilityTests
             Assert.Equal(2, scanner.Calls);
         }
         finally { scanner.Release.TrySetResult(); await background.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+    [Fact] public async Task CancellationAtPublicationKeepsTheLastCompletedSourceScan()
+    {
+        using var lab = new Lab(); await using var client = Client(); await client.LoadAsync(default);
+        var scanner = new BlockFirstSteamScan(); scanner.Release.TrySetResult();
+        await using var service = Service(new Store(), client, scanner);
+        await service.AddAsync(lab.Folder("steam"), LibrarySourceKind.Steam);
+        await service.ScanAsync(true);
+        var previous = Assert.Single(service.Scans);
+        using var cancellation = new CancellationTokenSource();
+        scanner.BeforeReturn = cancellation.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ScanAsync(true, cancellation.Token));
+        Assert.Same(previous, Assert.Single(service.Scans));
     }
     [Fact] public async Task SteamFilterUsesExactCatalogIdAndUnconfirmedOptInPersists()
     {

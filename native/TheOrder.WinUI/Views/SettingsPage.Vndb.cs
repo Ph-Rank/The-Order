@@ -10,24 +10,18 @@ public sealed partial class SettingsPage
         VndbToken.Focus(FocusState.Programmatic);
     }
 
-    private void CloseVndbEditor()
-    {
-        VndbToken.Password = "";
-        VndbEditor.Visibility = Visibility.Collapsed;
-    }
-
-    private void OnVndbClose(object sender, RoutedEventArgs e) => CloseVndbEditor();
+    private void OnVndbClose(object sender, RoutedEventArgs e) => CloseTokenEditor(VndbEditor, VndbToken);
     private async void OnVndbSave(object sender, RoutedEventArgs e)
     {
         var token = VndbToken.Password;
         VndbToken.Password = "";
         await Vndb.SaveAsync(token);
-        if (Vndb.Message.StartsWith("已保存授权", StringComparison.Ordinal)) CloseVndbEditor();
+        if (Vndb.Message.StartsWith("已保存授权", StringComparison.Ordinal)) CloseTokenEditor(VndbEditor, VndbToken);
     }
     private async void OnVndbTest(object sender, RoutedEventArgs e) => await Vndb.TestAsync();
     private async void OnVndbRemove(object sender, RoutedEventArgs e)
     {
-        CloseVndbEditor();
+        CloseTokenEditor(VndbEditor, VndbToken);
         await Vndb.ClearAsync();
     }
 }

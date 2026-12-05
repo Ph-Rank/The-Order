@@ -12,11 +12,6 @@ public sealed partial class AniListDetailsViewModel
         && Displayed is null && reader is IMediaUserLinkReader;
     public bool CanRestoreAutomatic => CanLoad && IsBridge && Source is not null && reader is IMediaUserLinkReader
         && (SavedUserTargetId is not null || RejectedIds.Length > 0);
-    private async Task ReadUserLinksAsync(CancellationToken token)
-    {
-        if (Source is not null && reader is IMediaUserLinkReader links)
-            UserLinks = await links.ReadUserLinksAsync(MediaIdentityContext.From(Source), token);
-    }
     public Task SavePendingAsync() => !CanSavePending ? Task.CompletedTask : RunAsync(async token =>
     {
         var reference = PendingReference!;
@@ -70,7 +65,7 @@ public sealed partial class AniListDetailsViewModel
     {
         await ((IMediaUserLinkReader)reader).RestoreAutomaticAsync(MediaIdentityContext.From(Source!), token); Require(token);
         SavedUserTargetId = null; RejectedIds = []; RelatedSelection = false; trustedBridge = unconfirmedPreview = false;
-        Displayed = null; Media = null; PeoplePages = []; SelectionReason = "";
+        ClearDisplay(); SelectionReason = "";
         await MatchCoreAsync(null, false, token);
         Message = "已撤销人工对应及排除决定，恢复原有自动选择规则。";
     });

@@ -79,8 +79,7 @@ public sealed partial class WindowsPlaygroundAttachments(IFilesystemIdentity ide
             byte[]? bytes = null;
             try
             {
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(Path.GetDirectoryName(path)!);
-                try
+                using (var held = IsolatedLibraryPersistence.PinDirectoryChain(Path.GetDirectoryName(path)!))
                 {
                     using var stream = IsolatedLibrarySource.OpenChecked(path);
                     if (stream.Length < 1) Reject("文件为空，没有可提取的正文或表格。");
@@ -91,7 +90,6 @@ public sealed partial class WindowsPlaygroundAttachments(IFilesystemIdentity ide
                     cancellation.ThrowIfCancellationRequested();
                     new InstallationPreflightService(identity).Revalidate(observation);
                 }
-                finally { foreach (var lease in held) lease.Dispose(); }
 
                 if (isImage)
                 {

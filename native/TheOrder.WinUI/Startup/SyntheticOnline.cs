@@ -40,6 +40,28 @@ public sealed class SyntheticOnline : HttpMessageHandler, ICredentialProvider, I
         }
         if (Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test)
         {
+            if (Environment.GetEnvironmentVariable("THE_ORDER_NATIVE_PERSONAL_FIXTURE") == "1")
+            {
+                if (uri.Host == "api.bgm.tv")
+                {
+                    if (request.Method != HttpMethod.Get) return Json(new { error = "read-only fixture" }, 405);
+                    if (uri.AbsolutePath == "/v0/me") return Json(new { id = 73, username = "fixture-bgm", nickname = "Fixture" });
+                    if (uri.AbsolutePath == "/v0/subjects/102") return Json(new { id = 102, type = 4, name = "Readback Fixture", name_cn = "个人库测试作品", nsfw = false });
+                    if (uri.AbsolutePath == "/v0/users/fixture-bgm/collections")
+                        return Json(new { total = 1, limit = 50, offset = 0, data = new[] { new { subject_id = 102, subject_type = 4, type = 2, rate = 9,
+                            tags = new[] { "合成标签" }, comment = "番组计划测试备注", @private = true, ep_status = 3, vol_status = 0,
+                            subject = new { id = 102, type = 4, name = "Readback Fixture", name_cn = "个人库测试作品" } } } });
+                }
+                if (uri.Host == "api.vndb.org")
+                {
+                    if (uri.AbsolutePath == "/kana/authinfo" && request.Method == HttpMethod.Get)
+                        return Json(new { id = "u73", username = "fixture-vndb", permissions = new[] { "listread" } });
+                    if (request.Method != HttpMethod.Post) return Json(new { error = "read-only fixture" }, 405);
+                    if (uri.AbsolutePath == "/kana/ulist" && request.Method == HttpMethod.Post)
+                        return Json(new { count = 1, more = false, results = new[] { new { id = "v103", vote = 84,
+                            vn = new { title = "Readback Fixture" }, labels = new[] { new { id = 2, label = "Finished" } }, releases = new[] { new { id = "r9", list_status = 2 } }, notes = "VNDB 测试备注" } } });
+                }
+            }
             if (uri.AbsolutePath.StartsWith("/v2/catalog/works/", StringComparison.Ordinal)
                 && SyntheticNextMoe.MergeTarget(uri.Segments[^1]) is { } target)
                 return Json(new { @object = "work", code = "ENTITY_MERGED", current_id = target }, 404);

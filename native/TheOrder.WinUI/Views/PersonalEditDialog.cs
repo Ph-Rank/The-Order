@@ -31,7 +31,8 @@ internal sealed class PersonalEditDialog : ContentDialog
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(favorite, 1); row.Children.Add(status); row.Children.Add(favorite);
-        var rating = Field("个人评分 · 0–10，可留空", "SingleEditRating", draft.Rating);
+        var rating = new RatingAspectsEditor { Draft = draft.AspectScores };
+        AutomationProperties.SetAutomationId(rating, "SingleEditRating");
         var categories = Field("分类（逗号或换行分隔）", "SingleEditCategories", draft.Categories);
         var tags = Field("个人标签（逗号或换行分隔）", "SingleEditTags", draft.Tags);
         var notes = Field("我的笔记", "SingleEditNotes", draft.Notes);
@@ -55,7 +56,7 @@ internal sealed class PersonalEditDialog : ContentDialog
             saving = true; IsPrimaryButtonEnabled = false; scroll.IsEnabled = false; failure.IsOpen = false;
             try
             {
-                draft.Name = name.Text; draft.Rating = rating.Text; draft.Favorite = favorite.OptionIndex == 1;
+                draft.Name = name.Text; draft.Favorite = favorite.OptionIndex == 1;
                 if (status.OptionIndex >= 0) draft.Status = TheOrder.Domain.GameProgress.Ordered[status.OptionIndex];
                 draft.Categories = categories.Text; draft.Tags = tags.Text; draft.Notes = notes.Text;
                 if (!draft.IsDirty) { args.Cancel = false; return; }

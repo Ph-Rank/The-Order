@@ -67,9 +67,7 @@ public sealed class BangumiWatchDataProvider(HttpClient client) : IBangumiWatchD
         // GitHub quota or outage cannot create a request storm.
         if (response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.Forbidden) throw new HttpRequestException("放送数据更新受限。");
         if ((int)response.StatusCode is < 200 or >= 300 || response.Content.Headers.ContentLength > limit) throw new HttpRequestException("放送数据暂不可用。");
-        using var input = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false); using var output = new MemoryStream(); var buffer = new byte[64 * 1024]; int read;
-        while ((read = await input.ReadAsync(buffer, cancellation).ConfigureAwait(false)) > 0)
-        { if (output.Length + read > limit) throw new InvalidDataException("放送数据超过大小限制。"); await output.WriteAsync(buffer.AsMemory(0, read), cancellation).ConfigureAwait(false); }
-        return output.ToArray();
+        return await HttpResponseLimits.ReadBodyAsync(response.Content, limit,
+            static () => new InvalidDataException("放送数据超过大小限制。"), cancellation).ConfigureAwait(false);
     }
 }

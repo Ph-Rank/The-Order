@@ -17,6 +17,36 @@ namespace TheOrder.Tests;
 public sealed class PlaygroundProviderTests
 {
     [Theory]
+    [InlineData("missing_reason")]
+    [InlineData("wrong_block")]
+    [InlineData("context_exhausted")]
+    [InlineData("open_tool")]
+    [InlineData("contradictory_tool")]
+    public async Task ClaudeOnlyAcceptsFinalAnswerBlocksAndConfirmedCompletion(string scenario)
+    {
+        const PlaygroundProviderKind kind = PlaygroundProviderKind.Claude;
+        string body = scenario switch
+        {
+            "context_exhausted" => ToolStream(kind).Replace("\"stop_reason\":\"tool_use\"", "\"stop_reason\":\"model_context_window_exceeded\""),
+            "open_tool" => ToolStream(kind).Replace("\"content_block_stop\"", "\"ping\""),
+            "contradictory_tool" => ToolStream(kind).Replace("\"stop_reason\":\"tool_use\"", "\"stop_reason\":\"end_turn\""),
+            _ => TextStream(kind, "canary")
+        };
+        if (scenario == "missing_reason") body = body.Replace("\"stop_reason\":\"end_turn\"", "\"stop_reason\":null");
+        if (scenario == "wrong_block") body = body.Replace("\"type\":\"text\",\"text\":\"\"", "\"type\":\"thinking\",\"thinking\":\"\"");
+        using var fixture = new Fixture(kind, StreamResponse(body, 1));
+        var events = await Collect(fixture.Provider, Request(kind) with { Tools = [Tool] });
+        Assert.DoesNotContain(events, e => e.Kind == PlaygroundProviderEventKind.ToolCall);
+        if (scenario == "context_exhausted")
+            Assert.Equal("model_context_window_exceeded", Assert.Single(events, e => e.Kind == PlaygroundProviderEventKind.Completed).StopReason);
+        else
+        {
+            Assert.Contains(events, e => e.Kind == PlaygroundProviderEventKind.Error);
+            Assert.DoesNotContain(events, e => e.Kind == PlaygroundProviderEventKind.Completed);
+            Assert.Equal(scenario == "missing_reason" ? "canary" : "", string.Concat(events.Where(e => e.Kind == PlaygroundProviderEventKind.Text).Select(e => e.Text)));
+        }
+    }
+    [Theory]
     [InlineData(PlaygroundProviderKind.OpenAI)]
     [InlineData(PlaygroundProviderKind.Gemini)]
     [InlineData(PlaygroundProviderKind.Claude)]

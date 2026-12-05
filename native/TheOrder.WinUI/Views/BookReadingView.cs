@@ -8,6 +8,8 @@ using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 using TheOrder.Presentation;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 internal sealed class BookReadingView : StackPanel, IDisposable
@@ -115,5 +117,4 @@ internal sealed class BookReadingView : StackPanel, IDisposable
         visibleEntries = section.IsExpanded ? entries.Children.Count : 0 };
     public void Deactivate() { model?.Deactivate(); Visibility = Visibility.Collapsed; }
     public void Dispose() { if (disposed) return; Deactivate(); disposed = true; if (model is not null) { model.PropertyChanged -= Changed; model.Dispose(); } }
-    private static TextBlock Text(double size, string text = "") => new() { FontSize = size, Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 }

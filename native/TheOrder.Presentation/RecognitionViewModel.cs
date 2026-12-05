@@ -116,10 +116,16 @@ public sealed partial class RecognitionViewModel : ObservableState, IAsyncDispos
                     + UiText.Get("\n线索：") + string.Join("；", result.Identity.Evidence.Titles.Take(12).Select(t => t.Value + "（" + SourceName(t.Source) + "）"))
                     + UiText.Get("\n来源编号：") + string.Join("、", result.Identity.References) + "\n" + string.Join("；", result.Identity.Evidence.Warnings.Select(RecognitionDisplayText.Message))
                     + (result.Identity.LocalCandidates.IsEmpty ? "" : UiText.Get("\n本地索引：") + string.Join("；", result.Identity.LocalCandidates.Take(6).Select(c => string.Join(" / ", c.Record.Names.Take(2)) + " · " + string.Join(", ", c.Record.References.Take(3)))));
-                var candidates = result.Candidates.Select(c => new RecognitionCandidateCard(c.Work.Id, c.Work.Title + " · " + c.Work.Id,
-                    UiText.Format($"排序分 {c.Confidence:0.000} · {(c.VersionNeedsConfirmation ? UiText.Get("版本信息不足，需要确认") : c.Vetoed ? UiText.Get("身份冲突") : c.HighConfidence ? UiText.Get("高置信建议") : UiText.Get("需要核对"))} · {RecognitionDisplayText.Reason(c.Reason, c.HighConfidence)}"),
+                var candidates = result.Candidates.Select(c =>
+                {
+                    var manualConflict = AutomaticRecognitionPolicy.ConflictsWithManualBinding(result.Input.Entry.CollectionBindings, c.Work);
+                    var high = c.HighConfidence && !manualConflict;
+                    var reason = manualConflict ? UiText.Get("候选与手动绑定的网站编号冲突，请核对后选择作品。") : RecognitionDisplayText.Reason(c.Reason, high);
+                    return new RecognitionCandidateCard(c.Work.Id, c.Work.Title + " · " + c.Work.Id,
+                    UiText.Format($"排序分 {c.Confidence:0.000} · {(c.VersionNeedsConfirmation ? UiText.Get("版本信息不足，需要确认") : c.Vetoed ? UiText.Get("身份冲突") : high ? UiText.Get("高置信建议") : UiText.Get("需要核对"))} · {reason}"),
                     string.Join("\n", c.Evidence.Take(6).Select(e => UiText.Format($"{SourceName(e.Source)}：{e.ObservedTitle} → {e.MatchedTitle} · 相似度 {e.Similarity:0.000}"))) + UiText.Get("\n一致来源：") + string.Join("、", c.MatchedReferences),
-                    string.Join("；", c.Conflicts.Select(RecognitionDisplayText.Message)), selected.Status == RecognitionReviewStatus.NeedsReview && !c.Vetoed)).ToArray();
+                    string.Join("；", c.Conflicts.Select(RecognitionDisplayText.Message)), selected.Status == RecognitionReviewStatus.NeedsReview && !c.Vetoed);
+                }).ToArray();
                 if (!Candidates.SequenceEqual(candidates)) Candidates = candidates;
                 if (result.Candidates.IsEmpty && selected.Status == RecognitionReviewStatus.NeedsReview && selected.Message is null)
                     SelectedMessage = UiText.Get("未获得在线候选。本地线索已保留，可重新识别或核对编号后手动关联。");
@@ -420,7 +426,16 @@ public sealed partial class RecognitionViewModel : ObservableState, IAsyncDispos
         }
     }
     private async Task Observe(Task task) { try { await task; } finally { lock (pending) pending.Remove(task); } }
-    private void Notify() { foreach (string name in new[] { nameof(Reviews), nameof(Candidates), nameof(SelectedReviewItem), nameof(SelectedCandidateItem), nameof(SelectedTitle), nameof(SelectedId), nameof(SelectedGameId), nameof(LocalFacts), nameof(SelectedMessage), nameof(RemoteFacts), nameof(RemoteCoverKey), nameof(RemoteLinks), nameof(ProgressText), nameof(Progress), nameof(HasRecognitionWork), nameof(Message), nameof(Busy), nameof(CanApply), nameof(CanConfirmSelection), nameof(CanLinkSelectedManually), nameof(SelectedCandidateHasConflict), nameof(ConfirmSelectionText), nameof(HasSelection), nameof(PersistenceError), nameof(LastDecision), nameof(LastJobState) }) Changed(name); }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] StateProperties = NotificationGroup(
+        nameof(Reviews), nameof(Candidates), nameof(SelectedReviewItem), nameof(SelectedCandidateItem),
+        nameof(SelectedTitle), nameof(SelectedId), nameof(SelectedGameId), nameof(LocalFacts),
+        nameof(SelectedMessage), nameof(RemoteFacts), nameof(RemoteCoverKey), nameof(RemoteLinks),
+        nameof(ProgressText), nameof(Progress), nameof(HasRecognitionWork), nameof(Message), nameof(Busy),
+        nameof(CanApply), nameof(CanConfirmSelection), nameof(CanLinkSelectedManually),
+        nameof(SelectedCandidateHasConflict), nameof(ConfirmSelectionText), nameof(HasSelection),
+        nameof(PersistenceError), nameof(LastDecision), nameof(LastJobState));
+
+    private void Notify() => NotifyGroup(StateProperties);
     public async ValueTask DisposeAsync()
     {
         if (disposed) return; disposed = true; lifetime.Cancel(); CancelDetails();

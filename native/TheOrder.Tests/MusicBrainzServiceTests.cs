@@ -17,7 +17,7 @@ internal sealed class MusicTestProvider : IMusicBrainzProvider
     public Task<MusicBrainzAlbum> FetchAlbumAsync(string id, CancellationToken token) { Albums++; return Load(id, token); }
     public Task<MusicBrainzSearchResult> EditionsAsync(string id, CancellationToken token) => Task.FromResult(MusicTestData.Search());
 }
-internal sealed class MusicMemoryCache : IMusicBrainzCache, IMediaIdentityDecisionOwner
+internal sealed class MusicMemoryCache : IMediaMetadataCache<MusicBrainzCacheValue>, IMediaIdentityDecisionOwner
 {
     public IMediaIdentityDecisions IdentityDecisions { get; } = new SessionMediaIdentityDecisions();
     public Dictionary<string, MusicBrainzCacheValue> Values = [];

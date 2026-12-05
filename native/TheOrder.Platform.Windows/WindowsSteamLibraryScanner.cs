@@ -38,6 +38,7 @@ public sealed class WindowsSteamLibraryScanner(IFilesystemIdentity identity, Bou
                         var game = Require(Path.Combine(common.StoredPath, folder), common);
                         var catalogMatch = titles is not null && await titles.ContainsReferenceAsync("steam:" + id, cancellation).ConfigureAwait(false);
                         var result = await scanner.ScanAsync(game.StoredPath, existing, new(MaxDepth: 3, MaxDirectories: 200, MaxEntries: 4000, MaxCandidates: 20), cancellation: cancellation).ConfigureAwait(false);
+                        cancellation.ThrowIfCancellationRequested();
                         if (result.Status == ScanStatus.Failed || result.IsPartial) warnings.Add(name + "：" + result.Message);
                         // One installed app may contain several launchable subfolders. Let the user
                         // select them independently; the app ID remains a clue, never a metadata match.
@@ -48,6 +49,7 @@ public sealed class WindowsSteamLibraryScanner(IFilesystemIdentity identity, Bou
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException) { warnings.Add(Path.GetFileName(file) + "：" + e.Message); }
                 }
+                cancellation.ThrowIfCancellationRequested();
                 guard.Revalidate(root); guard.Revalidate(apps); guard.Revalidate(common);
                 return new ScanResult(candidates.Count == 0 ? ScanStatus.NoCandidates : ScanStatus.Completed, [.. candidates.DistinctBy(c => c.Folder.Identity)], new(inspected, inspected, candidates.Count, root.StoredPath), warnings.ToImmutable(), $"Steam 扫描完成，发现 {candidates.Count} 个候选。");
             }

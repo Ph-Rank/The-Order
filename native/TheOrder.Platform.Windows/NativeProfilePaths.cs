@@ -39,7 +39,7 @@ public static class NativeProfilePaths
             catch (FileNotFoundException) { }
         }
     }
-    internal static List<IDisposable> CreateAndPinRoot(NativeProfileRequest request)
+    internal static IsolatedLibraryPersistence.DirectoryPins CreateAndPinRoot(NativeProfileRequest request)
     {
         var root = Validate(request);
         var missing = new Stack<string>(); var ancestor = new DirectoryInfo(root);
@@ -55,7 +55,7 @@ public static class NativeProfilePaths
             }
             Validate(request); return held;
         }
-        catch { foreach (var handle in held) handle.Dispose(); throw; }
+        catch { held.Dispose(); throw; }
     }
     internal static bool Overlaps(string a, string b) => Within(a, b) || Within(b, a);
     private static bool Within(string a, string b) => b.Equals(a, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
@@ -63,6 +63,63 @@ public static class NativeProfilePaths
 
 internal static class NativeProfileAccess
 {
+    // Callers own their admission queue. Recheck the lease after pinning the directory chain.
+    internal static Task<T> RunPinnedAsync<T>(NativeConfiguration configuration, SemaphoreSlim queue,
+        Func<string, T> operation, CancellationToken cancellation) =>
+        WithPinnedProfileAsync(configuration, queue, root =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return operation(root);
+        }, cancellation);
+
+    internal static Task<T> RunCacheAsync<T>(NativeConfiguration configuration, string directoryName,
+        SemaphoreSlim queue, Func<string, string, T> operation, CancellationToken cancellation) =>
+        WithPinnedProfileAsync(configuration, queue, profile =>
+        {
+            var root = Path.Combine(profile, directoryName);
+            using var held = IsolatedLibraryPersistence.PinProfileChild(root, create: true);
+            cancellation.ThrowIfCancellationRequested();
+            return operation(profile, root);
+        }, cancellation);
+
+    internal static async Task<T> WithPinnedProfileAsync<T>(NativeConfiguration configuration, SemaphoreSlim queue,
+        Func<string, T> operation, CancellationToken cancellation)
+    {
+        await queue.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var root = Validate(configuration);
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                Validate(configuration);
+                return operation(root);
+            }, cancellation).ConfigureAwait(false);
+        }
+        finally { queue.Release(); }
+    }
+    internal static async Task<T> RunUserDataAsync<T>(NativeConfiguration configuration, SemaphoreSlim queue,
+        string missingProfile, string storageError, Func<string, NativeProfileStore, Task<T>> operation,
+        CancellationToken cancellation)
+    {
+        if (configuration.Profile is not NativeProfileStore profile) throw new IOException(missingProfile);
+        await queue.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            // Once admitted, the operation controls cancellation up to the atomic replace point.
+            return await Task.Run(async () =>
+            {
+                var root = Validate(configuration);
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess();
+                return await operation(root, profile).ConfigureAwait(false);
+            }, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is NativeProfileException or DataIsolationException or System.Text.Json.JsonException or ArgumentException)
+        { throw new IOException(storageError, e); }
+        finally { queue.Release(); }
+    }
+
     public static string Validate(NativeConfiguration configuration)
     {
         if (configuration.Profile is not { } profile) return IsolatedLibrarySource.ValidateDirectory(configuration.DataDirectory);

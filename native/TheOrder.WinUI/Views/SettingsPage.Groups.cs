@@ -22,7 +22,7 @@ public sealed partial class SettingsPage
     {
         if (currentCategory is not { } previous) return false;
         currentCategory = null;
-        if (previous.Entry == SourcesCategory) CloseVndbEditor();
+        if (previous.Entry == SourcesCategory) CloseTokenEditor(VndbEditor, VndbToken);
         SettingsScroll.ChangeView(null, 0, null, true);
         previous.Panel.Visibility = Visibility.Collapsed;
         SettingsDetail.Visibility = Visibility.Collapsed;

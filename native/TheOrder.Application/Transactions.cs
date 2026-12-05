@@ -42,6 +42,7 @@ public sealed record PersonalPatch
     public Change<string> Name { get; init; }
     public Change<string> Status { get; init; }
     public Change<double?> Rating { get; init; }
+    public Change<RatingAspects?> AspectScores { get; init; }
     public Change<bool> Favorite { get; init; }
     public Change<ImmutableArray<string>> Categories { get; init; }
     public Change<ImmutableArray<string>> Tags { get; init; }
@@ -68,12 +69,11 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
     private readonly Dictionary<long, CancellationTokenRegistration> requestCancellations = [];
     private readonly Guid epoch = Guid.NewGuid();
     private Dictionary<string, Lifecycle> lifecycles = [];
-    private Dictionary<string, Guid> launchIncarnations = [];
     private long revision, request;
     private LibrarySnapshot current;
     private byte[] lastGood;
     private bool disposed;
-    private sealed record Lifecycle(Guid Generation, long Revision, long Request = 0, bool Pending = false);
+    private sealed record Lifecycle(int Index, Guid Generation, Guid LaunchIncarnation, long Revision, long Request = 0, bool Pending = false);
 
     public LibrarySnapshot Snapshot => Volatile.Read(ref current);
     private TransactionalLibrary(ILibraryCodec codec, ILibraryPersistence persistence, Func<string> now, Func<string> newId,
@@ -81,7 +81,8 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
     {
         this.codec = codec; this.persistence = persistence; this.now = now; this.newId = newId;
         current = new(document.Entries, recovery, document.Access, document.Reason); lastGood = document.WritableBytes ?? [];
-        foreach (var e in document.Entries) { lifecycles[e.Id] = new(Guid.NewGuid(), ++revision); launchIncarnations[e.Id] = Guid.NewGuid(); }
+        for (int i = 0; i < document.Entries.Length; i++)
+            lifecycles.Add(document.Entries[i].Id, new(i, Guid.NewGuid(), Guid.NewGuid(), ++revision));
     }
     public static TransactionalLibrary Open(ILibraryCodec codec, ILibraryPersistence persistence, Func<string>? clock = null, Func<string>? idFactory = null, TimeProvider? timeProvider = null)
     {
@@ -145,34 +146,44 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
             serialized = codec.Encode(validated, now());
             // Prepare every allocating/validating lifecycle calculation before durable I/O too.
             // Once the primary switches, publishing the prepared state requires only assignments.
-            var old = previous.ToDictionary(e => e.Id);
-            var nextLifecycles = new Dictionary<string, Lifecycle>(lifecycles);
-            var nextLaunchIncarnations = new Dictionary<string, Guid>(launchIncarnations);
+            var nextLifecycles = new Dictionary<string, Lifecycle>(validated.Length, StringComparer.Ordinal);
             var nextRevision = revision;
-            foreach (var id in nextLifecycles.Keys.Except(validated.Select(e => e.Id)).ToArray()) nextLifecycles.Remove(id);
-            foreach (var id in nextLaunchIncarnations.Keys.Except(validated.Select(e => e.Id)).ToArray()) nextLaunchIncarnations.Remove(id);
-            foreach (var e in validated)
-                if (renewGenerations || e.Id == forceNewGeneration || !nextLaunchIncarnations.ContainsKey(e.Id)
-                    || old.TryGetValue(e.Id, out var priorLaunch) && (!priorLaunch.Installations.Select(i => i.Id).Order().SequenceEqual(e.Installations.Select(i => i.Id).Order())
-                        || e.Installations.Any(i => priorLaunch.Installations.FirstOrDefault(p => p.Id == i.Id) is { } prior && (prior.Compatibility != i.Compatibility || prior.SteamAppId != i.SteamAppId))))
-                    nextLaunchIncarnations[e.Id] = Guid.NewGuid();
-            foreach (var e in validated)
-                if (renewGenerations || e.Id == forceNewGeneration || !old.TryGetValue(e.Id, out var before) || codec.EvidenceIdentity(before) != codec.EvidenceIdentity(e))
-                    nextLifecycles[e.Id] = new(Guid.NewGuid(), ++nextRevision);
-            var retiredRequests = lifecycles.Where(pair => !nextLifecycles.TryGetValue(pair.Key, out var next) || next.Generation != pair.Value.Generation)
+            for (int index = 0; index < validated.Length; index++)
+            {
+                var e = validated[index];
+                if (renewGenerations || e.Id == forceNewGeneration || !lifecycles.TryGetValue(e.Id, out var life))
+                {
+                    nextLifecycles.Add(e.Id, new(index, Guid.NewGuid(), Guid.NewGuid(), ++nextRevision));
+                    continue;
+                }
+                var before = previous[life.Index];
+                var launch = SameLaunchInstallations(before.Installations, e.Installations) ? life.LaunchIncarnation : Guid.NewGuid();
+                // A pending recognition may have used a Steam launch ID for retrieval or a
+                // confirmed website binding to exclude a candidate. Retire that decision on edit.
+                if (before.CollectionBindings != e.CollectionBindings
+                    || launch != life.LaunchIncarnation && !before.Installations.Select(i => i.SteamAppId)
+                        .SequenceEqual(e.Installations.Select(i => i.SteamAppId))
+                    || codec.EvidenceIdentity(before) != codec.EvidenceIdentity(e))
+                    life = new(index, Guid.NewGuid(), launch, ++nextRevision);
+                else if (life.Index != index || life.LaunchIncarnation != launch)
+                    life = life with { Index = index, LaunchIncarnation = launch };
+                nextLifecycles.Add(e.Id, life);
+            }
+            var retiredRequests = requestCancellations.Count == 0 ? [] : lifecycles.Where(pair => pair.Value.Request != 0 && (!nextLifecycles.TryGetValue(pair.Key, out var next) || next.Generation != pair.Value.Generation))
                 .Select(pair => pair.Value.Request).ToArray();
             var nextSnapshot = new LibrarySnapshot(validated, LibraryRecovery.Main);
             var releasedPending = sessionMutation ? pendingOwnedSessions.Keys.Where(id =>
             {
-                var oldIds = previous.FirstOrDefault(e => e.Id == id)?.Sessions.Select(s => s.Id).ToHashSet() ?? [];
-                return validated.FirstOrDefault(e => e.Id == id)?.Sessions.Any(s => s.Native is not null && !oldIds.Contains(s.Id)) == true;
+                if (!nextLifecycles.TryGetValue(id, out var next)) return false;
+                var oldIds = lifecycles.TryGetValue(id, out var prior) ? previous[prior.Index].Sessions.Select(s => s.Id).ToHashSet() : [];
+                return validated[next.Index].Sessions.Any(s => s.Native is not null && !oldIds.Contains(s.Id));
             }).ToArray() : [];
             precommit?.Invoke();
             if (verifyBeforeCommit is not null) await verifyBeforeCommit().ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             // No cancellation inside the durable phase. A post-replace warning is a committed result.
             var receipt = await persistence.SaveAsync(lastGood, serialized).ConfigureAwait(false);
-            lifecycles = nextLifecycles; launchIncarnations = nextLaunchIncarnations; revision = nextRevision;
+            lifecycles = nextLifecycles; revision = nextRevision;
             lastGood = serialized;
             Volatile.Write(ref current, nextSnapshot);
             foreach (var id in releasedPending) pendingOwnedSessions.Remove(id);
@@ -204,72 +215,61 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
         }, cancellation);
     }
     public Task<CommitResult<LibraryEntry>> UpdateAsync(string id, PersonalPatch p, CancellationToken cancellation = default)
-        => Mutate(games =>
-        {
-            var e = Find(games, id);
-            var changed = e with
-            {
-                Name = p.Name.IsSpecified ? p.Name.Value : e.Name, NameIsCustom = p.Name.IsSpecified ? true : e.NameIsCustom,
-                Status = p.Status.IsSpecified ? p.Status.Value : e.Status, PersonalRating = p.Rating.IsSpecified ? p.Rating.Value : e.PersonalRating,
-                Favorite = p.Favorite.IsSpecified ? p.Favorite.Value : e.Favorite, Categories = p.Categories.IsSpecified ? p.Categories.Value : e.Categories,
-                CustomTags = p.Tags.IsSpecified ? p.Tags.Value : e.CustomTags, Notes = p.Notes.IsSpecified ? p.Notes.Value : e.Notes,
-                PreferredInstallationId = p.PreferredInstallationId.IsSpecified ? p.PreferredInstallationId.Value : e.PreferredInstallationId
-            };
-            // Legacy patch normalizes these fields before returning the operation result.
-            changed = codec.Decode(codec.Encode([changed], now()))[0];
-            return (games.Replace(e, changed), changed);
-        }, cancellation);
+        => MutateEntry(id, e => ApplyPersonalPatch(e, p,
+            p.PreferredInstallationId.IsSpecified ? p.PreferredInstallationId.Value : e.PreferredInstallationId), cancellation);
+
     public Task<CommitResult<bool>> DeleteAsync(string id, CancellationToken cancellation = default)
-        => Mutate(games => (games.Remove(Find(games, id)), true), cancellation);
+        => Mutate(games => (games.RemoveAt(EntryIndex(id)), true), cancellation);
 
     public Task<CommitResult<int>> DeleteBatchAsync(ImmutableArray<string> ids, CancellationToken cancellation = default)
         => Mutate(games =>
         {
             if (ids.IsDefaultOrEmpty) throw new InvalidDataException("请选择需要移除的作品。");
             var selected = ids.ToHashSet(StringComparer.Ordinal);
-            foreach (var id in selected) _ = Find(games, id);
+            foreach (var id in selected) _ = EntryIndex(id);
             return (games.Where(e => !selected.Contains(e.Id)).ToImmutableArray(), selected.Count);
         }, cancellation);
     // Installation is an already-authorized value, never an instruction to scan/open/execute a path.
     public Task<CommitResult<LibraryEntry>> AddInstallationAsync(string id, Installation installation, RequestToken token, CancellationToken cancellation = default)
         => Mutate(games =>
         {
-            AssertToken(id, token); var e = Find(games, id);
+            AssertToken(id, token); var e = Find(id);
             var key = codec.InstallationKey(installation.Folder);
             foreach (var known in games.SelectMany(g => g.Installations).Select(i => codec.InstallationKey(i.Folder)))
                 if (key == known || key.StartsWith(known.TrimEnd('\\') + "\\", StringComparison.Ordinal) || known.StartsWith(key.TrimEnd('\\') + "\\", StringComparison.Ordinal))
                     throw new InvalidDataException(UiText.Get("安装目录重复或范围重叠。"));
             var preferred = e.Installations.Any(i => i.Id == e.PreferredInstallationId && i.Executable is not null) ? e.PreferredInstallationId : installation.Id;
             var changed = e with { Installations = e.Installations.Add(installation), PreferredInstallationId = preferred };
-            return (games.Replace(e, changed), changed);
+            return (games.SetItem(EntryIndex(id), changed), changed);
         }, cancellation);
     // Explicit Phase 2 addition: removing a record never deletes game files.
     public Task<CommitResult<LibraryEntry>> RemoveInstallationAsync(string id, string installationId, CancellationToken cancellation = default)
         => Mutate(games =>
         {
-            var e = Find(games, id); var location = e.Installations.FirstOrDefault(i => i.Id == installationId) ?? throw new InvalidDataException(UiText.Get("安装不存在。"));
+            var e = Find(id); var location = e.Installations.FirstOrDefault(i => i.Id == installationId) ?? throw new InvalidDataException(UiText.Get("安装不存在。"));
             var changed = e with { Installations = e.Installations.Remove(location), PreferredInstallationId = e.PreferredInstallationId == installationId ? null : e.PreferredInstallationId };
-            return (games.Replace(e, changed), changed);
+            return (games.SetItem(EntryIndex(id), changed), changed);
         }, cancellation);
 
     public Task<RequestToken> BeginRequestAsync(string id, CancellationToken cancellation = default)
-        => Enqueue(() =>
-        {
-            Find(current.Entries, id); var state = lifecycles[id];
-            UnregisterRequest(state.Request);
-            state = state with { Request = ++request, Revision = ++revision, Pending = true }; lifecycles[id] = state;
-            var token = new RequestToken(epoch, id, state.Generation, state.Request, state.Revision);
-            if (cancellation.CanBeCanceled)
-                requestCancellations[token.Request] = cancellation.Register(() =>
-                {
-                    lock (admission)
-                    {
-                        // Shutdown clears remaining request state after draining accepted work.
-                        if (!closing) _ = FinishRequestAsync(token);
-                    }
-                });
-            return Task.FromResult(token);
-        }, cancellation);
+        => Enqueue(() => Task.FromResult(IssueRequest(id, cancellation)), cancellation);
+
+    // Both direct requests and recognition commits issue tokens while holding the library queue.
+    private RequestToken IssueRequest(string id, CancellationToken cancellation)
+    {
+        var previous = CurrentLifecycle(id);
+        UnregisterRequest(previous.Request);
+        var state = previous with { Request = ++request, Revision = ++revision, Pending = true };
+        lifecycles[id] = state;
+        var token = new RequestToken(epoch, id, state.Generation, state.Request, state.Revision);
+        if (cancellation.CanBeCanceled)
+            requestCancellations[token.Request] = cancellation.Register(() =>
+            {
+                // Shutdown clears remaining request state after draining accepted work.
+                lock (admission) { if (!closing) _ = FinishRequestAsync(token); }
+            });
+        return token;
+    }
     public Task<bool> FinishRequestAsync(RequestToken token, CancellationToken cancellation = default)
         => Enqueue(() =>
         {
@@ -312,13 +312,18 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
         {
             if (token is not null) AssertToken(id, token);
             work = codec.NormalizeWork(work);
-            var source = Find(games, id); var target = games.FirstOrDefault(e => e.Id != id && e.Metadata?.Id == work.Id);
+            var source = Find(id); var target = games.FirstOrDefault(e => e.Id != id && e.Metadata?.Id == work.Id);
             if (target is not null && lifecycles.TryGetValue(target.Id, out var life) && (life.Pending || token is not null && life.Revision > token.Revision)) throw new StaleLibraryRequestException();
             var keep = preserveName || codec.ProtectsName(source);
             var mergedName = preserveMergedName && !keep && target?.Metadata is not null && codec.ProtectsName(target) ? target.Name : null;
             var e = source with { CoverChoice = source.CoverChoice?.WorkId == work.Id ? source.CoverChoice : null };
             if (target is not null)
             {
+                var aspects = e.RatingAspects ?? target.RatingAspects;
+                if (aspects is not null && e.PersonalRating.HasValue && target.PersonalRating.HasValue
+                    && (e.PersonalRating != target.PersonalRating
+                        || e.RatingAspects is not null && target.RatingAspects is not null && e.RatingAspects != target.RatingAspects))
+                    throw new InvalidDataException(UiText.Get("两条记录的个人评分不同。请核对两侧评分后再合并。"));
                 var sessions = e.Sessions.ToBuilder(); long duplicateSeconds = 0, duplicateCount = 0;
                 var sessionIndices = new Dictionary<string, int>(sessions.Count, StringComparer.Ordinal);
                 for (int i = 0; i < sessions.Count; i++) sessionIndices.Add(sessions[i].Id, i);
@@ -346,7 +351,8 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
                 {
                     Installations = e.Installations.AddRange(target.Installations), PreferredInstallationId = e.PreferredInstallationId ?? target.PreferredInstallationId,
                     Categories = [.. e.Categories.Concat(target.Categories).Distinct(StringComparer.Ordinal)], CustomTags = [.. e.CustomTags.Concat(target.CustomTags).Distinct(StringComparer.Ordinal)],
-                    Favorite = e.Favorite || target.Favorite, PersonalRating = e.PersonalRating ?? target.PersonalRating, Status = GameProgress.Higher(e.Status, target.Status),
+                    Favorite = e.Favorite || target.Favorite, PersonalRating = e.PersonalRating ?? target.PersonalRating,
+                    RatingAspects = aspects, Status = GameProgress.Higher(e.Status, target.Status),
                     Notes = target.Notes.Length > 0 && target.Notes != e.Notes ? string.Join("\n\n", new[] { e.Notes, target.Notes }.Where(s => s.Length > 0)) : e.Notes,
                     Sessions = sessions.ToImmutable(), TotalPlaySeconds = e.TotalPlaySeconds + target.TotalPlaySeconds - duplicateSeconds, PlayCount = e.PlayCount + target.PlayCount - duplicateCount,
                     ManualPlaytime = MetadataMixing.MergeLedger(e.ManualPlaytime, target.ManualPlaytime),
@@ -369,7 +375,39 @@ public sealed partial class TransactionalLibrary : IDisposable, IAsyncDisposable
             return (games.Replace(source, e), e);
         }, cancellation, id, verifyBeforeCommit: verifyBeforeCommit);
     }
-    private static LibraryEntry Find(ImmutableArray<LibraryEntry> entries, string id) => entries.FirstOrDefault(e => e.Id == id) ?? throw new InvalidDataException(UiText.Get("游戏不存在。"));
+    private static bool SameLaunchInstallations(ImmutableArray<Installation> previous, ImmutableArray<Installation> current)
+    {
+        if (previous.Length != current.Length) return false;
+        if (previous.IsEmpty) return true;
+        static bool SameOptions(Installation a, Installation b) => a.Compatibility == b.Compatibility && a.SteamAppId == b.SteamAppId;
+        if (previous.Length == 1) return previous[0].Id == current[0].Id && SameOptions(previous[0], current[0]);
+        // Canonical libraries have unique installation IDs. Preserve the original first-match
+        // and sort semantics for reordered entries or a codec that supplies duplicates.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        bool sameOptionsInOrder = true;
+        for (int index = 0; index < previous.Length; index++)
+        {
+            var before = previous[index];
+            var after = current[index];
+            if (before.Id != after.Id || !seen.Add(before.Id))
+                return previous.Select(i => i.Id).Order().SequenceEqual(current.Select(i => i.Id).Order())
+                    && current.All(i => previous.FirstOrDefault(p => p.Id == i.Id) is not { } prior || SameOptions(prior, i));
+            sameOptionsInOrder &= SameOptions(before, after);
+        }
+        return sameOptionsInOrder;
+    }
+    // Called on the transaction queue. Indices and both identities belong to the same committed snapshot.
+    private int EntryIndex(string id) => CurrentLifecycle(id).Index;
+    private Lifecycle CurrentLifecycle(string id) => id is not null && lifecycles.TryGetValue(id, out var life)
+        ? life : throw new InvalidDataException(UiText.Get("游戏不存在。"));
+    private LibraryEntry Find(string id) => current.Entries[EntryIndex(id)];
+    private Task<CommitResult<LibraryEntry>> MutateEntry(string id, Func<LibraryEntry, LibraryEntry> edit,
+        CancellationToken cancellation, Action? precommit = null) => Mutate(games =>
+    {
+        int index = EntryIndex(id);
+        var changed = edit(games[index]);
+        return (games.SetItem(index, changed), changed);
+    }, cancellation, precommit: precommit);
     public void Dispose()
     {
         lock (admission)

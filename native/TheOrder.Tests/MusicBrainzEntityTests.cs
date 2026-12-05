@@ -207,6 +207,20 @@ public sealed class MusicBrainzEntityTests
         using var model = new MusicBrainzEntityViewModel(new Reader((_, _, _) => throw new MusicBrainzException(MusicBrainzFailure.Unavailable, "unavailable")));
         model.Restore(Result()); await model.RefreshAsync(); Assert.Null(model.Detail); Assert.Equal(MusicBrainzEntityState.Failed, model.State);
     }
+    [Fact] public async Task ExternalCancellationWinsOverLateTransportFailure()
+    {
+        var pending = new TaskCompletionSource<MusicBrainzEntityResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        using var model = new MusicBrainzEntityViewModel(new Reader((_, _, _) => pending.Task));
+        model.Restore(Result());
+        var task = model.RefreshAsync(cancellation.Token);
+        cancellation.Cancel();
+        pending.SetException(new IOException("late transport failure"));
+        await task;
+        Assert.Equal(MusicBrainzEntityState.Cancelled, model.State);
+        Assert.True(model.CanLoad);
+        Assert.Equal(WorkRef, model.Detail!.Reference);
+    }
     [Fact] public async Task ExternalCancellationCannotLeaveModelLoadingWhenReaderIgnoresToken()
     {
         var pending = new TaskCompletionSource<MusicBrainzEntityResult>(); using var cancellation = new CancellationTokenSource();

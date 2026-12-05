@@ -10,7 +10,7 @@ public sealed partial class TransactionalLibrary
 {
     public Task<LibraryExtrasDetails> ExtrasAsync(string id, CancellationToken cancellation = default) => Enqueue(() =>
     {
-        var e = Find(current.Entries, id); return Task.FromResult(new LibraryExtrasDetails(e, new(epoch, id, lifecycles[id].Generation, e)));
+        var e = Find(id); return Task.FromResult(new LibraryExtrasDetails(e, new(epoch, id, lifecycles[id].Generation, e)));
     }, cancellation);
     private void AssertExtras(LibraryExtrasToken token, LibraryEntry e)
     {
@@ -21,9 +21,9 @@ public sealed partial class TransactionalLibrary
     private static bool SameExtraMetadata<T>(T left, T right) => EqualityComparer<T>.Default.Equals(left, right)
         || System.Text.Json.JsonSerializer.Serialize(left) == System.Text.Json.JsonSerializer.Serialize(right);
     public Task<CommitResult<LibraryEntry>> AddManualTimeAsync(LibraryExtrasToken token, DateOnly date, long seconds, string note, TimeZoneInfo zone,
-        bool replaceDay = false, CancellationToken cancellation = default) => Mutate(games =>
+        bool replaceDay = false, CancellationToken cancellation = default) => MutateEntry(token.GameId, e =>
     {
-        var e = Find(games, token.GameId); AssertExtras(token, e);
+        AssertExtras(token, e);
         if (e.Sessions.Any(s => s.Native is { IsTerminal: false })) throw new SessionConflictException("请先结束或恢复本作品的计时，再修正时长。");
         if (replaceDay && e.TotalPlaySeconds != token.Original.TotalPlaySeconds) throw new StaleLibraryRequestException();
         var existing = PlaytimeStatistics.Build([e], zone).Days.Where(x => x.Date == date).Sum(x => x.Seconds);
@@ -31,31 +31,31 @@ public sealed partial class TransactionalLibrary
         if (Math.Abs((decimal)delta) > 366L * 86400 || existing + delta < 0 || delta == 0 || date.Year < 1900 || date > DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime))
             throw new InvalidDataException("日期或修正时长无效；当天与累计时长不能为负数，也不能补记未来日期。");
         var changed = e with { ManualPlaytime = e.ManualPlaytime.Add(new(newId(), date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), delta, note, now())) };
-        LibraryExtras.Validate(changed); return (games.Replace(e, changed), changed);
+        LibraryExtras.Validate(changed); return changed;
     }, cancellation);
-    public Task<CommitResult<LibraryEntry>> UndoManualTimeAsync(LibraryExtrasToken token, string recordId, CancellationToken cancellation = default) => Mutate(games =>
+    public Task<CommitResult<LibraryEntry>> UndoManualTimeAsync(LibraryExtrasToken token, string recordId, CancellationToken cancellation = default) => MutateEntry(token.GameId, e =>
     {
-        var e = Find(games, token.GameId); AssertExtras(token, e);
+        AssertExtras(token, e);
         if (e.Sessions.Any(s => s.Native is { IsTerminal: false })) throw new SessionConflictException("请先结束或恢复本作品的计时。");
         var record = e.ManualPlaytime.FirstOrDefault(x => x.Id == recordId && !x.Undone) ?? throw new InvalidDataException("这条修正已撤回或不存在。");
         var changed = e with { ManualPlaytime = e.ManualPlaytime.Replace(record, record with { Undone = true }) };
         if (PlaytimeStatistics.Build([changed], TimeZoneInfo.Local).Days.Any(x => x.Seconds < 0)) throw new InvalidDataException("后续修正依赖这条记录，请先撤回后续修正。");
-        LibraryExtras.Validate(changed); return (games.Replace(e, changed), changed);
+        LibraryExtras.Validate(changed); return changed;
     }, cancellation);
-    public Task<CommitResult<LibraryEntry>> SaveGuideAsync(LibraryExtrasToken token, string? path, CancellationToken cancellation = default, string? remove = null) => Mutate(games =>
+    public Task<CommitResult<LibraryEntry>> SaveGuideAsync(LibraryExtrasToken token, string? path, CancellationToken cancellation = default, string? remove = null) => MutateEntry(token.GameId, e =>
     {
-        var e = Find(games, token.GameId); AssertExtras(token, e); LibraryExtras.Path(path);
+        AssertExtras(token, e); LibraryExtras.Path(path);
         if (path is not null && !LocalDocuments.Extensions.Contains(Path.GetExtension(path).ToLowerInvariant())) throw new InvalidDataException("请选择攻略文档。");
         var changed = e with { GuidePaths = remove is not null ? e.GuidePaths.Remove(remove) : path is null ? [] : [.. e.GuidePaths.Append(path).Distinct(StringComparer.OrdinalIgnoreCase)] };
-        LibraryExtras.Validate(changed); return (games.Replace(e, changed), changed);
+        LibraryExtras.Validate(changed); return changed;
     }, cancellation);
-    public Task<CommitResult<LibraryEntry>> ReplaceGuideAsync(LibraryExtrasToken token, string oldPath, string newPath, CancellationToken cancellation = default) => Mutate(games =>
+    public Task<CommitResult<LibraryEntry>> ReplaceGuideAsync(LibraryExtrasToken token, string oldPath, string newPath, CancellationToken cancellation = default) => MutateEntry(token.GameId, entry =>
     {
-        var entry = Find(games, token.GameId); AssertExtras(token, entry);
+        AssertExtras(token, entry);
         if (!entry.GuidePaths.Contains(oldPath)) throw new StaleLibraryRequestException();
         LibraryExtras.Path(newPath); if (!LocalDocuments.Extensions.Contains(Path.GetExtension(newPath).ToLowerInvariant())) throw new InvalidDataException("请选择攻略文档。");
         var changed = entry with { GuidePaths = [.. entry.GuidePaths.Select(path => path == oldPath ? newPath : path).Distinct(StringComparer.OrdinalIgnoreCase)] };
-        LibraryExtras.Validate(changed); return (games.Replace(entry, changed), changed);
+        LibraryExtras.Validate(changed); return changed;
     }, cancellation);
 }
 public static class LocalDocuments

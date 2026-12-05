@@ -128,7 +128,7 @@ public sealed partial class MusicBrainzProvider(HttpClient http, MusicBrainzRate
             }
             if (response.StatusCode == HttpStatusCode.NotFound) throw new MusicBrainzException(MusicBrainzFailure.Unavailable, "MusicBrainz 未提供此条目的音乐资料。");
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/json") throw Invalid();
-            var bytes = await ReadBytes(response.Content, token).ConfigureAwait(false);
+            var bytes = await HttpResponseLimits.ReadBodyAsync(response.Content, MaximumResponseBytes, TooLarge, token).ConfigureAwait(false);
             return JsonDocument.Parse(bytes, new() { MaxDepth = 64 });
         }
     }
@@ -136,18 +136,6 @@ public sealed partial class MusicBrainzProvider(HttpClient http, MusicBrainzRate
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.UserAgent.ParseAdd(UserAgent); request.Headers.Accept.ParseAdd("application/json"); return request;
-    }
-    private static async Task<byte[]> ReadBytes(HttpContent content, CancellationToken token)
-    {
-        if (content.Headers.ContentLength > MaximumResponseBytes) throw TooLarge();
-        using var output = new MemoryStream(); await using var input = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        var buffer = new byte[32768];
-        while (true)
-        {
-            var count = await input.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, MaximumResponseBytes + 1 - (int)output.Length)), token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested(); if (count == 0) return output.ToArray();
-            if (output.Length + count > MaximumResponseBytes) throw TooLarge(); output.Write(buffer, 0, count);
-        }
     }
     private static MusicBrainzException Invalid() => new(MusicBrainzFailure.InvalidResponse, "MusicBrainz 返回的音乐身份或资料格式无效。");
     private static MusicBrainzException TooLarge() => new(MusicBrainzFailure.ResponseTooLarge, "音乐资料超过大小限制，未加载。可在原站查看。");

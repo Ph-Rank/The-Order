@@ -9,7 +9,7 @@ public static class RecognitionFingerprint
 {
     public const string LegacyVersion = "electron-review-identity-v1";
     public const string EvidenceVersion = "native-local-evidence-v3";
-    private static readonly JsonSerializerOptions Options = new() { Converters = { new LegacyLibraryCodec.Utf16Writer() } };
+    private static readonly JsonSerializerOptions Options = new() { Converters = { LegacyJson.Utf16 } };
     public static string SerializeIdentity(LibraryEntry entry) => JsonSerializer.Serialize(new object?[] {
         entry.Name, entry.NameIsCustom, entry.Metadata?.Id, entry.PreferredInstallationId,
         entry.Installations.Select(i => new object?[] { i.Id, i.Folder, i.Executable }).ToArray()

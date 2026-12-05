@@ -19,9 +19,9 @@ internal static class Composition
         var configuration = new ConfigurationBuilder().AddEnvironmentVariables("THE_ORDER_NATIVE_").Build();
         var services = new ServiceCollection();
         services.AddSingleton(languages);
-        services.AddSingleton<ILanguagePreferencesStore>(_ => languageStore);
+        services.AddSingleton<IPreferenceStore<LanguagePreference>>(_ => languageStore);
         services.AddSingleton(contentLanguages);
-        services.AddSingleton<IContentLanguagePreferencesStore>(_ => contentStore);
+        services.AddSingleton<IPreferenceStore<ContentLanguagePreference>>(_ => contentStore);
         var lifecycleLog = Program.Profile is { } profile ? new NativeLifecycleLog(profile) : null;
         services.AddLogging(builder =>
         {
@@ -51,7 +51,7 @@ internal static class Composition
         services.AddSingleton<IAppUpdateInstaller, WindowsUpdateInstaller>();
         services.AddSingleton(p => new AppUpdateViewModel(p.GetRequiredService<IAppUpdateFeed>(), p.GetRequiredService<IAppUpdatePackages>(),
             p.GetRequiredService<IAppUpdateInstaller>(), AppReleaseIdentity.Version, new UpdateChannelPreferencesStore(nativeConfiguration)));
-        services.AddSingleton<IMaterialPreferencesStore, MaterialPreferencesStore>();
+        services.AddSingleton<IPreferenceStore<MaterialPreference>, MaterialPreferencesStore>();
         services.AddSingleton<ILibraryCodec, NativeLibraryCodec>();
         services.AddSingleton<ITransactionalLibraryFactory, IsolatedLibraryFactory>();
         services.AddSingleton<OfflineLibraryClient>();
@@ -67,7 +67,7 @@ internal static class Composition
         services.AddSingleton<LaunchPolicy>();
         services.AddSingleton<IGlobalLaunchDefaultsStore, GlobalLaunchDefaultsStore>();
         services.AddSingleton<GlobalLaunchSettings>();
-        services.AddSingleton<ILaunchLibrary, OfflineLaunchLibrary>();
+        services.AddSingleton<ILaunchLibrary>(p => p.GetRequiredService<OfflineLibraryClient>());
         services.AddSingleton<ILaunchPositionStore, IsolatedLaunchPositionStore>();
         services.AddSingleton<IGameProcessPlatform, WindowsGameProcesses>();
         services.AddSingleton<IGuideFlowLayout,GuideDagreLayout>();
@@ -96,7 +96,6 @@ internal static class Composition
         services.AddSingleton<WindowsLibrarySourcesWatcher>();
         services.AddSingleton<WindowsLocalResources>();
         services.AddSingleton<LibraryExtrasClient>();
-        services.AddSingleton<IDirectMetadataSource>(p => new DirectMetadataSources(p.GetRequiredService<PublicArtworkNetwork>().Client, p.GetRequiredService<BangumiAccessContext>()));
         services.AddSingleton<MetadataSourceClient>();
         services.AddSingleton<LaunchFileDiscovery>();
         services.AddSingleton<IRasterCodec, WindowsRasterCodec>();
@@ -132,16 +131,20 @@ internal static class Composition
         services.AddSingleton<PublicArtworkNetwork>();
         services.AddSingleton<BangumiAccessContext>();
         services.AddSingleton<IBangumiCredentialStore, WindowsBangumiCredentialStore>();
-        services.AddSingleton<IBangumiAccountProvider>(p => new BangumiAccountProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
+        HttpClient PersonalLibraryHttp(IServiceProvider p) => fixturePersonal ? p.GetRequiredService<SyntheticOnline>().Client : p.GetRequiredService<PublicArtworkNetwork>().Client;
+        services.AddSingleton<IDirectMetadataSource>(p => new DirectMetadataSources(PersonalLibraryHttp(p), p.GetRequiredService<BangumiAccessContext>()));
+        services.AddSingleton<IBangumiAccountProvider>(p => new BangumiAccountProvider(PersonalLibraryHttp(p)));
         services.AddSingleton<IBangumiOAuthBrowser, WindowsBangumiOAuthBrowser>();
         services.AddSingleton<IBangumiOAuth>(p => new BangumiOAuthProvider(p.GetRequiredService<PublicArtworkNetwork>().Client,
             p.GetRequiredService<IBangumiOAuthBrowser>(), BangumiOAuthDefaults.Service));
         services.AddSingleton<BangumiAuthorization>();
         services.AddSingleton<BangumiSettingsViewModel>();
         services.AddSingleton<IBangumiCollectionWriter>(p => new BangumiCollectionWriter(
-            p.GetRequiredService<PublicArtworkNetwork>().Client, p.GetRequiredService<BangumiAccessContext>()));
+            PersonalLibraryHttp(p), p.GetRequiredService<BangumiAccessContext>()));
         services.AddSingleton<IVndbCredentialStore, WindowsVndbCredentialStore>();
-        services.AddSingleton<IVndbAccountProvider>(p => new VndbAccountProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
+        services.AddSingleton<IVndbAccountProvider>(p => new VndbAccountProvider(PersonalLibraryHttp(p)));
+        services.AddSingleton<ISiteLibraryReader>(p => new SiteLibraryReader(PersonalLibraryHttp(p)));
+        services.AddSingleton<SiteLibraryReadback>();
         services.AddSingleton<VndbAuthorization>();
         services.AddSingleton<VndbSettingsViewModel>();
         services.AddSingleton(p => new BangumiRelationsProvider(p.GetRequiredService<PublicArtworkNetwork>().Client, access: p.GetRequiredService<BangumiAccessContext>()));
@@ -157,7 +160,7 @@ internal static class Composition
         // MusicBrainz is the sole remote outlet source. Historical personal
         // iTunes links remain local user data; no catalog lookup is registered.
         services.AddSingleton<IMusicBrainzEntityReader>(p => (IMusicBrainzEntityReader)p.GetRequiredService<IMusicBrainzProvider>());
-        services.AddSingleton<IMusicBrainzCache, IsolatedMusicBrainzCache>();
+        services.AddSingleton<IMediaMetadataCache<MusicBrainzCacheValue>, IsolatedMusicBrainzCache>();
         services.AddSingleton<IMediaIdentityDecisions, IsolatedMediaIdentityDecisions>();
         services.AddSingleton<IGameVideoProvider>(p => new IgdbGameVideoProvider(p.GetRequiredService<PublicArtworkNetwork>().Client,
             IgdbServiceEndpoint.Resolve(Program.Profile?.Manifest.ProfileKind, configuration["IGDB_SERVICE_URL"]),
@@ -166,17 +169,16 @@ internal static class Composition
         services.AddSingleton<GameVideoReader>();
         services.AddSingleton<IMusicBrainzReader, MusicBrainzService>();
         services.AddSingleton<IAniListProvider>(p => new AniListProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
-        services.AddSingleton<IAniListCache, IsolatedAniListCache>();
+        services.AddSingleton<IMediaMetadataCache<AniListCacheValue>, IsolatedAniListCache>();
         services.AddSingleton<IBookOutletSupplementProvider>(p => new MangaDexBookLinksProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
         services.AddSingleton<IAniListReader, AniListService>();
         services.AddSingleton<IsolatedBookBibliographyStore>();
-        services.AddSingleton<IBookBibliographyCache>(p => p.GetRequiredService<IsolatedBookBibliographyStore>());
+        services.AddSingleton<IMediaMetadataCache<BookCacheValue>>(p => p.GetRequiredService<IsolatedBookBibliographyStore>());
         services.AddSingleton<IBookPublicationBindings>(p => p.GetRequiredService<IsolatedBookBibliographyStore>());
         services.AddSingleton<IBookBibliographyProvider>(p => new NdlBibliographyProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
         services.AddSingleton<IBookBibliographyReader, BookBibliographyService>();
         services.AddSingleton<IBangumiBookRelationsProvider>(p => p.GetRequiredService<BangumiRelationsProvider>());
         services.AddSingleton<IBangumiBookRelationsReader>(p => new BangumiBookRelationsService(p.GetRequiredService<IBangumiBookRelationsProvider>(), p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IWatchLinkPreferencesStore, WatchLinkPreferencesStore>();
         services.AddSingleton<IBangumiWatchDataProvider>(p => new BangumiWatchDataProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
         services.AddSingleton<IBangumiWatchSnapshotStore, IsolatedWatchDataSnapshotStore>();
         services.AddSingleton<IBangumiWatchLinksReader, BangumiWatchDataService>();
@@ -198,13 +200,13 @@ internal static class Composition
         services.AddSingleton<DiscoveryFeedViewModel>();
         services.AddSingleton<CatalogBrowsePolicy>();
         services.AddSingleton<CatalogBrowseClient>();
-        services.AddSingleton<ICatalogBrowsePreferencesStore, CatalogBrowsePreferencesStore>();
+        services.AddSingleton<IPreferenceStore<CatalogBrowsePreference>, CatalogBrowsePreferencesStore>();
         services.AddSingleton<CatalogBrowseSettings>();
         services.AddSingleton<OnlineCoverSelectionClient>();
         services.AddSingleton<IRecognitionCatalog>(p => p.GetRequiredService<NextMoeCatalog>());
         services.AddSingleton(p => p.GetRequiredService<NextMoeAuthentication>().AuthContext);
         services.AddSingleton<IPersonalSyncStore, WindowsPersonalSyncStore>();
-        services.AddSingleton<IPersonalSyncLibrary, PersonalSyncLibrary>();
+        services.AddSingleton<IPersonalSyncLibrary>(p => p.GetRequiredService<OfflineLibraryClient>());
         services.AddSingleton<INextMoePersonalApi>(p => {
             INextMoePersonalApi api = fixturePersonal ? p.GetRequiredService<SyntheticNextMoe>() : new NextMoePersonalApi(p.GetRequiredService<CatalogNetwork>().Client,
                 p.GetRequiredService<INextMoeAccess>(), p.GetRequiredService<NextMoeRateCoordinator>());

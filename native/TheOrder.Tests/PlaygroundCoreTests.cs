@@ -8,8 +8,179 @@ using Xunit;
 
 namespace TheOrder.Tests;
 
-public sealed partial class PlaygroundCoreTests
+public sealed partial class PlaygroundCoreTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact]
+    public async Task LongDiscussionReservesInstructionsAndToolsWithoutChangingStoredHistory()
+    {
+        await using var r = new Rig();
+        var id = await r.Ready(new(Library: true));
+        r.Provider.Reply = _ => Answer(new string('a', 900));
+        for (int i = 0; i < 12; i++)
+            await r.Service.SendAsync(id, $"{i:D2}" + new string('u', 798));
+        var original = r.Service.Snapshot.Messages.Select(m => (m.Id, m.Text)).ToArray();
+        await r.Service.ConfigureAsync(r.Service.Snapshot.Settings with { MaximumContextCharacters = 8000 });
+        r.Provider.Requests.Clear();
+        await r.Service.SendAsync(id, "current question");
+        output.WriteLine($"Historical characters: {original.Sum(x => x.Text.Length)}, provider requests: {r.Provider.Requests.Count}");
+        var request = Assert.Single(r.Provider.Requests);
+        long controls = request.Instructions.Length + request.Tools.Sum(t => t.Name.Length + t.Description.Length + t.ParametersJson.Length);
+        long text = request.Messages.Sum(m => m.Text.Length);
+        output.WriteLine($"Control characters: {controls}, message characters: {text}, admitted messages: {request.Messages.Length}");
+        Assert.InRange(controls + text, 7000, 8000);
+        Assert.Equal("current question", request.Messages[^1].Text);
+        Assert.Contains(request.Messages, m => m.Text.StartsWith("11u", StringComparison.Ordinal));
+        Assert.DoesNotContain(request.Messages, m => m.Text.StartsWith("00u", StringComparison.Ordinal));
+        Assert.Equal(original, r.Service.Snapshot.Messages.Take(original.Length).Select(m => (m.Id, m.Text)));
+        Assert.Equal(PlaygroundMessageStatus.Complete, Last(r).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAuthorizedWorkDetailReturnsUserRatingBreakdownAndOrganization(bool hasAspects)
+    {
+        await using var r = new Rig();
+        var aspects = hasAspects ? new RatingAspects(9, 8, 7, 6, 5, 4, 3, 1) : null;
+        var entry = Entry() with { RatingAspects = aspects, PersonalRating = aspects?.Average ?? 0, Favorite = true,
+            CustomTags = ["tag-fixture"], Categories = ["category-fixture"] };
+        r.Library = new([entry], LibraryRecovery.Main);
+        var id = await r.Ready(new(Library: true));
+        r.Provider.Reply = request => ToolAnswer(request, "get_work", new { work_key = PlaygroundService.WorkKeyFor(entry) }, "OK");
+        await r.Service.SendAsync(id, "读取这部作品的个人资料。");
+        using var json = JsonDocument.Parse(Assert.Single(r.Provider.Requests.Last().ToolResults).Text);
+        var data = json.RootElement.GetProperty("data");
+        var personal = data.GetProperty("personal");
+        Assert.True(personal.GetProperty("favorite").GetBoolean());
+        Assert.Equal("tag-fixture", personal.GetProperty("custom_tags")[0].GetString());
+        Assert.Equal("category-fixture", personal.GetProperty("categories")[0].GetString());
+        var dimensions = personal.GetProperty("rating_aspects");
+        if (hasAspects)
+        {
+            Assert.Equal(8, dimensions.EnumerateObject().Count());
+            Assert.Equal(1, dimensions.GetProperty("replay_value").GetInt32());
+        }
+        else Assert.Equal(JsonValueKind.Null, dimensions.ValueKind);
+        Assert.DoesNotContain("Synthetic-Private-Game", personal.GetRawText());
+        await r.Service.ConfigureAsync(r.Service.Snapshot.Settings with { Permissions = new() });
+        r.Provider.Requests.Clear();
+        await r.Service.SendAsync(id, "再读一次。");
+        Assert.DoesNotContain("tag-fixture", Wire(r.Provider));
+        Assert.DoesNotContain(r.Provider.Requests.SelectMany(q => q.Tools), t => t.Name == "get_work");
+    }
+
+    [Theory]
+    [InlineData("play_history")]
+    [InlineData("search_library")]
+    [InlineData("rank_playtime")]
+    public async Task RevokingLibraryAccessExcludesUncitedAnswersEvenForAnEmptyLookup(string tool)
+    {
+        await using var r = new Rig();
+        var id = await r.Ready(new(Library: true));
+        object args = tool switch
+        {
+            "play_history" => new { from = "2026-10-28T00:00:00Z", to = "2026-10-30T00:00:00Z" },
+            "rank_playtime" => new { offset = 10 },
+            _ => new { query = "not-present" }
+        };
+        r.Provider.Reply = request => ToolAnswer(request, tool, args, "PRIVATE-LOOKUP-ANSWER");
+        await r.Service.SendAsync(id, "检查本轮资料。");
+        string payload = Assert.Single(r.Provider.Requests[^1].ToolResults).Text;
+        Assert.Contains(tool == "play_history" ? "3600" : "\"empty\"", payload);
+        Assert.Equal("PRIVATE-LOOKUP-ANSWER", Last(r).Text);
+        r.Provider.Reply = _ => Answer("PRIVATE-FOLLOWUP");
+        await r.Service.SendAsync(id, "继续。");
+        Assert.Contains(r.Provider.Requests[^1].Messages, m => m.Text == "PRIVATE-LOOKUP-ANSWER");
+        await r.Service.ConfigureAsync(r.Service.Snapshot.Settings with { Permissions = new() });
+        r.Provider.Reply = _ => Answer("fresh answer");
+        r.Provider.Requests.Clear();
+        await r.Service.SendAsync(id, "新问题。");
+        Assert.DoesNotContain("PRIVATE-", Wire(r.Provider));
+        Assert.Contains(r.Service.Snapshot.Messages, m => m.Text == "PRIVATE-LOOKUP-ANSWER");
+        // Existing disks may have only the host activity for a lookup with no per-work citations.
+        var saved = r.Store.Value!;
+        r.Store.Value = saved with { Messages = saved.Messages.Select(m => m with
+            { Sources = m.Sources.RemoveAll(s => s.Kind == PlaygroundSourceKind.LocalRecord && s.WorkKey is null) }).ToImmutableArray() };
+        await using var reopened = new PlaygroundService(r.Store, r.Credentials, [r.Provider], () => r.Library);
+        await reopened.InitializeAsync();
+        r.Provider.Requests.Clear();
+        await reopened.SendAsync(id, "重新打开会话。");
+        Assert.DoesNotContain("PRIVATE-", Wire(r.Provider));
+    }
+
+    [Fact]
+    public async Task HistorySelectionKeepsTheQuestionWithItsReplyAtTheBudgetBoundary()
+    {
+        await using var r = new Rig();
+        var id = await r.Ready(new(Library: true));
+        r.Provider.Reply = _ => Answer("orphan from an older question");
+        await r.Service.SendAsync(id, new string('x', 1400));
+        r.Provider.Reply = _ => Answer(new string('b', 200));
+        await r.Service.SendAsync(id, new string('q', 400));
+        var previous = r.Provider.Requests[^1];
+        int controls = previous.Instructions.Length + previous.Tools.Sum(t => t.Name.Length + t.Description.Length + t.ParametersJson.Length);
+        await r.Service.ConfigureAsync(r.Service.Snapshot.Settings with { MaximumContextCharacters = controls + 700 });
+        await r.Service.SendAsync(id, "continue");
+        var messages = r.Provider.Requests[^1].Messages;
+        Assert.Equal(new[] { new string('q', 400), new string('b', 200), "continue" }, messages.Select(m => m.Text));
+        Assert.Contains(r.Service.Snapshot.Messages, m => m.Text == "orphan from an older question");
+    }
+
+    [Fact]
+    public async Task ModelContextExhaustionKeepsThePartialAnswerWithoutRunningToolsOrResending()
+    {
+        await using var r = new Rig();
+        var id = await r.Ready();
+        r.Provider.Reply = _ => [new(PlaygroundProviderEventKind.Text) { Text = "可见的部分" },
+            new(PlaygroundProviderEventKind.Completed) { StopReason = "model_context_window_exceeded" }];
+        await r.Service.SendAsync(id, "继续讨论。");
+        Assert.Single(r.Provider.Requests);
+        Assert.Equal(PlaygroundMessageStatus.Interrupted, Last(r).Status);
+        Assert.Equal("可见的部分", r.Store.Value!.Messages[^1].Text);
+        r.Provider.Reply = _ => Answer("手动重试完成");
+        await r.Service.RetryAsync(id);
+        Assert.Equal(2, r.Provider.Requests.Count);
+        Assert.Single(r.Service.Snapshot.Messages, m => m.Role == "user");
+        Assert.DoesNotContain(r.Provider.Requests[^1].Messages, m => m.Text == "可见的部分");
+    }
+
+    [Theory]
+    [InlineData(false, false, 2)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public async Task LongDraftCheckpointsAreBoundedAndExcludeTemporaryAndSearchCapableTurns(bool temporary, bool search, int saves)
+    {
+        await using var r = new Rig();
+        var id = await r.Ready(temporary: temporary);
+        if (search) await r.Service.UpdateConversationAsync(id, ControlsOptions(r, id) with { Search = PlaygroundSearchMode.Smart });
+        r.Provider.Reply = _ => Enumerable.Repeat(new PlaygroundProviderEvent(PlaygroundProviderEventKind.Text) { Text = new string('w', 1024) }, 24)
+            .Append(new(PlaygroundProviderEventKind.Completed) { StopReason = "end_turn" });
+        await r.Service.SendAsync(id, search ? "请核实《魔女的夜宴》的访谈。" : "讨论。");
+        Assert.Equal(search, r.Provider.Requests.Single().Tools.Any(t => t.Name == "public_search"));
+        var drafts = r.Store.Writes.SelectMany(s => s.Messages).Where(m => m.Status == PlaygroundMessageStatus.Generating && m.Text.Length > 0).ToArray();
+        Assert.Equal(saves, drafts.Length);
+        if (saves != 0) Assert.Equal(new[] { 8192, 16384 }, drafts.Select(m => m.Text.Length));
+        Assert.Equal(24576, Last(r).Text.Length);
+    }
+
+    [Fact]
+    public async Task LibraryQueryIntersectsPersonalFiltersAndKeepsUnrelatedWorksOffTheWire()
+    {
+        await using var r = new Rig();
+        var selected = Entry() with { Favorite = true, Categories = ["Music"], CustomTags = ["winter"] };
+        var other = selected with { Id = "other", Favorite = false, Name = "UNRELATED-TITLE" };
+        r.Library = new([other, selected], LibraryRecovery.Main);
+        var id = await r.Ready(new(Library: true));
+        r.Provider.Reply = request => ToolAnswer(request, "search_library", new { category = "music", tag = "WINTER", favorite = true }, "OK");
+        await r.Service.SendAsync(id, "查找符合条件的作品。");
+        string found = Assert.Single(r.Provider.Requests[^1].ToolResults).Text;
+        Assert.Contains(selected.Name, found);
+        Assert.DoesNotContain(other.Name, found);
+        Assert.DoesNotContain("rating_aspects", found);
+        r.Provider.Reply = request => ToolAnswer(request, "search_library", new { limit = 4 }, "OK");
+        await r.Service.SendAsync(id, "再查。");
+        Assert.Contains("invalid_arguments", Assert.Single(r.Provider.Requests[^1].ToolResults).Text);
+    }
     private sealed class Store : IPlaygroundStore
     {
         public PlaygroundIdentity Identity { get; } = new(Guid.NewGuid(), Guid.NewGuid());

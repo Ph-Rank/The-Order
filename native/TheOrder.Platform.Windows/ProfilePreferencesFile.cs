@@ -6,11 +6,12 @@ namespace TheOrder.Platform.Windows;
 
 // Optional settings borrow the profile lease. This queue owns only one settings file.
 internal sealed class ProfilePreferencesFile(NativeConfiguration configuration, string fileName, Type owner,
-    string profileRequiredMessage, Func<PersistenceStage, Task>? probe) : IAsyncDisposable
+    string profileRequiredMessage, Func<PersistenceStage, Task>? probe, int maximumBytes = ProfilePreferencesFile.MaximumBytes) : IAsyncDisposable
 {
     public const int MaximumBytes = 4096;
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true
     };
@@ -26,6 +27,8 @@ internal sealed class ProfilePreferencesFile(NativeConfiguration configuration, 
         Func<byte[], NativeProfileStore, TRead> decode, Func<TRead, (string? Warning, bool ReadOnly)> status,
         CancellationToken cancellation) => RunAsync(async (target, profile) =>
     {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(encode(profile));
+        if (bytes.Length > maximumBytes) throw new InvalidDataException("设置内容超过文件容量，未保存。");
         if (ReadBytes(target) is { } previous)
         {
             var (warning, readOnly) = status(decode(previous, profile));
@@ -34,30 +37,17 @@ internal sealed class ProfilePreferencesFile(NativeConfiguration configuration, 
                 await WindowsAtomicFile.WriteAsync(target + ".bak", previous).ConfigureAwait(false);
         }
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(encode(profile));
         // Once admitted, the atomic write completes even if its caller cancels.
         await WindowsAtomicFile.WriteAsync(target, bytes, probe).ConfigureAwait(false);
         return true;
     }, cancellation);
 
-    public static HashSet<string> ReadUniqueNames(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object) throw new JsonException();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var property in root.EnumerateObject())
-            if (!names.Add(property.Name)) throw new JsonException();
-        return names;
-    }
-
-    public static bool IsVersionOne(JsonElement root) =>
-        root.TryGetProperty("Version", out var version) && version.TryGetInt32(out var number) && number == 1;
-
-    private static byte[]? ReadBytes(string target)
+    private byte[]? ReadBytes(string target)
     {
         try
         {
             using var file = IsolatedLibrarySource.OpenChecked(target);
-            if (file.Length > MaximumBytes) return new byte[MaximumBytes + 1];
+            if (file.Length > maximumBytes) return new byte[maximumBytes + 1];
             var bytes = new byte[checked((int)file.Length)];
             file.ReadExactly(bytes);
             return bytes;
@@ -75,13 +65,9 @@ internal sealed class ProfilePreferencesFile(NativeConfiguration configuration, 
             return await Task.Run(async () =>
             {
                 var root = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try
-                {
-                    profile.ValidateAccess();
-                    return await action(Path.Combine(profile.Root, fileName), profile).ConfigureAwait(false);
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess();
+                return await action(Path.Combine(profile.Root, fileName), profile).ConfigureAwait(false);
             }, CancellationToken.None).ConfigureAwait(false);
         }
         finally { queue.Release(); }

@@ -164,14 +164,17 @@ public sealed partial class IsolatedHeroFrameCache(NativeConfiguration configura
             File.Delete(staged.FullName);
         }
         var replacing = entries.Any(file => file.Name == name);
-        foreach (var old in entries.OrderBy(file => file.LastWriteTimeUtc))
+        if (total + encoded.Length > MaximumBytes || count + (replacing ? 0 : 1) > MaximumFiles)
         {
-            if (total + encoded.Length <= MaximumBytes && count + (replacing ? 0 : 1) <= MaximumFiles) break;
-            if (old.Name == name) continue;
-            WindowsAtomicFile.CheckExisting(old.FullName);
-            total -= old.Length;
-            count--;
-            File.Delete(old.FullName);
+            foreach (var old in entries.OrderBy(file => file.LastWriteTimeUtc))
+            {
+                if (total + encoded.Length <= MaximumBytes && count + (replacing ? 0 : 1) <= MaximumFiles) break;
+                if (old.Name == name) continue;
+                WindowsAtomicFile.CheckExisting(old.FullName);
+                total -= old.Length;
+                count--;
+                File.Delete(old.FullName);
+            }
         }
         if (total + encoded.Length > MaximumBytes || count + (replacing ? 0 : 1) > MaximumFiles) return false;
         NativeProfileAccess.Validate(configuration);
@@ -189,22 +192,13 @@ public sealed partial class IsolatedHeroFrameCache(NativeConfiguration configura
             return await Task.Run(async () =>
             {
                 var profile = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(profile);
-                try
-                {
-                    NativeProfileAccess.Validate(configuration);
-                    var root = Path.Combine(profile, DirectoryName);
-                    if (create) Directory.CreateDirectory(root);
-                    else if (!Directory.Exists(root)) return unavailable;
-                    var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                    try
-                    {
-                        cancellation.ThrowIfCancellationRequested();
-                        return await action(root).ConfigureAwait(false);
-                    }
-                    finally { foreach (var handle in pinned) handle.Dispose(); }
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(profile);
+                NativeProfileAccess.Validate(configuration);
+                var root = Path.Combine(profile, DirectoryName);
+                using var pinned = IsolatedLibraryPersistence.PinProfileChild(root, create);
+                if (pinned is null) return unavailable;
+                cancellation.ThrowIfCancellationRequested();
+                return await action(root).ConfigureAwait(false);
             }, cancellation).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException

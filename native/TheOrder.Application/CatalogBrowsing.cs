@@ -3,12 +3,6 @@ using TheOrder.Domain;
 namespace TheOrder.Application;
 
 public sealed record CatalogBrowsePreference(bool ShowNsfw = false);
-public sealed record CatalogBrowsePreferenceRead(CatalogBrowsePreference Preference, string? Warning = null, bool ReadOnly = false);
-public interface ICatalogBrowsePreferencesStore
-{
-    Task<CatalogBrowsePreferenceRead> LoadAsync(CancellationToken cancellation = default);
-    Task SaveAsync(CatalogBrowsePreference preference, CancellationToken cancellation = default);
-}
 
 // Runtime browsing intent is separate from library data, recognition and image selection.
 public sealed class CatalogBrowsePolicy

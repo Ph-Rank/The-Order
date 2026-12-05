@@ -29,9 +29,8 @@ public sealed class UpdateChannelPreferencesStore(NativeConfiguration configurat
         await queue.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            var profile = Required(); var held = IsolatedLibraryPersistence.PinDirectoryChain(profile.Root);
-            try { profile.ValidateAccess(); return Read(profile)?.Channel; }
-            finally { foreach (var handle in held) handle.Dispose(); }
+            var profile = Required(); using var held = IsolatedLibraryPersistence.PinDirectoryChain(profile.Root);
+            profile.ValidateAccess(); return Read(profile)?.Channel;
         }
         finally { queue.Release(); }
     }
@@ -41,13 +40,9 @@ public sealed class UpdateChannelPreferencesStore(NativeConfiguration configurat
         await queue.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            var profile = Required(); var held = IsolatedLibraryPersistence.PinDirectoryChain(profile.Root);
-            try
-            {
-                profile.ValidateAccess(); _ = Read(profile); cancellation.ThrowIfCancellationRequested();
-                await WindowsAtomicFile.WriteAsync(Path.Combine(profile.Root, FileName), JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, channel))).ConfigureAwait(false);
-            }
-            finally { foreach (var handle in held) handle.Dispose(); }
+            var profile = Required(); using var held = IsolatedLibraryPersistence.PinDirectoryChain(profile.Root);
+            profile.ValidateAccess(); _ = Read(profile); cancellation.ThrowIfCancellationRequested();
+            await WindowsAtomicFile.WriteAsync(Path.Combine(profile.Root, FileName), JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, channel))).ConfigureAwait(false);
         }
         finally { queue.Release(); }
     }

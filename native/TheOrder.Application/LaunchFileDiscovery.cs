@@ -1,11 +1,14 @@
 using System.Collections.Immutable;
 namespace TheOrder.Application;
-public sealed record LaunchFileChoice(string Path, string Label, PathObservation Observation);
+public sealed record LaunchFileChoice(string Path, string Label, PathObservation Observation)
+{
+    internal LaunchFileRank Rank { get; init; } = LaunchFileRank.Ordinary;
+}
 public sealed record LaunchFiles(ImmutableArray<LaunchFileChoice> Choices, bool Partial, string Message)
 {
     // Keep support tools in the explicit list, but never auto-start a lone
     // uninstaller, setup or configuration tool as the user's game.
-    public LaunchFileChoice? AutomaticChoice => !Partial && !Choices.IsDefaultOrEmpty && Choices.Length == 1 &&
+    public LaunchFileChoice? AutomaticChoice => !Partial && !Choices.IsDefaultOrEmpty && Choices.Length == 1 && Choices[0].Rank != LaunchFileRank.Support &&
         (BoundedScanner.IsGameExecutable(Path.GetFileName(Choices[0].Path)) || BoundedScanner.IsLauncherScript(Path.GetFileName(Choices[0].Path))) ? Choices[0] : null;
 }
 // Reads only the user-selected installation; no file is executed.
@@ -28,6 +31,8 @@ public sealed class LaunchFileDiscovery(IFilesystemIdentity identity, IScanFiles
             if (!seen.Add(next.Path.Identity)) continue;
             if (++directories > 500) { partial = true; break; }
             if (!Current(authorized) || !Current(next.Path)) return Changed();
+            var firstChoice = choices.Count;
+            var evidence = new DirectoryLaunchEvidence();
             try
             {
                 foreach (var item in filesystem.Enumerate(next.Path, authorized))
@@ -35,6 +40,7 @@ public sealed class LaunchFileDiscovery(IFilesystemIdentity identity, IScanFiles
                     cancellation.ThrowIfCancellationRequested();
                     if (++entries > 5000) { partial = true; break; }
                     if (item.IsReparsePoint) { partial = true; continue; }
+                    evidence.Observe(item);
                     if (item.IsDirectory)
                     {
                         if (ScanDirectoryPolicy.SkipChild(next.Path, item.Name)) continue;
@@ -55,9 +61,15 @@ public sealed class LaunchFileDiscovery(IFilesystemIdentity identity, IScanFiles
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { partial = true; }
             if (!Current(authorized) || !Current(next.Path)) return Changed();
+            if (choices.Count > firstChoice)
+            {
+                var title = DirectoryLaunchEvidence.Compact(ScanDirectoryPolicy.CandidateName(next.Path, authorized));
+                for (var i = firstChoice; i < choices.Count; i++)
+                    choices[i] = choices[i] with { Rank = evidence.Rank(choices[i].Path, title) };
+            }
             if (entries > 5000 || choices.Count >= 200) break;
         }
-        return new([.. choices.DistinctBy(c => c.Observation.Identity).OrderBy(c => c.Label, StringComparer.OrdinalIgnoreCase)], partial,
+        return new([.. choices.OrderByDescending(c => c.Rank).ThenBy(c => c.Label, StringComparer.OrdinalIgnoreCase).DistinctBy(c => c.Observation.Identity)], partial,
             partial ? UiText.Get("部分目录未能读取或达到扫描上限。可从本安装目录继续浏览选择。") : choices.Count == 0 ? UiText.Get("本目录中没有可读取的 exe 或 cmd 文件。") : "");
         bool Current(PathObservation expected)
         {

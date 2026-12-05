@@ -12,7 +12,7 @@ public sealed class IsolatedLaunchPositionStore(NativeConfiguration configuratio
     private readonly SemaphoreSlim gate = new(1, 1);
     private sealed record Envelope(int Version, ImmutableArray<LaunchPosition> Positions);
     private const string FileName = "native-launch-positions.dpapi";
-    public Task<ImmutableArray<LaunchPosition>> ReadAsync(CancellationToken cancellation) => Run(root =>
+    public Task<ImmutableArray<LaunchPosition>> ReadAsync(CancellationToken cancellation) => NativeProfileAccess.RunPinnedAsync(configuration, gate, root =>
     {
         try
         {
@@ -30,12 +30,12 @@ public sealed class IsolatedLaunchPositionStore(NativeConfiguration configuratio
         catch (Exception error) when (error is JsonException or CryptographicException)
         { throw new InvalidDataException(UiText.Get("本机启动位置记录损坏或不属于当前用户，未自动覆盖。"), error); }
     }, cancellation);
-    public Task WriteAsync(ImmutableArray<LaunchPosition> positions, CancellationToken cancellation) => Run(root =>
+    public Task WriteAsync(ImmutableArray<LaunchPosition> positions, CancellationToken cancellation) => NativeProfileAccess.RunPinnedAsync(configuration, gate, root =>
     {
         Validate(positions);
         var plain = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, positions));
         if (plain.Length > Maximum - 1024) throw new InvalidDataException(UiText.Get("启动位置记录容量不足。"));
-        var bytes = WindowsDataProtection.Protect(plain, true);
+        var bytes = WindowsDataProtection.EncryptAndClear(plain);
         if (bytes.Length > Maximum) throw new InvalidDataException(UiText.Get("启动位置记录容量不足。"));
         if (configuration.Profile is { } profile) { profile.WriteComponent(FileName, bytes); return true; }
         var target = Path.Combine(root, FileName); var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -67,19 +67,5 @@ public sealed class IsolatedLaunchPositionStore(NativeConfiguration configuratio
                 || position.WorkingDirectory != position.WorkingObservation.StoredPath) throw new InvalidDataException(UiText.Get("启动位置与观察不一致。"));
         }
     }
-    private async Task<T> Run<T>(Func<string, T> action, CancellationToken cancellation)
-    {
-        await gate.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() =>
-            {
-                var root = NativeProfileAccess.Validate(configuration);
-                var pins = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try { NativeProfileAccess.Validate(configuration); cancellation.ThrowIfCancellationRequested(); return action(root); }
-                finally { foreach (var pin in pins) pin.Dispose(); }
-            }, cancellation).ConfigureAwait(false);
-        }
-        finally { gate.Release(); }
-    }
+
 }

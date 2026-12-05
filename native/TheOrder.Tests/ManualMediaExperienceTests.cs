@@ -28,6 +28,14 @@ public sealed class ManualMediaExperienceTests
         source?.Kind == AniListMediaKind.Anime ? BangumiRelationKind.Anime : BangumiRelationKind.Book, "合成源条目", "Synthetic source", "相关作品", null);
     private static AniListFakeProvider Provider(AniListMedia? media = null) => new() { Results = [media ?? Media()], Fetch = (_, _, _) => Task.FromResult(Details(media)) };
 
+    [Fact]
+    public async Task LateSavedLinksReadCannotReplaceTheNewAniListSubject()
+    {
+        var choices = new DelayedMediaUserLinks();
+        using var vm = new AniListDetailsViewModel(new AniListBridgeReader(), new AniListService(Provider(), identityDecisions: choices));
+        await choices.AssertSecondSubjectOwnsLinks(id => vm.OpenAsync(Item() with { Id = id }), () => vm.UserLinks);
+    }
+
     [Theory]
     [InlineData("2006-12-29", "2011-01-04")]
     [InlineData("2011-01-04", "2011-01-05")]
@@ -286,5 +294,43 @@ public sealed class MediaUserLinkPersistenceTests
         Assert.Empty((await store.ReadLinksAsync(MediaIdentityContext.ForLibraryEntry("local-entry-two"), default)).Items);
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(profile.Root, "library.json")));
         await store.ChangeLinkAsync(source, null, target, 1, default); Assert.Empty((await store.ReadLinksAsync(source, default)).Items);
+    }
+}
+
+internal sealed class DelayedMediaUserLinks : IMediaIdentityDecisions
+{
+    private readonly SessionMediaIdentityDecisions store = new();
+    private readonly TaskCompletionSource firstRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task<MediaIdentityDecisionDocument> ReadAsync(MediaIdentityContext source, CancellationToken cancellation) =>
+        store.ReadAsync(source, cancellation);
+    public Task<MediaIdentityDecisionDocument> ApplyAsync(MediaIdentityDecision decision, long revision, CancellationToken cancellation) =>
+        store.ApplyAsync(decision, revision, cancellation);
+
+    public async Task<MediaUserLinks> ReadLinksAsync(MediaIdentityContext source, CancellationToken cancellation)
+    {
+        if (source.Anchor.Source.Id == "51")
+        {
+            firstRead.SetResult();
+            await release.Task; // Simulate an already finished disk read whose UI continuation arrives late.
+        }
+        return MediaUserLinks.Empty(source.Anchor);
+    }
+
+    internal async Task AssertSecondSubjectOwnsLinks(Func<string, Task> open, Func<MediaUserLinks?> visible)
+    {
+        var old = open("51");
+        await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        MediaUserLinks? second;
+        try
+        {
+            await open("52");
+            second = visible();
+            Assert.Equal("52", second?.Anchor.Source.Id);
+        }
+        finally { release.SetResult(); }
+        await old;
+        Assert.Same(second, visible());
     }
 }

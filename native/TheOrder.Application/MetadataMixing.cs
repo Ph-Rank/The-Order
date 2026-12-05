@@ -75,9 +75,9 @@ public static class MetadataMixing
 }
 public sealed partial class TransactionalLibrary
 {
-    public Task<CommitResult<LibraryEntry>> ApplySourceAsync(LibraryExtrasToken token, MetadataSourceLayer layer, CancellationToken cancellation = default) => Mutate(games =>
+    public Task<CommitResult<LibraryEntry>> ApplySourceAsync(LibraryExtrasToken token, MetadataSourceLayer layer, CancellationToken cancellation = default) => MutateEntry(token.GameId, e =>
     {
-        var e = Find(games, token.GameId); AssertExtras(token, e);
+        AssertExtras(token, e);
         layer = layer with { Work = codec.NormalizeWork(layer.Work) };
         if (!CollectionUpdate.TryReadSourceWorkId(e.Metadata, layer.Source, out var reference)
             || reference is not null && reference != layer.SourceId)
@@ -85,16 +85,16 @@ public sealed partial class TransactionalLibrary
         var mix = e.MetadataMix ?? new(e.Metadata, []);
         mix = mix with { Layers = mix.Layers.RemoveAll(x => x.Source == layer.Source).Add(layer) };
         var changed = e with { MetadataMix = mix, Metadata = MetadataMixing.Compose(mix) };
-        LibraryExtras.Validate(changed); return (games.Replace(e, changed), changed);
+        LibraryExtras.Validate(changed); return changed;
     }, cancellation);
-    public Task<CommitResult<LibraryEntry>> RemoveSourceAsync(LibraryExtrasToken token, string source, CancellationToken cancellation = default) => Mutate(games =>
+    public Task<CommitResult<LibraryEntry>> RemoveSourceAsync(LibraryExtrasToken token, string source, CancellationToken cancellation = default) => MutateEntry(token.GameId, e =>
     {
-        var e = Find(games, token.GameId); AssertExtras(token, e);
+        AssertExtras(token, e);
         var mix = e.MetadataMix ?? throw new InvalidDataException("没有可撤回的直接资料。");
         mix = mix with { Layers = mix.Layers.RemoveAll(x => x.Source == source) };
         var metadata = MetadataMixing.Compose(mix);
         var changed = e with { Metadata = metadata, MetadataMix = mix.Layers.IsEmpty ? null : mix,
             CoverChoice = e.CoverChoice?.WorkId == metadata?.Id ? e.CoverChoice : null };
-        return (games.Replace(e, changed), changed);
+        return changed;
     }, cancellation);
 }

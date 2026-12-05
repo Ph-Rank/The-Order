@@ -326,6 +326,26 @@ public sealed class MediaIdentityPersistenceTests
     }
 
     [Fact]
+    public async Task UnreadableLegacyStoreDoesNotMarkUserBindingsAsAlreadyArchived()
+    {
+        using var fixture = new Profile();
+        var configuration = fixture.Store.Configuration();
+        var decisions = new IsolatedMediaIdentityDecisions(configuration);
+        var directory = Path.Combine(fixture.Root, IsolatedAniListCache.DirectoryName);
+        File.WriteAllText(directory, "synthetic unavailable legacy store");
+        await Assert.ThrowsAnyAsync<IOException>(() => decisions.ArchiveLegacyAsync(MediaIdentityPurpose.AniListMedia, default));
+        Assert.Equal("synthetic unavailable legacy store", File.ReadAllText(directory));
+
+        File.Delete(directory);
+        var source = Source();
+        await new IsolatedAniListCache(configuration).WriteAsync(new("binding:" + source.Fingerprint, DateTimeOffset.UtcNow,
+            Binding: new(source.Fingerprint, 2167, source.Kind, "用户核对确认 · 旧版")), default);
+        var recovered = await decisions.ReadAsync(MediaIdentityContext.From(source), default);
+        Assert.Equal("2167", recovered.Confirmed!.Target.Id);
+        fixture.AssertLibraryUnchanged();
+    }
+
+    [Fact]
     public async Task LegacyAutomaticEvidenceIsNotMigratedIntoAnIrrevocableUserChoice()
     {
         using var fixture = new Profile(); var source = Source(); var key = "binding:" + source.Fingerprint;
@@ -353,6 +373,53 @@ public sealed class MediaIdentityPersistenceTests
         Assert.Equal(damaged, File.ReadAllBytes(path));
         var other = Source() with { BangumiId = "876" }; await store.ApplyAsync(Decision(other, 4181), 0, default);
         Assert.Equal("4181", (await store.ReadAsync(MediaIdentityContext.From(other), default)).Confirmed!.Target.Id);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ReadOnlyPropertyValuesStillRejectEscapedDuplicateNamesAtAnyDepth(bool bibliography, bool duplicate)
+    {
+        using var fixture = new Profile();
+        string path;
+        Func<Task> read;
+        string expectedError;
+        if (bibliography)
+        {
+            var store = new IsolatedBookBibliographyStore(fixture.Store.Configuration());
+            var source = new BookIdentity("Bangumi", "100", BookEntityLevel.Series);
+            await store.WriteAsync(source, [], default);
+            path = Assert.Single(Directory.GetFiles(Path.Combine(fixture.Root, IsolatedBookBibliographyStore.BindingsDirectoryName)));
+            read = () => store.ReadAsync(source, default);
+            expectedError = "书目文件格式不可读取，原文件保留。";
+        }
+        else
+        {
+            var store = new IsolatedMediaIdentityDecisions(fixture.Store.Configuration());
+            var source = Source();
+            var context = MediaIdentityContext.From(source);
+            await store.ApplyAsync(Decision(source, 2167), 0, default);
+            path = Path.Combine(fixture.Root, IsolatedMediaIdentityDecisions.DirectoryName, context.Anchor.Key + ".json");
+            read = () => store.ReadAsync(context, default);
+            expectedError = "关联文件格式不可读取，原文件保留。";
+        }
+
+        var envelope = JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
+        var original = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(envelope["Payload"]!.GetValue<string>()));
+        const string computed = "\"IsValid\":true";
+        Assert.Contains(computed, original);
+        var replacement = duplicate ? """ "IsValid":[{"i":0,"\u0069":1}] """ : """ "IsValid":[{"i":0,"I":1}] """;
+        var bytes = System.Text.Encoding.UTF8.GetBytes(original.Replace(computed, replacement, StringComparison.Ordinal));
+        envelope["Payload"] = Convert.ToBase64String(bytes);
+        envelope["Hash"] = Convert.ToHexString(SHA256.HashData(bytes));
+        var document = envelope.ToJsonString();
+        File.WriteAllText(path, document);
+
+        if (duplicate) Assert.Equal(expectedError, (await Assert.ThrowsAsync<IOException>(read)).Message);
+        else await read();
+        Assert.Equal(document, File.ReadAllText(path));
     }
 
     [Fact]

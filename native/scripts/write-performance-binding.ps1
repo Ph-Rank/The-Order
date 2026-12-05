@@ -27,7 +27,10 @@ $taskAssemblies = @(foreach ($taskFile in Get-ChildItem -LiteralPath $Directory 
                 $taskName = $taskReader.GetString($taskDocument.Name)
                 if ($taskName -match '[\\/]obj[\\/]') { continue }
                 $taskHash = [Convert]::ToHexString($taskReader.GetBlobBytes($taskDocument.Hash))
-                $taskActual = (Get-FileHash -LiteralPath $taskName -Algorithm SHA256).Hash
+                $taskLocal = if ($taskName -match '^[/\\]_[/\\](.+)$') {
+                    Join-Path (Join-Path $PSScriptRoot '../..') $Matches[1]
+                } else { $taskName }
+                $taskActual = (Get-FileHash -LiteralPath $taskLocal -Algorithm SHA256).Hash
                 if ($taskActual -cne $taskHash) { throw "Source checksum mismatch: $taskName" }
                 [ordered]@{file=$taskName;sha256=$taskHash;matchesCurrent=$true}
             })

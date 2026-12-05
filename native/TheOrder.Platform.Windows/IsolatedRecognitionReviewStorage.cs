@@ -6,7 +6,7 @@ public sealed class IsolatedRecognitionReviewStorage(NativeConfiguration configu
 {
     private const int Maximum = 16 * 1024 * 1024;
     private readonly SemaphoreSlim queue = new(1, 1);
-    public Task<RecognitionReviewDocuments> ReadAsync(CancellationToken cancellation) => Run(root =>
+    public Task<RecognitionReviewDocuments> ReadAsync(CancellationToken cancellation) => NativeProfileAccess.RunPinnedAsync(configuration, queue, root =>
     {
         if (configuration.Profile is { } profile) return new RecognitionReviewDocuments(profile.ReadComponent("native-recognition.json"), null);
         byte[]? Read(string name)
@@ -21,7 +21,7 @@ public sealed class IsolatedRecognitionReviewStorage(NativeConfiguration configu
         }
         var native = Read("native-recognition.json"); return new RecognitionReviewDocuments(native, native is null ? Read("metadata-matching.json") : null);
     }, cancellation);
-    public Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellation) => Run(root =>
+    public Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellation) => NativeProfileAccess.RunPinnedAsync(configuration, queue, root =>
     {
         if (bytes.Length > Maximum) throw new InvalidDataException(UiText.Get("核对队列过大，未保存。"));
         if (configuration.Profile is { } profile) { profile.WriteComponent("native-recognition.json", bytes); return true; }
@@ -36,18 +36,5 @@ public sealed class IsolatedRecognitionReviewStorage(NativeConfiguration configu
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }, cancellation);
-    private async Task<T> Run<T>(Func<string, T> action, CancellationToken cancellation)
-    {
-        await queue.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() =>
-            {
-                var root = NativeProfileAccess.Validate(configuration); var handles = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try { NativeProfileAccess.Validate(configuration); cancellation.ThrowIfCancellationRequested(); return action(root); }
-                finally { foreach (var handle in handles) handle.Dispose(); }
-            }, cancellation).ConfigureAwait(false);
-        }
-        finally { queue.Release(); }
-    }
+
 }

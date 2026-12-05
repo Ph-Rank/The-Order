@@ -73,9 +73,7 @@ public sealed class WindowsPlaygroundCredentials : IPlaygroundCredentials
     }
     private static async Task Write(string folder, Document document, CancellationToken cancellation)
     {
-        var plain = JsonSerializer.SerializeToUtf8Bytes(document, PlaygroundDisk.Json); byte[] encrypted;
-        try { encrypted = WindowsDataProtection.Protect(plain, true); }
-        finally { CryptographicOperations.ZeroMemory(plain); }
+        var plain = JsonSerializer.SerializeToUtf8Bytes(document, PlaygroundDisk.Json); var encrypted = WindowsDataProtection.EncryptAndClear(plain);
         try
         {
             cancellation.ThrowIfCancellationRequested();

@@ -9,7 +9,7 @@ using static TheOrder.Tests.RecognitionBoundaryTests;
 
 namespace TheOrder.Tests;
 
-public sealed class CatalogPreparationTests
+public sealed class CatalogPreparationTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static WorkMetadata Artwork(string id = "200", string url = "https://example.org/cg") => Work(id) with
     { BannerUrl = null, Covers = [], Presentation = new("kungal", [new(url,1280,720,"screenshot")], [],[],[],[],[],[],[]) { LanguageSchema = CatalogLanguage.DisplaySchema } };
@@ -53,6 +53,54 @@ public sealed class CatalogPreparationTests
     }
     private static CatalogPresentationService Service(Catalog catalog,Images images,ICatalogPresentationCache store,Detector detector)
         => new(catalog,images,new Registry(),store,()=>detector,new OnlineAuthContext());
+
+    [Fact] public async Task SparseNumericShelfReadsOnlyStoredDisplayDecisions()
+    {
+        bool measure = Environment.GetEnvironmentVariable("THE_ORDER_COVER_BENCHMARK") == "1";
+        using var profile = new TransactionProfile(null);
+        var store = new IsolatedCatalogPresentationCache(new(profile.Root));
+        var work = Artwork() with { CoverUrl = "https://example.org/saved-cover" };
+        await using var images = new Images();
+        await using (var seed = Service(new Catalog { Current = work }, images, store, new Detector()))
+            Assert.True(await seed.PrepareAsync("200"));
+        foreach (int size in measure ? new[] { 1000, 10000 } : new[] { 20 })
+        {
+            var ids = Enumerable.Range(200, size).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            var catalog = new Catalog { Offline = true }; var detector = new Detector();
+            var samples = new List<double[]>();
+            for (int repeat = 0; repeat < (measure ? 5 : 1); repeat++)
+            {
+                await using var current = Service(catalog, images, store, detector);
+                var times = new double[2];
+                for (int pass = 0; pass < times.Length; pass++)
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var found = await current.ReadCoversAsync(ids, default);
+                    times[pass] = clock.Elapsed.TotalMilliseconds;
+                    Assert.Equal(ImageSourceKeys.Remote(work.CoverUrl, work.FetchedAt), Assert.Single(found).Value.Key);
+                }
+                samples.Add(times);
+            }
+            Assert.Equal(0, catalog.Calls); Assert.Equal(0, detector.Calls);
+            if (measure) output.WriteLine(JsonSerializer.Serialize(new { name = "sparse-cover", size, cold = samples.Select(t => t[0]), warm = samples.Select(t => t[1]) }));
+        }
+    }
+    [Fact] public async Task FloodedCacheFallsBackToGuardedReadsAndStillFindsTheKnownCover()
+    {
+        using var profile = new TransactionProfile();
+        var store = new IsolatedCatalogPresentationCache(new(profile.Root));
+        var work = Artwork() with { CoverUrl = "https://example.org/saved-cover" };
+        await using var images = new Images();
+        await using (var seed = Service(new Catalog { Current = work }, images, store, new Detector()))
+            Assert.True(await seed.PrepareAsync("200"));
+        var directory = Path.Combine(profile.Root, "native-catalog-" + CatalogPresentationService.Algorithm);
+        for (int i = 0; i < 129; i++) File.WriteAllText(Path.Combine(directory, i + ".json"), "unrelated");
+        Assert.Null(await store.FindStoredAsync(["199", "200"], default));
+        await using var current = Service(new Catalog { Offline = true }, images, store, new Detector());
+        var found = await current.ReadCoversAsync(["../../foreign", "199", "200"], default);
+        Assert.Equal("200", Assert.Single(found).Key);
+        Assert.Equal(130, Directory.EnumerateFiles(directory, "*.json").Count());
+    }
     [Fact] public async Task ColdStartReadsSavedCoverWithoutCatalogImagesOrOcr()
     {
         var store = new Store(); await using var seedImages = new Images();

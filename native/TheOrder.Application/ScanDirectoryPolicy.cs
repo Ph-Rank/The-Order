@@ -26,4 +26,19 @@ public static class ScanDirectoryPolicy
         var name = Path.GetFileName(folder.DisplayPath);
         return name.Length > 0 ? name : UiText.Format($"磁盘 {ScanDirectoryPolicy.DosPath(folder.DisplayPath)} 中的游戏");
     }
+
+    internal static string CandidateName(PathObservation folder, PathObservation root)
+    {
+        var name = CandidateName(folder);
+        if (name.ToLowerInvariant() is not ("win32" or "win64" or "x86" or "x64")) return name;
+        // Only borrow a title across a complete, observed packaging path inside the selection.
+        // Keep the actual executable folder for import validation and duplicate detection.
+        var relative = Path.GetRelativePath(root.DisplayPath, folder.DisplayPath);
+        if (Path.IsPathRooted(relative) || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return name;
+        var binaryFolder = Path.GetDirectoryName(relative);
+        if (string.IsNullOrEmpty(binaryFolder) || Path.GetFileName(binaryFolder).ToLowerInvariant() is not ("bin" or "binaries")) return name;
+        var installPath = Path.GetDirectoryName(Path.GetDirectoryName(folder.DisplayPath));
+        return Path.GetFileName(installPath) is { Length: > 0 } title ? title : name;
+    }
+
 }

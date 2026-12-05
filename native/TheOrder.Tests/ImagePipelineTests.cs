@@ -58,8 +58,16 @@ public sealed class ImagePipelineTests
         var decoder = new CountingCodec(); await using var pipeline = new ImagePipeline(new Source([1]), decoder, new NoDisk(), new(2, 16 * 16 * 4 * 2));
         var work = Enumerable.Range(0, 12).Select(i => pipeline.LoadAsync("image" + i, 16, default)).ToArray(); await Task.WhenAll(work);
         Assert.InRange(pipeline.Metrics.MaximumActiveDecodes, 1, 2); Assert.InRange(pipeline.Metrics.CachedItems, 1, 2); Assert.InRange(pipeline.Metrics.CachedBytes, 1, 2048);
-        long before = pipeline.Metrics.Loads; await pipeline.LoadAsync("image0", 16, default); Assert.Equal(before + 1, pipeline.Metrics.Loads);
-        await pipeline.LoadAsync("image0", 16, default); Assert.True(pipeline.Metrics.Hits > 0);
+        // Concurrent decodes can finish in any order. Fill both cache slots before checking eviction.
+        await pipeline.LoadAsync("after-batch-1", 16, default);
+        await pipeline.LoadAsync("after-batch-2", 16, default);
+        long before = pipeline.Metrics.Loads;
+        await pipeline.LoadAsync("image0", 16, default);
+        Assert.Equal(before + 1, pipeline.Metrics.Loads);
+        long hits = pipeline.Metrics.Hits;
+        await pipeline.LoadAsync("image0", 16, default);
+        Assert.Equal(hits + 1, pipeline.Metrics.Hits);
+        Assert.Equal(before + 1, pipeline.Metrics.Loads);
         using var cancelled = new CancellationTokenSource(); cancelled.Cancel(); Assert.Equal("cancelled", (await pipeline.LoadAsync("cancelled", 16, cancelled.Token)).Status);
         Assert.Equal(0, pipeline.Metrics.Outstanding); Assert.Equal(0, pipeline.Metrics.ActiveDecodes);
     }

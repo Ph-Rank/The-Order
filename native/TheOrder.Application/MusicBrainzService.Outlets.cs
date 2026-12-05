@@ -54,7 +54,7 @@ public sealed partial class MusicBrainzService
     public Task<MediaUserLinks> ReadAppleChoicesAsync(MusicBrainzReference release, CancellationToken cancellation)
     {
         if (!MusicOutlets.Reference(release) || release.Kind != MusicBrainzEntityKind.Release) throw new InvalidDataException("商店选择必须属于具体发行版。");
-        return decisions.ReadLinksAsync(MediaIdentityContext.ForMusicOutlet(release), cancellation);
+        return ReadUserLinksAsync(MediaIdentityContext.ForMusicOutlet(release), cancellation);
     }
     public Task<MediaUserLinks> ChangeAppleChoiceAsync(MusicBrainzReference release, AppleAlbumCandidate? candidate,
         MediaIdentityReference target, long revision, CancellationToken cancellation)
@@ -65,6 +65,6 @@ public sealed partial class MusicBrainzService
         var context = MediaIdentityContext.ForMusicOutlet(release);
         var link = candidate is null ? null : new MediaUserLink(context, target, MediaUserLinkState.Related,
             candidate.Title, "Album", "RELATED", candidate.Url, Now);
-        return decisions.ChangeLinkAsync(context, link, target, revision, cancellation);
+        return ChangeUserLinkAsync(context, link, target, revision, cancellation);
     }
 }

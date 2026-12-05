@@ -121,7 +121,7 @@ public sealed class BangumiRelationsService(IBangumiRelationsProvider provider, 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         return snapshot.Items.All(item => item is not null && BangumiRelationIdentityResolver.ValidSubjectId(item.Id)
             && item.Id != snapshot.SubjectId && seen.Add(item.Id) && Enum.IsDefined(item.Kind)
-            && Text(item.Title, 2000, false) && Text(item.OriginalTitle, 2000) && Text(item.Relation, 200)
+            && ValidText(item.Title, 2000, false) && ValidText(item.OriginalTitle, 2000) && ValidText(item.Relation, 200)
             && (item.CoverUrl is null || ValidCoverUrl(item.CoverUrl)));
     }
     public static bool ValidCoverUrl(string? value) => value is { Length: > 0 and <= 2048 }
@@ -130,8 +130,13 @@ public sealed class BangumiRelationsService(IBangumiRelationsProvider provider, 
         && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 && uri.IdnHost == "lain.bgm.tv"
         && (uri.AbsolutePath.StartsWith("/pic/cover/", StringComparison.Ordinal) || Regex.IsMatch(uri.AbsolutePath, "^/r/[1-9][0-9]{0,4}/pic/cover/", RegexOptions.CultureInvariant)
             || uri.AbsolutePath == "/img/no_icon_subject.png");
-    private static bool Text(string? value, int maximum, bool empty = true) => value is not null && value.Length <= maximum
-        && (empty || !string.IsNullOrWhiteSpace(value)) && !value.Any(char.IsControl);
+    internal static bool ValidText(string? value, int limit, bool empty = true, bool multiline = false)
+    {
+        if (value is null || value.Length > limit || !empty && string.IsNullOrWhiteSpace(value)) return false;
+        foreach (var c in value)
+            if (char.IsControl(c) && !(multiline && c is '\n' or '\r' or '\t')) return false;
+        return true;
+    }
     public async Task<BangumiRelationsLoadResult> LoadAsync(BangumiRelationIdentity identity, bool forceRefresh, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();

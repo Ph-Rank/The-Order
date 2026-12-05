@@ -56,11 +56,11 @@ public sealed class IsolatedGameVideoCache(NativeConfiguration configuration) : 
             return await Task.Run(async () =>
             {
                 var root = Path.Combine(profile.Root, DirectoryName); NativeProfilePaths.CheckChain(root);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(profile.Root);
-                try { Directory.CreateDirectory(root); var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                    try { profile.ValidateAccess(); return await action(root, profile).ConfigureAwait(false); }
-                    finally { foreach (var handle in pinned) handle.Dispose(); }
-                } finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(profile.Root);
+                Directory.CreateDirectory(root);
+                using var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess();
+                return await action(root, profile).ConfigureAwait(false);
             }, cancellation).ConfigureAwait(false);
         }
         finally { gate.Release(); }

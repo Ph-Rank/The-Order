@@ -25,10 +25,16 @@ public sealed class VndbAccountProvider(HttpClient client) : IVndbAccountProvide
                     || !json.TryGetProperty("username", out var user) || user.ValueKind != JsonValueKind.String
                     || !json.TryGetProperty("permissions", out var permissions) || permissions.ValueKind != JsonValueKind.Array)
                     throw new CollectionSyncException(CollectionSyncFailure.InvalidResponse);
-                var account = new VndbAccount(id.GetString()!, user.GetString()!);
+                var grants = VndbListAccess.Unknown;
+                foreach (var item in permissions.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String) throw new CollectionSyncException(CollectionSyncFailure.InvalidResponse);
+                    if (item.ValueEquals("listread")) grants |= VndbListAccess.Read;
+                    if (item.ValueEquals("listwrite")) grants |= VndbListAccess.Write;
+                }
+                var account = new VndbAccount(id.GetString()!, user.GetString()!) { Access = grants };
                 if (!VndbAuthorization.ValidAccount(account)) throw new CollectionSyncException(CollectionSyncFailure.InvalidResponse);
-                if (!permissions.EnumerateArray().Any(p => p.ValueKind == JsonValueKind.String && p.ValueEquals("listwrite")))
-                    throw new CollectionSyncException(CollectionSyncFailure.MissingPermission);
+                if (grants == VndbListAccess.Unknown) throw new CollectionSyncException(CollectionSyncFailure.MissingReadPermission);
                 return account;
             }
             catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException)
@@ -71,7 +77,8 @@ public sealed class BangumiCollectionWriter(HttpClient client, BangumiAccessCont
         var fields = new Dictionary<string, int>();
         if (update.Status is { } status) fields.Add("type", status);
         if (update.Rating is { } score) fields.Add("rate", score);
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://api.bgm.tv/v0/users/-/collections/{update.WorkId}")
+        // POST creates missing collections as "doing". Only an explicitly selected status may create one.
+        using var request = new HttpRequestMessage(update.Status.HasValue ? HttpMethod.Post : HttpMethod.Patch, $"https://api.bgm.tv/v0/users/-/collections/{update.WorkId}")
         { Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(fields)) };
         // Bangumi compares the Content-Type header literally.
         request.Content.Headers.ContentType = new("application/json");
@@ -83,6 +90,8 @@ public sealed class BangumiCollectionWriter(HttpClient client, BangumiAccessCont
         }
         catch (CollectionSyncException error) when (error.Failure == CollectionSyncFailure.Unauthorized)
         { access.Reject(expected); throw; }
+        catch (CollectionSyncException error) when (!update.Status.HasValue && error.HttpStatus == 404)
+        { throw new CollectionSyncException(CollectionSyncFailure.CollectionUnavailable, 404); }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         { throw new CollectionSyncException(CollectionSyncFailure.Changed); }
     }

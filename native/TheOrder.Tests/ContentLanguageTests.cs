@@ -252,10 +252,10 @@ public sealed class ContentLanguagePreferenceTests
         Assert.False(File.Exists(Path.Combine(f.Root, ContentLanguagePreferencesStore.FileName)));
         await store.DisposeAsync(); await Assert.ThrowsAsync<ObjectDisposedException>(() => store.SaveAsync(new()));
     }
-    private sealed class Store : IContentLanguagePreferencesStore
+    private sealed class Store : IPreferenceStore<ContentLanguagePreference>
     {
         public ContentLanguagePreference Value = new(); public bool Fail; public TaskCompletionSource? Held;
-        public Task<ContentLanguagePreferenceRead> LoadAsync(CancellationToken c = default) => Task.FromResult(new ContentLanguagePreferenceRead(Value));
+        public Task<PreferenceRead<ContentLanguagePreference>> LoadAsync(CancellationToken c = default) => Task.FromResult(new PreferenceRead<ContentLanguagePreference>(Value));
         public async Task SaveAsync(ContentLanguagePreference v, CancellationToken c = default) { if (Held is not null) await Held.Task; if (Fail) throw new IOException("synthetic"); Value = v; }
     }
     [Fact] public async Task ConcurrentSaveAndDisposeAwaitAtomicDecisionWithoutApplyingLateSecondChoice()

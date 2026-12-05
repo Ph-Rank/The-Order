@@ -99,6 +99,27 @@ public sealed class PerformanceHardeningTests
         for (int i = 0; i < 100; i++) Assert.Equal("memory", (await pipe.LoadAsync("tiny-19", 16, default)).Status);
         Assert.Equal(calls, codec.Calls);
     }
+    [Fact]
+    public async Task OnlyOneGeneratorCanClaimAProfileAndItsReceiptCannotBeReplaced()
+    {
+        using var fixture = new ProfileFixture();
+        File.WriteAllText(Path.Combine(fixture.Parent, "dataset.json"), "{}");
+        using var start = new ManualResetEventSlim();
+        var writers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        {
+            start.Wait();
+            return Record.Exception(() => { Program.Generate(fixture.Root, 3, 0, fixture.Parent); });
+        })).ToArray();
+        start.Set();
+        var errors = await Task.WhenAll(writers);
+        Assert.Single(errors, error => error is null);
+        Assert.IsAssignableFrom<IOException>(Assert.Single(errors, error => error is not null));
+        var before = fixture.Hashes();
+        // The same entry count with a different session history used to replace the provenance receipt.
+        Assert.Throws<IOException>(() => Program.Generate(fixture.Root, 3, 9, fixture.Parent));
+        Assert.Equal(before, fixture.Hashes());
+    }
+
     [Theory][InlineData(1000)][InlineData(5000)][InlineData(10000)]
     public void DatasetsAreDiverseDeterministicAndRetainInstallationsAndAccounting(int count)
     {

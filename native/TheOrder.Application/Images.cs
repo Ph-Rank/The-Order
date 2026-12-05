@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using TheOrder.Domain;
 
@@ -182,22 +182,27 @@ public sealed class LocalCoverSources(OfflineLibraryClient client) : IImageSourc
     private readonly object gate = new();
     private LibrarySnapshot? indexed;
     private Dictionary<string, string> data = [];
-    public static string Key(LocalCover cover) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(cover.DataUrl)));
+    // Library snapshots may share the same embedded JPEG across edits and multiple view projections.
+    // Key by immutable string identity so neither retired pictures nor their snapshots are retained.
+    private static readonly ConditionalWeakTable<string, string> keys = new();
+    public static string Key(LocalCover cover) => keys.GetValue(cover.DataUrl,
+        static url => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url))));
     public Task<byte[]?> ReadAsync(string key, CancellationToken cancellation) => Task.Run(() =>
     {
         cancellation.ThrowIfCancellationRequested();
+        string? url;
         lock (gate)
         {
             var snapshot = client.Required().Snapshot;
             if (!ReferenceEquals(snapshot, indexed))
             {
-                data = [];
-                foreach (var item in snapshot.Entries) { cancellation.ThrowIfCancellationRequested(); if (item.LocalCover is { } cover) data.TryAdd(Key(cover), cover.DataUrl); }
-                indexed = snapshot;
+                var next = new Dictionary<string, string>();
+                foreach (var item in snapshot.Entries) { cancellation.ThrowIfCancellationRequested(); if (item.LocalCover is { } cover) next.TryAdd(Key(cover), cover.DataUrl); }
+                data = next; indexed = snapshot;
             }
-            if (!data.TryGetValue(key, out var url)) return null;
-            const string prefix = "data:image/jpeg;base64,";
-            return url.StartsWith(prefix, StringComparison.Ordinal) ? Convert.FromBase64String(url[prefix.Length..]) : null;
+            if (!data.TryGetValue(key, out url)) return null;
         }
+        const string prefix = "data:image/jpeg;base64,";
+        return url.StartsWith(prefix, StringComparison.Ordinal) ? Convert.FromBase64String(url[prefix.Length..]) : null;
     }, cancellation);
 }

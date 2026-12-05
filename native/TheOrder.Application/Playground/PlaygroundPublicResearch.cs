@@ -72,12 +72,17 @@ public sealed partial class PlaygroundService
     {
         var input = run.Question;
         if (string.IsNullOrWhiteSpace(input)) return null;
-        var entries = Can(run, "library") ? ReadLibrary(run)?.Entries.ToArray() : null;
+        var entries = Can(run, "library") ? ReadLibrary(run)?.Entries : null;
         var replacements = new List<(string Input, string Marker, string Title)>();
         string nonce = Guid.NewGuid().ToString("N");
-        string? Resolve(string name)
+        string? Resolve(string name, bool requireCatalog)
         {
-            var candidates = entries?.Where(e => Aliases(e).Any(a => Normalize(a) == Normalize(name))).Take(2).ToArray() ?? [];
+            string? normalized = null;
+            bool Matches(LibraryEntry entry) => Aliases(entry).Any(alias => Normalize(alias) == (normalized ??= Normalize(name)));
+            // Keep the catalog-first lookup order for private titles and historic UTF-16 aliases.
+            bool known = entries?.Any(entry => entry.Metadata is not null && Matches(entry)) == true;
+            if (requireCatalog && !known) return null;
+            var candidates = entries?.Where(Matches).Take(2).ToArray() ?? [];
             if (candidates.Length == 1 && candidates[0].Metadata is { } metadata)
                 return PublicCatalogTitle(metadata);
             return candidates.Length == 0 && SafePublicTitle(name, fromCatalog: false) ? name.Trim() : null;
@@ -94,8 +99,7 @@ public sealed partial class PlaygroundService
             string name = match.Groups[1].Value.Trim();
             string before = input[..match.Index].Split(['。', '！', '？', '\r', '\n', '；']).Last();
             bool privateReference = Regex.IsMatch(before, @"笔记|日记|私人|个人观点|我的评价|my notes|my diary|private", RegexOptions.IgnoreCase);
-            var known = entries?.Any(e => e.Metadata is not null && Aliases(e).Any(a => Normalize(a) == Normalize(name))) == true;
-            string? title = privateReference && !known ? null : Resolve(name);
+            string? title = Resolve(name, requireCatalog: privateReference);
             return title is null ? match.Value : Protect(match.Value, title);
         });
         if (entries is not null)

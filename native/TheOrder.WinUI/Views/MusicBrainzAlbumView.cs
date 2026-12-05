@@ -9,6 +9,8 @@ using Microsoft.UI.Xaml.Markup;
 using TheOrder.Application;
 using TheOrder.Presentation;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 // Reuses the readonly media host and shell back path. This page is instantiated once per host;
@@ -34,6 +36,7 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
     private readonly Button search = Button("查找专辑");
     private readonly Button retryCover = Button("重试封面");
     private readonly Button addRelated = Button("添加相关发行版"), savePending = Button("保存为待核验"), restoreAutomatic = Button("恢复自动选择");
+    private readonly MediaUserLinkRows selectionRows;
     private readonly Expander userSelections = new SmoothExpander() { Header = "我的关联与待核验选择", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly Grid searchRow = new() { ColumnSpacing = 8 };
     private readonly CreditColumnsPanel candidates = new();
@@ -65,6 +68,9 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
     private string? requestedCover;
     public MusicBrainzAlbumView()
     {
+        selectionRows = new(userSelections,
+            link => model?.OpenUserLinkAsync(link) ?? Task.CompletedTask,
+            target => model?.RemoveUserLinkAsync(target) ?? Task.CompletedTask, music: true);
         AutomationProperties.SetAutomationId(this, "MusicAlbumDetail");
         AutomationProperties.SetAutomationId(title, "MusicAlbumTitle");
         AutomationProperties.SetAutomationId(status, "MusicAlbumStatus"); AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
@@ -144,7 +150,7 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
         if (entities is not null)
         {
             entityView = new() { Visibility = Visibility.Collapsed };
-            entityView.Configure(entities, OpenMusicSourceAsync, music as IMusicListeningReader);
+            entityView.Configure(entities, ExternalLinkButton.OpenMusicBrainzAsync, music as IMusicListeningReader);
             entityView.ReturnToAlbum = ReturnFromEntity;
             Children.Add(entityView);
         }
@@ -198,7 +204,9 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
         addRelated.IsEnabled = model?.CanAddRelated == true;
         addRelated.Style = model?.CanConfirm == true ? null : (Style)Microsoft.UI.Xaml.Application.Current.Resources["AccentButtonStyle"];
         savePending.Visibility = Visible(model?.PendingReference is not null && model?.Preview is null); savePending.IsEnabled = model?.CanSavePending == true;
-        RenderUserSelections();
+        selectionRows.Show(model?.UserLinks, model?.CanLoad == true);
+        restoreAutomatic.Visibility = Visible(model?.CanRestoreAutomatic == true); restoreAutomatic.IsEnabled = model?.CanRestoreAutomatic == true;
+        userSelections.Visibility = Visible(model?.UserLinks?.Items.Length > 0);
         reject.Visibility = Visible(model?.Displayed is not null || model?.SavedUserTargetId is not null);
         reject.IsEnabled = model?.CanReject == true || model?.CanRevoke == true;
         reject.Content = model?.RelatedSelection == true ? "移除相关发行版" : model?.Displayed is null || model?.State == MusicAlbumState.Ready ? "取消关联" : "排除此发行版";
@@ -219,26 +227,6 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
         var bridgeCover = model?.RelatedSelection == true || model?.State == MusicAlbumState.Preview ? null : source?.CoverUrl ?? item?.CoverUrl;
         SetCover(album?.CoverUrl ?? bridgeCover, bridgeCover);
         QueueStart();
-    }
-    private void RenderUserSelections()
-    {
-        if (userSelections.Content is StackPanel old) old.Children.Clear();
-        var panel = new StackPanel { Spacing = 10 };
-        foreach (var link in model?.UserLinks?.Items ?? [])
-        {
-            var row = new StackPanel { Spacing = 5 };
-            row.Children.Add(Text(14, link.Title));
-            row.Children.Add(Text(12, $"MusicBrainz · {link.Target.Resource} · {link.Target.Id} · " + (link.State == MediaUserLinkState.Pending ? "待核验（不融合资料）" : "相关发行版 → 独立资料")));
-            var commands = new TagFlowPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
-            var open = Button(link.State == MediaUserLinkState.Pending ? "重试查看" : "查看发行版"); var remove = Button("移除关联");
-            open.IsEnabled = remove.IsEnabled = model?.CanLoad == true;
-            open.Click += async (_, _) => { if (model is not null) await model.OpenUserLinkAsync(link); };
-            remove.Click += async (_, _) => { if (model is not null) await model.RemoveUserLinkAsync(link.Target); };
-            commands.Children.Add(open); commands.Children.Add(remove); row.Children.Add(commands); panel.Children.Add(row);
-        }
-        restoreAutomatic.Visibility = Visible(model?.CanRestoreAutomatic == true); restoreAutomatic.IsEnabled = model?.CanRestoreAutomatic == true;
-        userSelections.Content = panel;
-        userSelections.Visibility = Visible(model?.UserLinks?.Items.Length > 0);
     }
     private void RenderReleaseFacts(MusicBrainzAlbum? album, BangumiSubjectDetails? source)
     {
@@ -404,8 +392,7 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
         {
             try
             {
-                if (isMusic)
-                { if (!MusicBrainzReference.TryParse(url, out _) || !await Windows.System.Launcher.LaunchUriAsync(new Uri(url))) throw new InvalidOperationException(); }
+                if (isMusic) await ExternalLinkButton.OpenMusicBrainzAsync(url);
                 else if (bangumiLink is not null) await bangumiLink(url);
             }
             catch { if (active && !disposed) { status.Text = "未能打开来源网页，请稍后重试。"; status.Visibility = Visibility.Visible; } }
@@ -438,16 +425,9 @@ public sealed class MusicBrainzAlbumView : Grid, IDisposable
         release.Packaging is { } packaging && packaging != "None" ? MusicDetailFormatting.Packaging(packaging) : null
     }.Where(x => !string.IsNullOrWhiteSpace(x)));
     internal static string Credit(MusicBrainzCredit value) => MusicDetailFormatting.Credit(value);
-    private static TextBlock Text(double size, string value = "") => new() { FontSize = size, Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-    private static Button Button(string value) => new() { Content = value, MinHeight = 32, CornerRadius = new(6), HorizontalAlignment = HorizontalAlignment.Left };
     private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
     internal Task RefreshAsync() => entityActive ? entityView?.RefreshAsync() ?? Task.CompletedTask : model?.RefreshAsync() ?? Task.CompletedTask;
     internal void Cancel() { if (entityActive) entityView?.Cancel(); else model?.Cancel(); }
-    private static async Task OpenMusicSourceAsync(string url)
-    {
-        if (!MusicBrainzReference.TryParse(url, out _) || !await Windows.System.Launcher.LaunchUriAsync(new Uri(url)))
-            throw new InvalidOperationException("MusicBrainz 原站暂时无法打开。");
-    }
     private async Task OpenEntityAsync(MusicBrainzReference reference)
     {
         if (!active || disposed || entityView is null || !MusicBrainzReference.ValidId(reference.Id)
@@ -657,9 +637,8 @@ public sealed class MusicTrackRowView : StackPanel
         {
             try
             {
-                if (navigate is not null) { await navigate(reference); return; }
-                if (!MusicBrainzReference.TryParse(reference.Url, out _) || !await Windows.System.Launcher.LaunchUriAsync(new Uri(reference.Url)))
-                    throw new InvalidOperationException();
+                if (navigate is null) await ExternalLinkButton.OpenMusicBrainzAsync(reference.Url);
+                else await navigate(reference);
             }
             catch { link.Content = LinkText(label + "（未能打开，可重试）"); }
         };

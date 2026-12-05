@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using TheOrder.Application.Playground;
@@ -8,7 +9,7 @@ internal sealed partial class NativePlaygroundProvider
 {
     private string Wire => Kind == PlaygroundProviderKind.Gemini ? "gemini-interactions" : Kind == PlaygroundProviderKind.Claude ? "claude-messages" : "responses";
     private string GenerationPath => Kind == PlaygroundProviderKind.Gemini ? "interactions" : Kind == PlaygroundProviderKind.Claude ? "messages" : "responses";
-    private JsonArray InitialItems(PlaygroundProviderRequest request)
+    private JsonArray InitialItems(PlaygroundProviderRequest request, out ImmutableArray<InputImage> images)
     {
         if (request.Provider != Kind) throw Invalid("请求的服务商与连接不一致。");
         _ = CleanModel(request.Model); _ = PlaygroundProviderEndpoints.Normalize(Kind, request.Endpoint);
@@ -16,7 +17,7 @@ internal sealed partial class NativePlaygroundProvider
             || request.Messages.Sum(m => (long)m.Text.Length) > MaximumPrivateStateCharacters
             || request.Tools.Sum(t => (long)t.Name.Length + t.Description.Length + t.ParametersJson.Length) > 128000)
             throw Invalid("本轮上下文或工具定义超过安全上限。");
-        var images = ImageCatalog(request);
+        images = ImageCatalog(request);
         var conversationItems = request.ConversationTape is null ? null : ConversationItems(request);
         JsonArray items;
         if (request.Continuation is { } state)
@@ -29,22 +30,23 @@ internal sealed partial class NativePlaygroundProvider
                 || String(envelope["conversation"]) != request.ConversationId.ToString("N")
                 || String(envelope["turn"]) != request.TurnId.ToString("N")
                 || Kind == PlaygroundProviderKind.ChatGPT && String(envelope["account"]) != request.ChatGptAccountId) throw Invalid("已拒绝跨会话、账号或服务商续接。");
-            items = envelope["items"]?.DeepClone() as JsonArray ?? throw Invalid();
+            items = envelope["items"] as JsonArray ?? throw Invalid();
+            envelope.AsObject().Remove("items");
         }
         else
         {
             if (!request.ToolResults.IsEmpty) throw Invalid("工具结果缺少对应的服务商调用状态。");
             items = conversationItems ?? [];
+            int nextImage = 0;
             foreach (var message in request.Messages)
             {
                 if (message.Role is not ("user" or "assistant") || message.Text.Length > 1048576) throw Invalid("对话角色或长度无效。");
-                int messageIndex = items.Count;
                 if (!message.Attachments.IsDefaultOrEmpty)
                 {
                     var content = new JsonArray();
                     if (message.Text.Length != 0) content.Add(new JsonObject { ["type"] = Kind is PlaygroundProviderKind.Gemini or PlaygroundProviderKind.Claude ? "text" : "input_text", ["text"] = message.Text });
                     for (int index = 0; index < message.Attachments.Length; index++)
-                        content.Add(new JsonObject { ["type"] = ImageMarker, ["ref"] = ImageReference(messageIndex, index, message.Attachments[index]) });
+                        content.Add(new JsonObject { ["type"] = ImageMarker, ["ref"] = images[nextImage++].Reference });
                     items.Add(Kind == PlaygroundProviderKind.Gemini ? new JsonObject { ["type"] = "user_input", ["content"] = content }
                         : new JsonObject { ["role"] = message.Role, ["content"] = content });
                 }
@@ -93,13 +95,15 @@ internal sealed partial class NativePlaygroundProvider
             items.Add(new JsonObject { ["role"] = "user", ["content"] = claudeResults });
         return items;
     }
-    private JsonObject BuildRequest(PlaygroundProviderRequest request, JsonArray items, bool stream, bool research = false)
+    private JsonObject BuildRequest(PlaygroundProviderRequest request, bool stream, out JsonArray items)
     {
+        items = InitialItems(request, out var images);
         var capabilities = Capabilities(request.Model, request.Endpoint);
-        var wireItems = ExpandImages(request, items);
-        if (research && ImageCatalog(request).Count != 0) throw Invalid("公开检索不能携带本地图片。");
+        var wireItems = images.IsEmpty ? items : ExpandImages(images, items);
+        bool research = request.Phase == PlaygroundPhase.PublicResearch;
         var body = new JsonObject { ["model"] = CleanModel(request.Model), ["stream"] = Kind == PlaygroundProviderKind.ChatGPT || stream };
         int maximum = Math.Clamp(request.MaximumOutputTokens, 64, 65536);
+        if (capabilities.MaximumOutputTokens is { } modelMaximum) maximum = Math.Min(maximum, modelMaximum);
         var tools = new JsonArray();
         if (!research && capabilities.Tools)
         {
@@ -157,23 +161,23 @@ internal sealed partial class NativePlaygroundProvider
         }
         return body;
     }
+    private IEnumerable<JsonNode?> ToolCallCandidates(IEnumerable<JsonNode?> items) => Kind == PlaygroundProviderKind.Claude
+        ? items.SelectMany(item => item?["content"] as JsonArray ?? Enumerable.Empty<JsonNode?>())
+        : items;
+
     private PlaygroundContinuation MakeContinuation(PlaygroundProviderRequest request, JsonArray items, JsonArray output)
     {
         var callIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in items.Concat(output))
-        {
-            IEnumerable<JsonNode?> calls = Kind == PlaygroundProviderKind.Claude ? item?["content"] as JsonArray ?? [] : new JsonNode?[] { item };
-            foreach (var call in calls)
-                if (String(call?["type"]) is "function_call" or "tool_use"
-                    && !callIds.Add(String(call?[Kind == PlaygroundProviderKind.Claude || Kind == PlaygroundProviderKind.Gemini ? "id" : "call_id"])))
-                    throw Invalid("服务商重复使用了已执行的工具编号。");
-        }
+        foreach (var call in ToolCallCandidates(items.Concat(output)))
+            if (String(call?["type"]) is "function_call" or "tool_use"
+                && !callIds.Add(String(call?[Kind == PlaygroundProviderKind.Claude || Kind == PlaygroundProviderKind.Gemini ? "id" : "call_id"])))
+                throw Invalid("服务商重复使用了已执行的工具编号。");
         foreach (var item in output) items.Add(item?.DeepClone());
-        var data = new JsonObject { ["wire"] = Wire, ["provider"] = Kind.ToString(), ["model"] = CleanModel(request.Model),
+        var envelope = new JsonObject { ["wire"] = Wire, ["provider"] = Kind.ToString(), ["model"] = CleanModel(request.Model),
             ["endpoint"] = PlaygroundProviderEndpoints.Normalize(Kind, request.Endpoint), ["conversation"] = request.ConversationId.ToString("N"),
-            ["turn"] = request.TurnId.ToString("N"), ["items"] = items }.ToJsonString();
-        if (Kind == PlaygroundProviderKind.ChatGPT)
-        { var envelope = JsonNode.Parse(data)!; envelope["account"] = request.ChatGptAccountId; data = envelope.ToJsonString(); }
+            ["turn"] = request.TurnId.ToString("N"), ["items"] = items };
+        if (Kind == PlaygroundProviderKind.ChatGPT) envelope["account"] = request.ChatGptAccountId;
+        var data = envelope.ToJsonString();
         if (data.Length > MaximumPrivateStateCharacters) throw Invalid("本轮服务商上下文超过安全上限，无法继续调用工具。");
         return new(request.Binding, data);
     }

@@ -94,4 +94,40 @@ public sealed class RecognitionOnlineTests
         var result = await engine.RecognizeAsync(Input(), Guid.NewGuid(), true, false, _ => { }, default);
         Assert.True(result.EnrichmentUnavailable); Assert.DoesNotContain(result.Candidates, c => c.Work.Id == "999");
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SameTitleAdaptationDoesNotHideGameAndConflictingWorkRowsCannotChooseAnId(bool byReference)
+    {
+        var rows = new[] { WorkJson, WorkJson.Replace("\"200\"", "\"201\"").Replace("\"object\":\"work\"", "\"object\":\"work\",\"medium\":\"anime\"") };
+        using var http = new HttpClient(new Handler((request, _) => Task.FromResult(Json(request.RequestUri!.AbsolutePath.EndsWith("/search", StringComparison.Ordinal)
+            ? """{"object":"list","items":[{"object":"search_result","target_object":"work","id":"201"},{"object":"search_result","target_object":"work","id":"200"}]}"""
+            : "{\"object\":\"list\",\"items\":[" + string.Join(",", rows) + "]}"))));
+        var catalog = new NextMoeCatalog(new(http, new Credential(), new("https://api.nextmoe.dev/v2/")));
+        async Task<ImmutableArray<WorkMetadata>> Read() => byReference
+            ? await catalog.ResolveReferencesAsync(["vndb:v123"], default)
+            : (await catalog.SearchAsync("星空の航路", null, default)).Items;
+        Assert.Equal("200", Assert.Single(await Read()).Id);
+        rows[1] = WorkJson.Replace("v123", "v456");
+        Assert.Equal(OnlineFailure.InvalidResponse, (await Assert.ThrowsAsync<OnlineException>(Read)).Failure);
+        Array.Reverse(rows);
+        Assert.Equal(OnlineFailure.InvalidResponse, (await Assert.ThrowsAsync<OnlineException>(Read)).Failure);
+    }
+
+    [Theory]
+    [InlineData("789", null, "steam:789")]
+    [InlineData("789", "789", "steam:789")]
+    [InlineData("789", "987", null)]
+    [InlineData("480", null, null)]
+    public async Task StoredSteamAppIdMayRetrieveCandidatesWithoutBecomingPhysicalEvidence(string first, string? second, string? expected)
+    {
+        var entry = Entry(folder: @"C:\synthetic\one");
+        var install = entry.Installations[0] with { SteamAppId = first };
+        entry = entry with { Installations = second is null ? [install] : [install, install with { Id = "other", Folder = @"C:\synthetic\two", SteamAppId = second }] };
+        var evidence = Evidence(new LocalTitleEvidence("Uncatalogued Folder", "folder"));
+        var input = await RecognitionIdentityBuilder.BuildAsync(entry, evidence, Index(), default);
+        Assert.Equal(expected is null ? [] : new[] { expected }, input.References);
+        Assert.Empty(input.Evidence.References);
+    }
 }

@@ -6,11 +6,10 @@ public enum BangumiEpisodesState { Idle, Loading, Ready, Empty, Cancelled, Faile
 public sealed class BangumiEpisodesViewModel(IBangumiEpisodesReader reader) : ObservableState, IDisposable
 {
     public const int MaximumDisplayedRows = 500;
-    private CancellationTokenSource? operation;
-    private long generation;
+    private readonly PageRequest pendingPage = new();
     private bool disposed;
     public string? SubjectId { get; private set; }
-    public long Version => generation;
+    public long Version => pendingPage.Version;
     public BangumiEpisode[] Episodes { get; private set; } = [];
     public int? SelectedType { get; private set; }
     public BangumiEpisode[] VisibleEpisodes => BangumiEpisodeDisplay.Project(Episodes, SelectedType);
@@ -33,13 +32,13 @@ public sealed class BangumiEpisodesViewModel(IBangumiEpisodesReader reader) : Ob
     public void SetSource(string? verifiedBangumiId)
     {
         if (disposed) return;
-        Stop(); SubjectId = BangumiRelationIdentityResolver.ValidSubjectId(verifiedBangumiId) ? verifiedBangumiId : null;
-        Episodes = []; Result = null; NextOffset = 0; SelectedType = null; State = BangumiEpisodesState.Idle; Message = ""; Notify();
+        pendingPage.Cancel(); SubjectId = BangumiRelationIdentityResolver.ValidSubjectId(verifiedBangumiId) ? verifiedBangumiId : null;
+        Episodes = []; Result = null; NextOffset = 0; SelectedType = null; State = BangumiEpisodesState.Idle; Message = ""; NotifyAll();
     }
     public void SetType(int? type)
     {
         if (disposed || !BangumiEpisodeDisplay.ValidType(type) || SelectedType == type) return;
-        SelectedType = type; Notify();
+        SelectedType = type; NotifyAll();
     }
     public Task ExpandAsync() => Result is not null ? Task.CompletedTask : ReadAsync(false, false);
     public Task RefreshAsync() => ReadAsync(true, false);
@@ -48,11 +47,11 @@ public sealed class BangumiEpisodesViewModel(IBangumiEpisodesReader reader) : Ob
     private async Task ReadAsync(bool refresh, bool append)
     {
         if (!CanLoad || SubjectId is not { } id) return;
-        Stop(); var version = generation; var offset = append ? NextOffset : 0;
-        using var request = new CancellationTokenSource(); operation = request;
-        bool Owns() => !disposed && SubjectId == id && generation == version;
+        var offset = append ? NextOffset : 0;
+        using var request = pendingPage.Begin(out var version);
+        bool Owns() => !disposed && SubjectId == id && pendingPage.Version == version;
         bool Accept() => Owns() && !request.IsCancellationRequested;
-        State = BangumiEpisodesState.Loading; Message = "正在读取 Bangumi 章节目录…"; Notify();
+        State = BangumiEpisodesState.Loading; Message = "正在读取 Bangumi 章节目录…"; NotifyAll();
         try
         {
             var result = await reader.LoadAsync(id, offset, refresh, request.Token);
@@ -82,16 +81,14 @@ public sealed class BangumiEpisodesViewModel(IBangumiEpisodesReader reader) : Ob
         }
         finally
         {
-            if (ReferenceEquals(operation, request)) operation = null;
-            if (Owns()) Notify();
+            pendingPage.Complete(request);
+            if (Owns()) NotifyAll();
         }
     }
     public void Cancel()
     {
         if (disposed || !IsBusy) return;
-        Stop(); State = BangumiEpisodesState.Cancelled; Message = "已取消读取，可重试。"; Notify();
+        pendingPage.Cancel(); State = BangumiEpisodesState.Cancelled; Message = "已取消读取，可重试。"; NotifyAll();
     }
-    private void Stop() { generation++; operation?.Cancel(); operation = null; }
-    private void Notify() => Changed(string.Empty);
-    public void Dispose() { if (disposed) return; Stop(); disposed = true; SubjectId = null; Episodes = []; Result = null; }
+    public void Dispose() { if (disposed) return; pendingPage.Cancel(); disposed = true; SubjectId = null; Episodes = []; Result = null; }
 }

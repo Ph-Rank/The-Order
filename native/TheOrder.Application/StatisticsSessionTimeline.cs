@@ -149,7 +149,8 @@ internal sealed class StatisticsSessionTimeline
     private readonly DateOnly? requestedStart;
     private readonly DateOnly today;
     private readonly DateTimeOffset todayEndUtc;
-    private readonly Dictionary<string, int> colorIndices;
+    private readonly ImmutableArray<LibraryEntry> allEntries;
+    private readonly Dictionary<string, DateTimeOffset> earliestByGame = new(StringComparer.Ordinal);
     private readonly List<RecordedSession> sessions = [];
 
     private readonly record struct RecordedSession(string SessionKey, string GameId, string GameName, DateTimeOffset StartUtc, DateTimeOffset EndUtc);
@@ -160,19 +161,23 @@ internal sealed class StatisticsSessionTimeline
         this.requestedStart = requestedStart;
         this.today = today;
         todayEndUtc = PlaytimeStatistics.Midnight(today.AddDays(1), zone);
-        colorIndices = BuildColorMap(allEntries);
+        this.allEntries = allEntries;
     }
 
-    internal static Dictionary<string, int> BuildColorMap(ImmutableArray<LibraryEntry> allEntries)
+    internal void RememberEarliest(string id, DateTimeOffset start) => earliestByGame[id] = start;
+
+    private Dictionary<string, int> BuildColorMap(CancellationToken cancellation)
     {
         var ordered = allEntries
             .Select(entry =>
             {
-                DateTimeOffset earliest = DateTimeOffset.MaxValue;
-                foreach (var session in entry.RecordedSessions)
+                cancellation.ThrowIfCancellationRequested();
+                if (!earliestByGame.TryGetValue(entry.Id, out var earliest))
                 {
-                    if (PlaytimeStatistics.TryGetCompletedWindow(session, out var start, out _) && start < earliest)
-                        earliest = start;
+                    // A per-game filter still uses the same palette ordering as the full library.
+                    earliest = DateTimeOffset.MaxValue;
+                    foreach (var session in entry.Sessions)
+                        if (PlaytimeStatistics.TryGetWindow(session, false, out var start, out _) && start < earliest) earliest = start;
                 }
                 return (entry.Id, Earliest: earliest);
             })
@@ -242,9 +247,10 @@ internal sealed class StatisticsSessionTimeline
         var windowStart = trendBuckets[0].Start;
         var windowEnd = trendBuckets[^1].End;
         var previousCycleDate = windowStart.AddDays(-1);
-        bool includeLeadingCycle = false;
-
-        var allSpans = new List<StatisticsSessionSpan>(extracted.Count);
+        // Slot zero is the day before the first daily bucket. A spanning night may make it visible.
+        var grouped = new List<StatisticsSessionSpan>[trendBuckets.Length + 1];
+        for (int i = 0; i < grouped.Length; i++) grouped[i] = [];
+        var colorIndices = BuildColorMap(cancellation);
         foreach (var (session, wallSegments, actualStart, actualEnd, crossesMidnight) in extracted)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -264,8 +270,7 @@ internal sealed class StatisticsSessionTimeline
 
                     if (pieceEnd > pieceStart && cycle >= previousCycleDate && cycle <= windowEnd)
                     {
-                        if (isDaily && cycle == previousCycleDate) includeLeadingCycle = true;
-                        allSpans.Add(new(
+                        grouped[BucketFor(cycle)].Add(new(
                             session.SessionKey,
                             session.GameId,
                             session.GameName,
@@ -284,40 +289,24 @@ internal sealed class StatisticsSessionTimeline
             }
         }
 
-        var bucketDefs = new List<(DateOnly Start, DateOnly End, string Label)>(trendBuckets.Length + (includeLeadingCycle ? 1 : 0));
-        if (includeLeadingCycle)
-            bucketDefs.Add((previousCycleDate, previousCycleDate, previousCycleDate.ToString("M/d", CultureInfo.InvariantCulture)));
-        foreach (var bucket in trendBuckets)
-            bucketDefs.Add((bucket.Start, bucket.End, bucket.Label));
-
-        var grouped = new List<StatisticsSessionSpan>[bucketDefs.Count];
-        for (int i = 0; i < grouped.Length; i++) grouped[i] = [];
-
-        foreach (var span in allSpans)
+        int BucketFor(DateOnly cycle)
         {
-            cancellation.ThrowIfCancellationRequested();
-            int target = -1;
-            if (!isDaily && span.CycleDate < bucketDefs[0].Start)
+            if (isDaily) return cycle.DayNumber - previousCycleDate.DayNumber;
+            int left = 0, right = trendBuckets.Length - 1;
+            while (left < right)
             {
-                target = 0;
+                int middle = (left + right) / 2;
+                if (trendBuckets[middle].End < cycle) left = middle + 1;
+                else right = middle;
             }
-            else
-            {
-                for (int i = 0; i < bucketDefs.Count; i++)
-                {
-                    if (span.CycleDate >= bucketDefs[i].Start && span.CycleDate <= bucketDefs[i].End)
-                    {
-                        target = i;
-                        break;
-                    }
-                }
-            }
-            if (target >= 0) grouped[target].Add(span);
+            return left + 1;
         }
 
-        var result = ImmutableArray.CreateBuilder<StatisticsSessionBucket>(bucketDefs.Count);
-        for (int i = 0; i < bucketDefs.Count; i++)
+        int firstBucket = grouped[0].Count == 0 ? 1 : 0;
+        var result = ImmutableArray.CreateBuilder<StatisticsSessionBucket>(grouped.Length - firstBucket);
+        for (int i = firstBucket; i < grouped.Length; i++)
         {
+            cancellation.ThrowIfCancellationRequested();
             var orderedSpans = grouped[i]
                 .OrderBy(span => span.CycleDate)
                 .ThenBy(span => span.AxisStartSecond)
@@ -325,7 +314,9 @@ internal sealed class StatisticsSessionTimeline
                 .ThenBy(span => span.GameId, StringComparer.Ordinal)
                 .ThenBy(span => span.SessionKey, StringComparer.Ordinal)
                 .ToImmutableArray();
-            result.Add(new(bucketDefs[i].Start, bucketDefs[i].End, bucketDefs[i].Label, orderedSpans));
+            result.Add(i == 0
+                ? new(previousCycleDate, previousCycleDate, previousCycleDate.ToString("M/d", CultureInfo.InvariantCulture), orderedSpans)
+                : new(trendBuckets[i - 1].Start, trendBuckets[i - 1].End, trendBuckets[i - 1].Label, orderedSpans));
         }
 
         return new(resolvedAxis, result.MoveToImmutable());

@@ -11,7 +11,7 @@ public sealed record CachedCatalogWork(WorkMetadata Metadata, CatalogPresentatio
 {
     public static CachedCatalogWork From(WorkMetadata work) => new(work, work.Presentation);
     [JsonIgnore]
-    public WorkMetadata Work => Metadata with { Presentation = Presentation };
+    public WorkMetadata Work => ReferenceEquals(Metadata.Presentation, Presentation) ? Metadata : Metadata with { Presentation = Presentation };
 }
 public sealed record CatalogPresentationEntry(string Algorithm, CachedCatalogWork Current, CachedCatalogWork? Reference,
     string Signature, BannerChoice? Banner, bool Prepared)
@@ -36,6 +36,8 @@ public interface ICatalogPresentationCache
 {
     Task<CatalogPresentationEntry?> ReadAsync(string id, CancellationToken cancellation);
     Task WriteAsync(CatalogPresentationEntry entry, CancellationToken cancellation);
+    // Optional, short-lived hint. A listed entry still goes through the ordinary guarded read.
+    Task<HashSet<string>?> FindStoredAsync(IReadOnlyList<string> ids, CancellationToken cancellation) => Task.FromResult<HashSet<string>?>(null);
 }
 public sealed record CatalogPreparationMetrics(long CacheHits, long CatalogLoads, long Analyses, long Prepared, long Failed, int Queued);
 
@@ -52,7 +54,7 @@ public sealed partial class CatalogPresentationService(IOnlineCatalog catalog, I
     public const int MaximumEntryBytes = 1024 * 1024;
     private const int MemoryItems = 128, MemoryBytes = 16 * 1024 * 1024, MaximumQueue = 2000;
     private readonly object gate = new();
-    private readonly Dictionary<string, (CatalogPresentationEntry Entry, int Bytes)> memory = [];
+    private readonly Dictionary<string, (CatalogPresentationEntry Entry, int Bytes, LinkedListNode<string> Node)> memory = [];
     private readonly LinkedList<string> lru = [];
     private readonly Queue<string> waiting = [];
     private readonly HashSet<string> queued = [];
@@ -67,8 +69,8 @@ public sealed partial class CatalogPresentationService(IOnlineCatalog catalog, I
     public CatalogPreparationMetrics Metrics { get { lock (gate) return new(cacheHits, catalogLoads, analyses, prepared, failed, queued.Count); } }
     public static bool ValidId(string id) => id.Length is > 0 and <= 16 && id.All(char.IsAsciiDigit);
     private static bool NeedsDisplay(CatalogPresentationEntry entry) =>
-        entry.Work.Presentation is { } p && ((p.LanguageSchema ?? 0) < CatalogLanguage.DisplaySchema || CatalogRelatedWorks.NeedsRefresh(p)) ||
-        entry.ReferenceWork?.Presentation is { } r && ((r.LanguageSchema ?? 0) < CatalogLanguage.DisplaySchema || CatalogRelatedWorks.NeedsRefresh(r));
+        entry.Current.Presentation is { } p && ((p.LanguageSchema ?? 0) < CatalogLanguage.DisplaySchema || CatalogRelatedWorks.NeedsRefresh(p)) ||
+        entry.Reference?.Presentation is { } r && ((r.LanguageSchema ?? 0) < CatalogLanguage.DisplaySchema || CatalogRelatedWorks.NeedsRefresh(r));
     private static bool CoverReady(CatalogPresentationEntry entry) => entry.CoverSchema == CoverSchemaVersion && entry.CatalogCoverKnown &&
         entry.CoverDecision is { Complete: true } decision && decision.Algorithm == CoverAesthetics.Algorithm &&
         decision.InputSignature == CoverAesthetics.Signature(CoverAesthetics.Candidates(entry.Work, entry.CatalogCover)) && decision.SelectedUrl == entry.Work.CoverUrl;
@@ -104,7 +106,9 @@ public sealed partial class CatalogPresentationService(IOnlineCatalog catalog, I
         lock (gate)
         {
             if (!memory.TryGetValue(id, out var value)) return null;
-            lru.Remove(id); lru.AddLast(id); cacheHits++; return value.Entry;
+            if (value.Node.Next is not null) { lru.Remove(value.Node); lru.AddLast(value.Node); }
+            cacheHits++;
+            return value.Entry;
         }
     }
     private void Remember(CatalogPresentationEntry entry)
@@ -113,11 +117,12 @@ public sealed partial class CatalogPresentationService(IOnlineCatalog catalog, I
         if (size > MaximumEntryBytes) return;
         lock (gate)
         {
-            if (memory.Remove(entry.Work.Id, out var old)) bytes -= old.Bytes;
-            lru.Remove(entry.Work.Id);
+            string id = entry.Current.Metadata.Id;
+            if (memory.Remove(id, out var old)) { bytes -= old.Bytes; lru.Remove(old.Node); }
             while (lru.First is { } first && (memory.Count >= MemoryItems || bytes + size > MemoryBytes))
             { lru.RemoveFirst(); if (memory.Remove(first.Value, out var removed)) bytes -= removed.Bytes; }
-            memory[entry.Work.Id] = (entry, size); lru.AddLast(entry.Work.Id); bytes += size;
+            memory.Add(id, (entry, size, lru.AddLast(id)));
+            bytes += size;
         }
     }
     private CatalogPresentationEntry Rebind(CatalogPresentationEntry entry)

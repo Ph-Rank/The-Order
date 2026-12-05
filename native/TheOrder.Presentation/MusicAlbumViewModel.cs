@@ -5,8 +5,7 @@ namespace TheOrder.Presentation;
 public enum MusicAlbumState { Idle, LoadingSource, Matching, LoadingAlbum, Choosing, Preview, Ready, Cancelled, Failed }
 public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader subjects, IMusicBrainzReader music) : ObservableState, IDisposable
 {
-    private CancellationTokenSource? operation;
-    private long generation;
+    private readonly PageRequest pendingPage = new();
     private bool active, disposed;
     public BangumiRelationItem? Item { get; private set; }
     public BangumiSubjectDetailsResult? SourceDetails { get; private set; }
@@ -20,7 +19,7 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
     public MusicAlbumState State { get; private set; }
     public string Message { get; private set; } = "";
     public string SelectionReason { get; private set; } = "";
-    public bool IsBusy => operation is not null || State is MusicAlbumState.LoadingSource or MusicAlbumState.Matching or MusicAlbumState.LoadingAlbum;
+    public bool IsBusy => pendingPage.Pending || State is MusicAlbumState.LoadingSource or MusicAlbumState.Matching or MusicAlbumState.LoadingAlbum;
     public bool CanLoad => active && !disposed && !IsBusy && Item is not null;
     public bool CanConfirm => CanLoad && State == MusicAlbumState.Preview && Source is not null && Preview is not null
         && !MusicBrainzMatching.Assess(Source, Preview.Album.Release).HasIdentityConflict;
@@ -31,11 +30,11 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
     public Task OpenAsync(BangumiRelationItem item, CancellationToken cancellation = default)
     {
         if (disposed) return Task.CompletedTask;
-        Stop(); active = true; Item = item; SourceDetails = null; Source = null; Match = null; SavedUserTargetId = null; Album = Preview = null; SelectionReason = "";
+        pendingPage.Cancel(); active = true; Item = item; SourceDetails = null; Source = null; Match = null; SavedUserTargetId = null; Album = Preview = null; SelectionReason = "";
         UserLinks = null; PendingReference = null; relatedReleaseId = null;
         State = MusicAlbumState.Idle;
         if (item.Kind != BangumiRelationKind.Music || !BangumiRelationIdentityResolver.ValidSubjectId(item.Id))
-        { State = MusicAlbumState.Failed; Message = "音乐条目身份无效，请返回重试。"; Notify(); return Task.CompletedTask; }
+        { State = MusicAlbumState.Failed; Message = "音乐条目身份无效，请返回重试。"; NotifyAll(); return Task.CompletedTask; }
         return ReadAsync(false, false, cancellation);
     }
     public Task RefreshAsync(CancellationToken cancellation = default) => ReadAsync(true, false, cancellation);
@@ -49,17 +48,17 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
         if (MusicBrainzReference.TryParse(query, out var reference))
         {
             if (reference!.Kind is not (MusicBrainzEntityKind.Release or MusicBrainzEntityKind.ReleaseGroup))
-            { Message = "这里请选择 MusicBrainz 发行版或专辑组链接；录音、作品与音乐人是独立资料。"; Notify(); return Task.CompletedTask; }
+            { Message = "这里请选择 MusicBrainz 发行版或专辑组链接；录音、作品与音乐人是独立资料。"; NotifyAll(); return Task.CompletedTask; }
             PendingReference = reference; search = bridge with { Facts = BangumiMusicFacts.Empty with { ExternalIds = [reference] } };
         }
         else
         {
-            if (Uri.TryCreate(query, UriKind.Absolute, out _)) { Message = "请填写专辑名，或 MusicBrainz 发行版／专辑组的链接。"; Notify(); return Task.CompletedTask; }
+            if (Uri.TryCreate(query, UriKind.Absolute, out _)) { Message = "请填写专辑名，或 MusicBrainz 发行版／专辑组的链接。"; NotifyAll(); return Task.CompletedTask; }
             search = bridge with { Title = query, Facts = BangumiMusicFacts.Empty };
         }
         return Request(async (token, accepts) =>
         {
-            State = MusicAlbumState.Matching; Message = "正在查找音乐发行版…"; Preview = null; Notify();
+            State = MusicAlbumState.Matching; Message = "正在查找音乐发行版…"; Preview = null; NotifyAll();
             var found = await music.MatchAsync(search, true, token);
             if (!accepts()) return;
             if (!MusicBrainzValidation.Search(found.Search)) throw new InvalidDataException();
@@ -76,7 +75,7 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
         if (group is null) return ReadAsync(true, true, cancellation);
         return Request(async (token, accepts) =>
         {
-            State = MusicAlbumState.Matching; Message = "正在读取此专辑的其他发行版…"; Notify();
+            State = MusicAlbumState.Matching; Message = "正在读取此专辑的其他发行版…"; NotifyAll();
             var result = await music.EditionsAsync(group, token);
             if (!accepts()) return;
             if (!MusicBrainzValidation.Search(result) || result.Candidates.Any(x => x.ReleaseGroupId != group)) throw new InvalidDataException();
@@ -91,13 +90,18 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
         if (!CanLoad || Item is not { } item) return;
         await Request(async (token, accepts) =>
         {
-            State = MusicAlbumState.LoadingSource; Message = "正在读取音乐条目的发行信息…"; Notify();
+            State = MusicAlbumState.LoadingSource; Message = "正在读取音乐条目的发行信息…"; NotifyAll();
             var details = await subjects.LoadAsync(item.Id, item.Kind, refresh, token);
             if (!accepts()) return;
             if (!BangumiSubjectDetailsService.Valid(item.Id, item.Kind, details.Details)) throw new InvalidDataException();
             SourceDetails = details; Source = MusicAlbumSource.From(details.Details);
-            if (music is IMediaUserLinkReader links) { UserLinks = await links.ReadUserLinksAsync(MediaIdentityContext.From(Source), token); if (!accepts()) return; }
-            State = MusicAlbumState.Matching; Message = "正在查找 MusicBrainz 发行版…"; Notify();
+            if (music is IMediaUserLinkReader links)
+            {
+                var savedLinks = await links.ReadUserLinksAsync(MediaIdentityContext.From(Source), token);
+                if (!accepts()) return;
+                UserLinks = savedLinks;
+            }
+            State = MusicAlbumState.Matching; Message = "正在查找 MusicBrainz 发行版…"; NotifyAll();
             var match = await music.MatchAsync(Source, refresh, token);
             if (!accepts()) return;
             if (!MusicBrainzValidation.Search(match.Search)) throw new InvalidDataException();
@@ -105,7 +109,7 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
             var id = match.ConfirmedReleaseId ?? match.AutomaticReleaseId;
             if (!choose && id is not null)
             {
-                State = MusicAlbumState.LoadingAlbum; Message = "正在读取专辑与曲目…"; Notify();
+                State = MusicAlbumState.LoadingAlbum; Message = "正在读取专辑与曲目…"; NotifyAll();
                 var album = await music.LoadAlbumAsync(id, refresh, token);
                 if (!accepts()) return;
                 Validate(id, album);
@@ -145,7 +149,7 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
         await Request(async (token, accepts) =>
         {
             PendingReference = new(MusicBrainzEntityKind.Release, id);
-            Preview = null; State = MusicAlbumState.LoadingAlbum; Message = "正在读取所选发行版的曲目…"; Notify();
+            Preview = null; State = MusicAlbumState.LoadingAlbum; Message = "正在读取所选发行版的曲目…"; NotifyAll();
             var value = await music.LoadAlbumAsync(id, false, token);
             if (!accepts()) return; Validate(id, value);
             Preview = value; State = MusicAlbumState.Preview;
@@ -167,7 +171,7 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
             || Match?.Search.Candidates.Any(x => x.Id == preview.Album.Release.Id) != true) return;
         await Request(async (token, accepts) =>
         {
-            State = MusicAlbumState.LoadingAlbum; Message = "正在保存发行版选择…"; Notify();
+            State = MusicAlbumState.LoadingAlbum; Message = "正在保存发行版选择…"; NotifyAll();
             await music.ConfirmAsync(source, preview.Album, token);
             if (!accepts()) return;
             relatedReleaseId = null; SavedUserTargetId = preview.Album.Release.Id;
@@ -182,14 +186,14 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
     public void BackToEditions()
     {
         if (!CanLoad || Match is null) return;
-        Preview = null; State = MusicAlbumState.Choosing; Message = "请选择具体发行版。"; Notify();
+        Preview = null; State = MusicAlbumState.Choosing; Message = "请选择具体发行版。"; NotifyAll();
     }
     public async Task RejectAsync(CancellationToken cancellation = default)
     {
         if (!CanReject || Source is not { } source || Displayed?.Album.Release is not { } release) return;
         await Request(async (token, accepts) =>
         {
-            State = MusicAlbumState.LoadingAlbum; Message = "正在取消关联并排除此发行版…"; Notify();
+            State = MusicAlbumState.LoadingAlbum; Message = "正在取消关联并排除此发行版…"; NotifyAll();
             await music.RejectAsync(source, release, token);
             if (!accepts()) return;
             if (SavedUserTargetId == release.Id) SavedUserTargetId = null;
@@ -207,7 +211,7 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
         if (!CanRevoke || Source is not { } source || SavedUserTargetId is not { } id) return;
         await Request(async (token, accepts) =>
         {
-            State = MusicAlbumState.LoadingAlbum; Message = "正在解除已保存的发行版关联…"; Notify();
+            State = MusicAlbumState.LoadingAlbum; Message = "正在解除已保存的发行版关联…"; NotifyAll();
             await music.RevokeAsync(source, id, token); if (!accepts()) return;
             SavedUserTargetId = null;
             Album = Preview = null; SelectionReason = "";
@@ -217,9 +221,9 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
     }
     private async Task Request(Func<CancellationToken, Func<bool>, Task> action, CancellationToken cancellation)
     {
-        Stop(); var version = generation; var item = Item;
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation); operation = request;
-        bool Owns() => !disposed && active && generation == version && Item == item;
+        var item = Item;
+        using var request = pendingPage.Begin(out var version, cancellation);
+        bool Owns() => !disposed && active && pendingPage.Version == version && Item == item;
         bool Accept() => Owns() && !request.IsCancellationRequested;
         try { await action(request.Token, Accept); }
         catch (OperationCanceledException) { if (Owns()) { State = MusicAlbumState.Cancelled; Message = "已取消读取，可重试或返回关联列表。"; } }
@@ -236,11 +240,11 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
         }
         finally
         {
-            if (ReferenceEquals(operation, request)) operation = null;
+            pendingPage.Complete(request);
             if (Owns())
             {
                 if (IsBusy) { State = MusicAlbumState.Cancelled; Message = "已取消读取，可重试。"; }
-                Notify();
+                NotifyAll();
             }
         }
     }
@@ -249,10 +253,8 @@ public sealed partial class MusicAlbumViewModel(IBangumiSubjectDetailsReader sub
     private static string Warnings(params string?[] values) => string.Join(" ", values.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct());
     public void Cancel()
     {
-        if (!CanCancel) return; Stop(); State = MusicAlbumState.Cancelled; Message = "已取消读取，可重试或返回关联列表。"; Notify();
+        if (!CanCancel) return; pendingPage.Cancel(); State = MusicAlbumState.Cancelled; Message = "已取消读取，可重试或返回关联列表。"; NotifyAll();
     }
-    public void Deactivate() { Stop(); active = false; Notify(); }
-    private void Stop() { generation++; operation?.Cancel(); operation = null; }
-    private void Notify() => Changed(string.Empty);
+    public void Deactivate() { pendingPage.Cancel(); active = false; NotifyAll(); }
     public void Dispose() { if (disposed) return; Deactivate(); disposed = true; }
 }

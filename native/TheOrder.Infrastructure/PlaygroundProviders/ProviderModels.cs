@@ -8,11 +8,15 @@ namespace TheOrder.Infrastructure.PlaygroundProviders;
 
 internal sealed partial class NativePlaygroundProvider
 {
+    private readonly object catalogGate = new();
+    private ImmutableDictionary<string, PlaygroundCapabilities> reportedLimits = ImmutableDictionary<string, PlaygroundCapabilities>.Empty;
+    private long directoryRequest, publishedDirectory;
     public Task<ImmutableArray<PlaygroundModel>> ListModelsAsync(string endpoint, CancellationToken cancellation)
         => ListModelsForAccountAsync(endpoint, null, cancellation);
     public async Task<ImmutableArray<PlaygroundModel>> ListModelsForAccountAsync(string endpoint, string? accountId, CancellationToken cancellation)
     {
         endpoint = PlaygroundProviderEndpoints.Normalize(Kind, endpoint);
+        long sequence = Interlocked.Increment(ref directoryRequest);
         var result = ImmutableArray.CreateBuilder<PlaygroundModel>();
         var modelIds = new HashSet<string>(StringComparer.Ordinal);
         var pages = new HashSet<string>(StringComparer.Ordinal);
@@ -46,7 +50,16 @@ internal sealed partial class NativePlaygroundProvider
                         PlaygroundProviderKind.DeepSeek => String(item["name"], String(item["display_name"], id)),
                         _ => String(item["display_name"], id)
                     };
-                    result.Add(new(id, name.Length > 240 ? name[..240] : name, Capabilities(id, endpoint))
+                    var capabilities = CapabilitiesForModel(id);
+                    var (input, output) = Kind switch
+                    {
+                        PlaygroundProviderKind.Claude => (item["max_input_tokens"], item["max_tokens"]),
+                        PlaygroundProviderKind.Gemini => (item["inputTokenLimit"] ?? item["input_token_limit"], item["outputTokenLimit"] ?? item["output_token_limit"]),
+                        _ => (null, null)
+                    };
+                    capabilities = capabilities with { ContextTokens = Integer(input) is > 0 and var context ? context : null,
+                        MaximumOutputTokens = Count(output) is > 0 and var maximum ? maximum : null };
+                    result.Add(new(id, name.Length > 240 ? name[..240] : name, capabilities)
                     {
                         Version = ModelString(item["version"], 128), CreatedAt = ModelCreatedAt(item),
                         GenerationMethods = methods, GenerationMethodsReported = methodsReported,
@@ -59,14 +72,14 @@ internal sealed partial class NativePlaygroundProvider
                 if (Kind == PlaygroundProviderKind.Gemini)
                 {
                     next = ModelString(json["nextPageToken"], 1000) ?? "";
-                    if (next.Length == 0) return result.ToImmutable();
+                    if (next.Length == 0) break;
                     path = "models?pageSize=100&pageToken=" + Uri.EscapeDataString(next);
                 }
                 else if (Kind == PlaygroundProviderKind.Claude)
                 {
                     if (json["has_more"] is not JsonValue flag || !flag.TryGetValue<bool>(out bool more))
                         throw Invalid("Claude 模型目录缺少有效分页终态；未返回不完整列表。");
-                    if (!more) return result.ToImmutable();
+                    if (!more) break;
                     next = ModelString(json["last_id"], 1000) ?? "";
                     if (next.Length == 0 || models.Count == 0) throw Invalid("Claude 模型目录缺少下一页游标；未返回不完整列表。");
                     path = "models?limit=100&after_id=" + Uri.EscapeDataString(next);
@@ -77,9 +90,21 @@ internal sealed partial class NativePlaygroundProvider
                     // complete list; don't guess a foreign pagination protocol.
                     if (Boolean(json["has_more"]) || !string.IsNullOrEmpty(String(json["nextPageToken"])) || !string.IsNullOrEmpty(String(json["next_page"])))
                         throw Invalid("模型目录返回了未支持的分页方式；未将部分目录当成完整结果。");
-                    return result.ToImmutable();
+                    break;
                 }
             }
+            cancellation.ThrowIfCancellationRequested();
+            var complete = result.ToImmutable();
+            if (Kind is PlaygroundProviderKind.Claude or PlaygroundProviderKind.Gemini)
+            {
+                var limits = complete.Where(m => m.Capabilities.ContextTokens.HasValue || m.Capabilities.MaximumOutputTokens.HasValue)
+                    .ToImmutableDictionary(m => m.Id, m => m.Capabilities, StringComparer.Ordinal);
+                lock (catalogGate)
+                {
+                    if (sequence > publishedDirectory) { reportedLimits = limits; publishedDirectory = sequence; }
+                }
+            }
+            return complete;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or IOException)

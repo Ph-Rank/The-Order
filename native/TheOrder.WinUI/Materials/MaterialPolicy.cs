@@ -171,12 +171,18 @@ internal sealed class MaterialPolicy : IDisposable
         catch (Exception exception) { RecordFailure("callback.enqueue", exception); }
     }
 
-    internal void Apply(ResourceDictionary resources)
+    internal (bool EffectsAllowed, bool MotionAllowed, bool HighContrast) Apply(ResourceDictionary resources)
     {
-        if (IsDisposed) return;
+        if (IsDisposed) return default;
         lastResources = resources;
         ResolveOwnedBrushesOnce(resources);
-        var fallback = !ReadState().EffectsAllowed;
+        var state = ReadState();
+        ApplyFallback(!state.EffectsAllowed);
+        return (state.EffectsAllowed && !materialFault, state.MotionAllowed, state.HighContrast == true);
+    }
+
+    private void ApplyFallback(bool fallback)
+    {
         if (lastAppliedFallback == fallback) return;
         var failed = false;
         foreach (var brush in ownedBrushes)

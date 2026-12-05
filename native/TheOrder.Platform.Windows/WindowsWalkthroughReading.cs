@@ -18,17 +18,14 @@ public sealed partial class WindowsWalkthroughSessions
         localReading?.OpenAsync(file, cancellation) ?? throw new InvalidOperationException("本地阅读器未配置。");
     private Task PersistPreferencesAsync(bool enabled, int key, IReadOnlyDictionary<string, int> sources, Dictionary<string, string[]>? notes = null) => Task.Run(async () =>
     {
-        var root = ProfileRoot(); var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-        try
-        {
-            if (configuration.Profile is not NativeProfileStore profile) throw new InvalidOperationException(); profile.ValidateAccess();
-            Dictionary<string, LocalReadingPosition> positions; Dictionary<string, OverlayPagePreference> lastPages; lock (gate) { positions = new(readingPositions); lastPages = new(overlayPages); }
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Preference(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, enabled, key) { CustomShortcut = true, Sources = new(sources), Notes = notes ?? new(notePreferences), Positions = positions,
-                LastPages = lastPages.Where(p => p.Value.Channel < 3).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal), LastChatPages = lastPages.Where(p => p.Value.Channel == 3).Select(p => p.Key).ToArray() });
-            if (bytes.Length > 2 * 1024 * 1024) throw new InvalidDataException("说明文件设置超过容量限制。");
-            await WindowsAtomicFile.WriteAsync(Path.Combine(root, PreferenceName), bytes).ConfigureAwait(false);
-        }
-        finally { foreach (var lease in held) lease.Dispose(); }
+        var root = ProfileRoot();
+        using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+        if (configuration.Profile is not NativeProfileStore profile) throw new InvalidOperationException(); profile.ValidateAccess();
+        Dictionary<string, LocalReadingPosition> positions; Dictionary<string, OverlayPagePreference> lastPages; lock (gate) { positions = new(readingPositions); lastPages = new(overlayPages); }
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Preference(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, enabled, key) { CustomShortcut = true, Sources = new(sources), Notes = notes ?? new(notePreferences), Positions = positions,
+            LastPages = lastPages.Where(p => p.Value.Channel < 3).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal), LastChatPages = lastPages.Where(p => p.Value.Channel == 3).Select(p => p.Key).ToArray() });
+        if (bytes.Length > 2 * 1024 * 1024) throw new InvalidDataException("说明文件设置超过容量限制。");
+        await WindowsAtomicFile.WriteAsync(Path.Combine(root, PreferenceName), bytes).ConfigureAwait(false);
     });
     private static void ValidateNotes(Dictionary<string, string[]> notes)
     {
@@ -36,7 +33,12 @@ public sealed partial class WindowsWalkthroughSessions
         foreach (var pair in notes)
         {
             if (pair.Key.Length > 200 || pair.Value is null || pair.Value.Length > 20 || pair.Value.Distinct(StringComparer.OrdinalIgnoreCase).Count() != pair.Value.Length) throw new InvalidDataException("说明文件记录无效。");
-            foreach (var path in pair.Value) { TheOrder.Domain.LibraryExtras.Path(path); if (!LocalDocuments.Extensions.Contains(Path.GetExtension(path).ToLowerInvariant())) throw new InvalidDataException("说明文件类型不受支持。"); }
+            foreach (var path in pair.Value)
+            {
+                if (path is null) throw new InvalidDataException("说明文件路径无效。");
+                TheOrder.Domain.LibraryExtras.Path(path);
+                if (!LocalDocuments.Extensions.Contains(Path.GetExtension(path).ToLowerInvariant())) throw new InvalidDataException("说明文件类型不受支持。");
+            }
         }
     }
     public async Task ConfigureNotesAsync(string gameId, IEnumerable<string> paths)

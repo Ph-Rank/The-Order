@@ -10,6 +10,33 @@ namespace TheOrder.Tests;
 
 public sealed class ReadingPositionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DamagedOptionalGuideSettingsArePreservedAndDoNotAbortStartup(bool badNote)
+    {
+        using var fixture = new ProfileFixture();
+        using var profile = fixture.Open();
+        var config = profile.Configuration(true);
+        await using var library = new OfflineLibraryClient(new IsolatedLibraryFactory(new NativeLibraryCodec(), config), new LegacyClientTextRules());
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+            Version = 1, profile.Manifest.ProfileId, profile.Manifest.StoreId, Enabled = true, VirtualKey = 0x4a, CustomShortcut = true,
+            Sources = new Dictionary<string, int> { ["g"] = 1 },
+            Notes = new Dictionary<string, string?[]> { ["g"] = badNote ? [null] : [] },
+            LastChatPages = badNote ? Array.Empty<string?>() : new string?[] { null }
+        });
+        var path = Path.Combine(fixture.Root, "native-guide-overlay-v1.json");
+        File.WriteAllBytes(path, bytes);
+        await using (var guide = new WindowsWalkthroughSessions(library, new NoNetwork(), config, new Access()))
+        {
+            await guide.InitializeAsync();
+            Assert.False(guide.CanConfigure);
+            Assert.False(guide.Enabled);
+            Assert.Equal(0, guide.SourceFor("g"));
+        }
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
     [Fact] public async Task LastChatPageUsesOptionalFieldSoOlderReadersCanKeepTheirGuideSettings()
     {
         string folder = Path.Combine(Path.GetTempPath(), "TheOrder-chat-page-" + Guid.NewGuid().ToString("N"));

@@ -8,14 +8,25 @@ param(
   [switch]$AllowProductionProfile,
   [switch]$InstallSdk,
   [switch]$Published,
-  [string]$PublishedPath
+  [string]$PublishedPath,
+  [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*$')][string[]]$TestClass,
+  [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 $taskNative = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $taskRepository = Split-Path $taskNative -Parent
 $taskArtifacts = Join-Path $taskRepository '.artifacts/native-phase1'
 $taskSdkDirectory = Join-Path $taskArtifacts 'tools/dotnet'
-$taskSdkVersion = '10.0.401'
+$taskSdkVersion = (Get-Content -LiteralPath (Join-Path $taskNative 'global.json') -Raw | ConvertFrom-Json).sdk.version
+if ($PSBoundParameters.ContainsKey('TestClass') -and ($Action -ne 'Test' -or !$TestClass -or $TestClass -contains 'SafeStorageExperimentTests')) {
+  throw 'Select a native product test class for -Action Test. SafeStorageExperimentTests is a historical Electron experiment.'
+}
+if ($OutputDirectory -and $Action -notin 'Test','Publish') { throw '-OutputDirectory applies to Test and Publish.' }
+if ($Action -in 'Test','Publish') {
+  if (!$OutputDirectory) { $OutputDirectory = Join-Path $taskRepository ('.artifacts/native-' + $Action.ToLowerInvariant() + '/' + [guid]::NewGuid().ToString('N')) }
+  $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+  if (Test-Path -LiteralPath $OutputDirectory) { throw "Choose a fresh output directory. Already exists: $OutputDirectory" }
+}
 if ($InstallSdk -and $Action -ne 'Run') {
   # Official archive, exact version and SHA-512 from Microsoft's release manifest.
   # No registry, global PATH, workload, administrator or system installer changes.
@@ -34,11 +45,13 @@ if ($Action -ne 'Run' -and -not $DotnetPath) {
   if (Test-Path -LiteralPath $taskLocal) { $DotnetPath = $taskLocal }
   else { $DotnetPath = (Get-Command dotnet -ErrorAction SilentlyContinue).Source }
 }
-if ($Action -ne 'Run' -and -not $DotnetPath) { throw 'Missing .NET 10.0.401 SDK. Install the official SDK, or use -InstallSdk for an isolated archive.' }
+if ($Action -ne 'Run' -and -not $DotnetPath) { throw "Missing .NET $taskSdkVersion SDK. Specify -DotnetPath or use -InstallSdk for an isolated archive." }
+if ($Action -ne 'Run') { $DotnetPath = (Get-Command $DotnetPath -CommandType Application -ErrorAction Stop).Source }
 $taskPreviousTelemetry = $env:DOTNET_CLI_TELEMETRY_OPTOUT
 $taskPreviousData = $env:THE_ORDER_NATIVE_DATA_DIR
 $taskPreviousKind = $env:THE_ORDER_NATIVE_PROFILE_KIND
 $taskPreviousFixture = $env:THE_ORDER_NATIVE_FIXTURE_PROFILE
+$taskPreviousHost = $env:DOTNET_HOST_PATH
 function Invoke-NativeDotnet([string[]]$Arguments) {
   & $DotnetPath @Arguments
   if ($LASTEXITCODE -ne 0) { throw "dotnet failed ($LASTEXITCODE)." }
@@ -47,10 +60,47 @@ Push-Location $taskNative
 try {
   $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
   switch ($Action) {
-    'Restore' { Invoke-NativeDotnet @('restore','TheOrder.slnx','--locked-mode') }
-    'Build' { Invoke-NativeDotnet @('build','TheOrder.slnx','-c',$Configuration,'--no-restore') }
-    'Test' { Invoke-NativeDotnet @('test','TheOrder.Tests/TheOrder.Tests.csproj','-c',$Configuration,'--no-restore','--logger','trx;LogFileName=compatibility.trx','--results-directory',(Join-Path $taskArtifacts 'test-results')) }
-    'Publish' { Invoke-NativeDotnet @('publish','TheOrder.WinUI/TheOrder.WinUI.csproj','-c','Release','--no-restore','-p:NativeProductionCandidate=true','-o',(Join-Path $taskArtifacts 'publish/win-x64')) }
+    'Restore' {
+      foreach ($project in 'TheOrder.WinUI/TheOrder.WinUI.csproj','TheOrder.Tests/TheOrder.Tests.csproj') {
+        Invoke-NativeDotnet @('restore',$project,'--locked-mode','--configfile','NuGet.Config')
+      }
+    }
+    'Build' { Invoke-NativeDotnet @('build','TheOrder.WinUI/TheOrder.WinUI.csproj','-c',$Configuration,'--no-restore') }
+    'Test' {
+      if (!$PSBoundParameters.ContainsKey('Configuration')) { $Configuration = 'Release' }
+      $filter = 'FullyQualifiedName!~SafeStorageExperimentTests'
+      if ($TestClass) {
+        $classes = ($TestClass | ForEach-Object { "FullyQualifiedName~TheOrder.Tests.$_." }) -join '|'
+        $filter += "&($classes)"
+      }
+      $null = New-Item -ItemType Directory -Path $OutputDirectory -ErrorAction Stop
+      $env:THE_ORDER_NATIVE_PROFILE_KIND = 'Test'
+      $env:THE_ORDER_NATIVE_DATA_DIR = Join-Path $OutputDirectory 'profile'
+      $env:THE_ORDER_NATIVE_FIXTURE_PROFILE = '0'
+      $env:DOTNET_HOST_PATH = $DotnetPath
+      $options = @('test','TheOrder.Tests/TheOrder.Tests.csproj','-c',$Configuration,'--no-restore','--filter',$filter,
+        '--logger','trx;LogFileName=product.trx','--results-directory',$OutputDirectory,'--','RunConfiguration.TreatNoTestsAsError=true')
+      Write-Output "Test results: $OutputDirectory"
+      if (!$TestClass -or $TestClass -contains 'WorkerBrokerIntegrationTests') {
+        $bridge = Join-Path $taskRepository 'services/bangumi-auth-worker/test/run-client-bridge.mjs'
+        & node $bridge --native-product $DotnetPath $OutputDirectory @options
+        if ($LASTEXITCODE -ne 0) { throw "Product tests with the local Worker failed ($LASTEXITCODE). See $OutputDirectory." }
+      } else { Invoke-NativeDotnet $options }
+      [xml]$result = Get-Content -LiteralPath (Join-Path $OutputDirectory 'product.trx') -Raw
+      $counts = $result.TestRun.ResultSummary.Counters
+      if ([int]$counts.total -le 0 -or $counts.total -ne $counts.passed) { throw "Incomplete product test run. See $OutputDirectory." }
+      $executedClasses = $result.TestRun.TestDefinitions.UnitTest.TestMethod.className
+      $requiredClasses = if ($TestClass) { $TestClass } else { 'WorkerBrokerIntegrationTests' }
+      foreach ($name in $requiredClasses) {
+        if ("TheOrder.Tests.$name" -notin $executedClasses) { throw "No result for test class $name. See $OutputDirectory." }
+      }
+      Write-Output "Passed $($counts.passed)/$($counts.total). Evidence: $OutputDirectory/product.trx"
+    }
+    'Publish' {
+      $null = New-Item -ItemType Directory -Path $OutputDirectory -ErrorAction Stop
+      Invoke-NativeDotnet @('publish','TheOrder.WinUI/TheOrder.WinUI.csproj','-c','Release','--no-restore','-p:NativeProductionCandidate=true','-p:NativeMultilingualEnabled=false','-o',$OutputDirectory)
+      Write-Output "WinUI Release: $OutputDirectory"
+    }
     'Run' {
       if ($AllowProductionProfile -and ($ProfileKind -ne 'Production' -or $FixtureProfile)) { throw '-AllowProductionProfile requires -ProfileKind Production and cannot be used with -FixtureProfile.' }
       if (-not $DataDirectory -and $AllowProductionProfile) { $DataDirectory = Join-Path $env:LOCALAPPDATA 'TheOrder/Profiles/Production' }
@@ -72,6 +122,7 @@ try {
   }
 } finally {
   Pop-Location
+  if ($null -eq $taskPreviousHost) { Remove-Item Env:DOTNET_HOST_PATH -ErrorAction SilentlyContinue } else { $env:DOTNET_HOST_PATH = $taskPreviousHost }
   if ($null -eq $taskPreviousTelemetry) { Remove-Item Env:DOTNET_CLI_TELEMETRY_OPTOUT -ErrorAction SilentlyContinue } else { $env:DOTNET_CLI_TELEMETRY_OPTOUT = $taskPreviousTelemetry }
   if ($null -eq $taskPreviousData) { Remove-Item Env:THE_ORDER_NATIVE_DATA_DIR -ErrorAction SilentlyContinue } else { $env:THE_ORDER_NATIVE_DATA_DIR = $taskPreviousData }
   if ($null -eq $taskPreviousKind) { Remove-Item Env:THE_ORDER_NATIVE_PROFILE_KIND -ErrorAction SilentlyContinue } else { $env:THE_ORDER_NATIVE_PROFILE_KIND = $taskPreviousKind }

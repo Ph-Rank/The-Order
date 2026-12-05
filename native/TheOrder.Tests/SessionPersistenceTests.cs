@@ -8,6 +8,27 @@ namespace TheOrder.Tests;
 
 public sealed class SessionPersistenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MalformedMigrationOriginRecoversBackupButFutureSessionStillOpensMainReadOnly(bool futureSession)
+    {
+        var entry = SessionTestRig.Entry() with { Status = "wish", Sessions = [new("s", SessionTestRig.Date, SessionTestRig.Date, 0)] };
+        var json = JsonNode.Parse(SessionTestRig.Codec.Encode([entry], SessionTestRig.Date))!;
+        var game = json["games"]![0]!;
+        game["nativeExtras"]!["migrationOrigins"] = new JsonArray((JsonNode?)null);
+        if (futureSession) game["sessions"]![0]!["native"] = new JsonObject { ["version"] = 2 };
+        var original = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(json);
+        var backup = SessionTestRig.Codec.Encode([SessionTestRig.Entry("backup")], SessionTestRig.Date);
+        var disk = new SessionMemoryDisk { Main = original, Backup = backup };
+        using var library = TransactionalLibrary.Open(SessionTestRig.Codec, new SessionMemoryPersistence(disk));
+        Assert.Equal(futureSession ? LibraryRecovery.Main : LibraryRecovery.Backup, library.Snapshot.Recovery);
+        Assert.Equal(futureSession ? LibraryAccess.ValidReadOnly : LibraryAccess.ValidWritable, library.Snapshot.Access);
+        Assert.Equal(futureSession ? "g" : "backup", Assert.Single(library.Snapshot.Entries).Id);
+        Assert.Equal(original, disk.Main);
+        Assert.Equal(0, disk.Writes);
+    }
+
     [Fact]
     public async Task NativeRoundTripPreservesUnknownStartRealBackwardExitAndFractionalTicks()
     {

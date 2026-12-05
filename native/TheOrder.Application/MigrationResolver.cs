@@ -22,9 +22,9 @@ public static class MigrationResolver
             throw new InvalidDataException("Invalid import review.");
         var usedReviews = new HashSet<string>(StringComparer.Ordinal);
         var targetIds = target.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
-        var duplicateRecords = Duplicates(dataset.Games.Select(g => (g.SourceId, g.SourceId)));
-        var duplicateIds = Duplicates(dataset.Games.SelectMany(g => g.Identities.Select(i => (i.Provider + ":" + i.Id, g.SourceId))));
-        var duplicatePaths = Duplicates(dataset.Games.SelectMany(g => g.Installations.Select(i => (ImportPaths.Key(i.Folder), g.SourceId))));
+        var duplicateRecords = Duplicates(dataset.Games.Select(g => g.SourceId));
+        var duplicateIds = Duplicates(dataset.Games.SelectMany(g => g.Identities.Select(i => i.Provider + ":" + i.Id)));
+        var duplicatePaths = Duplicates(dataset.Games.SelectMany(g => g.Installations.Select(i => ImportPaths.Key(i.Folder))));
         var overlappingPaths = OverlappingPaths(target.SelectMany(e => e.Installations.Select(i => ImportPaths.Key(i.Folder)))
             .Concat(dataset.Games.SelectMany(g => g.Installations.Select(i => ImportPaths.Key(i.Folder)))));
         var rows = ImmutableArray.CreateBuilder<ImportRow>(); var operations = ImmutableArray.CreateBuilder<MigrationOperation>();
@@ -35,8 +35,10 @@ public static class MigrationResolver
             var prior = origins.GetValueOrDefault((dataset.Manager, g.SourceId)) ?? [];
             var byId = g.Identities.SelectMany(i => identities.GetValueOrDefault((i.Provider, i.Id)) ?? []).DistinctBy(e => e.Id).ToArray();
             var byPath = g.Installations.SelectMany(i => paths.GetValueOrDefault(ImportPaths.Key(i.Folder)) ?? []).DistinctBy(e => e.Id).ToArray();
-            var reviewPool = prior.Concat(byPath).Concat(byId).Concat(new[] { g.Name, g.OriginalName }.Concat(g.Aliases).Where(n => n.Length > 0)
-                .SelectMany(n => names.GetValueOrDefault(Name(n)) ?? [])).DistinctBy(e => e.Id).Take(20).ToImmutableArray();
+            IEnumerable<LibraryEntry> NameMatches() => new[] { g.Name, g.OriginalName }.Concat(g.Aliases)
+                .Where(n => n.Length > 0).SelectMany(n => names.GetValueOrDefault(Name(n)) ?? []);
+            // Candidate normalization also validates imported titles, including skipped conflict rows.
+            var reviewPool = prior.Concat(byPath).Concat(byId).Concat(NameMatches()).DistinctBy(e => e.Id).Take(20).ToImmutableArray();
             var reviewable = true;
             if (g.NeedsReview || duplicateRecords.Contains(g.SourceId) || g.Identities.Any(i => duplicateIds.Contains(i.Provider + ":" + i.Id))
                 || g.Installations.Any(i => duplicatePaths.Contains(ImportPaths.Key(i.Folder))))
@@ -52,17 +54,7 @@ public static class MigrationResolver
                     throw new InvalidDataException("来源累计值小于需保留的已知会话或记录，不能采用。");
                 if (choice.History == ImportHistoryChoice.AddSourceTotal && !MigrationReview.CanAddSourceTotal(selected, dataset.Manager, g))
                     throw new InvalidDataException("相加后的累计时长超出支持范围。");
-                var fields = ImmutableArray.CreateBuilder<string>();
-                if (GameProgress.Higher(selected.Status, g.Status) != selected.Status) fields.Add("status");
-                if (prior.Count == 0)
-                {
-                    if (selected.Notes.Length == 0 && g.Notes.Length > 0) fields.Add("notes");
-                    if (selected.PersonalRating is null && g.Rating is not null) fields.Add("rating");
-                    if (!selected.Favorite && g.Favorite == true) fields.Add("favorite");
-                    if (g.Categories.Except(selected.Categories).Any()) fields.Add("categories");
-                    if (g.Tags.Except(selected.CustomTags).Any()) fields.Add("tags");
-                    if (selected.LastPlayedAt is null && g.LastPlayed is not null) fields.Add("lastPlayed");
-                }
+                var fields = MissingFields(selected, g, includePersonal: prior.Count == 0);
                 if (choice.History == ImportHistoryChoice.UseSourceTotal && g.TotalSeconds != selected.EffectivePlaySeconds)
                     fields.Add(selected.TotalPlaySeconds == 0 && selected.ManualPlaytime.IsEmpty && selected.Sessions.IsEmpty && selected.PlayCount == 0 ? "history" : "history-total");
                 if (choice.History == ImportHistoryChoice.AddSourceTotal)
@@ -71,18 +63,18 @@ public static class MigrationResolver
                     && (selected.LastPlayedAt is null || DateTimeOffset.TryParse(selected.LastPlayedAt, out var targetLast) && sourceLast > targetLast)
                     && !fields.Contains("lastPlayed")) fields.Add("lastPlayed");
                 fields.Add("lineage"); usedReviews.Add(key);
-                Row(ImportMatch.Confirmed, ImportAction.FillMissing, selected, ["USER_CONFIRMED_IDENTITY_AND_VERSION",
-                    choice.History == ImportHistoryChoice.AddSourceTotal ? "USER_ADDED_SOURCE_TOTAL" : choice.History == ImportHistoryChoice.UseSourceTotal ? "USER_ADOPTED_SOURCE_TOTAL" : "USER_KEPT_EXISTING_HISTORY"], fields.ToImmutable());
-                operations.Add(new(g, selected.Id, selected.Id, fields.ToImmutable(), choice));
+                Fill(selected, ["USER_CONFIRMED_IDENTITY_AND_VERSION",
+                    choice.History == ImportHistoryChoice.AddSourceTotal ? "USER_ADDED_SOURCE_TOTAL" : choice.History == ImportHistoryChoice.UseSourceTotal ? "USER_ADOPTED_SOURCE_TOTAL" : "USER_KEPT_EXISTING_HISTORY"], fields.ToImmutable(), choice);
                 continue;
             }
             if (prior.Count != 0)
             {
                 var previousOrigin = prior.Count == 1 ? prior[0].MigrationOrigins.Single(o => o.Manager == dataset.Manager && o.RecordId == g.SourceId) : null;
+                var sameRecord = previousOrigin is not null && SameRecordExceptProgress(previousOrigin, g);
                 var historyPending = previousOrigin is not null && g.TotalSeconds > 0 && prior[0].EffectivePlaySeconds > 0
                     && g.TotalSeconds != prior[0].EffectivePlaySeconds && !ReviewCovers(previousOrigin, g)
-                    && (previousOrigin.Fields.Any(f => f.Target == "history-pending") || !SameRecordExceptProgress(previousOrigin, g));
-                if (prior.Count == 1 && (SameRecordExceptProgress(previousOrigin!, g)
+                    && (previousOrigin.Fields.Any(f => f.Target == "history-pending") || !sameRecord);
+                if (prior.Count == 1 && (sameRecord
                     || GameProgress.Higher(prior[0].Status, g.Status) != prior[0].Status && ReliableProgressIdentity(prior[0], g)))
                 {
                     var previous = prior[0];
@@ -96,9 +88,8 @@ public static class MigrationResolver
                                 && (previous.LastPlayedAt is null || DateTimeOffset.TryParse(previous.LastPlayedAt, out var targetLast) && sourceLast > targetLast))
                                 progressFields = progressFields.Add("lastPlayed");
                         }
-                        Row(ImportMatch.Confirmed, ImportAction.FillMissing, previous,
+                        Fill(previous,
                             historyPending ? ["PLAYTIME_OVERLAP_CONFLICT", "HIGHER_PROGRESS_ONLY_OTHER_CONFLICTS_PRESERVED"] : ["HIGHER_PROGRESS_ONLY_PREVIOUS_DATA_PRESERVED"], progressFields);
-                        operations.Add(new(g, previous.Id, previous.Id, progressFields));
                     }
                     else if (historyPending) Row(ImportMatch.Conflict, ImportAction.Skip, previous, ["PLAYTIME_OVERLAP_CONFLICT"], ["history"]);
                     else if (MigrationHistoryDates.CanRepair(previous, dataset.Manager, g))
@@ -107,8 +98,7 @@ public static class MigrationResolver
                         if (MigrationHistoryDates.LastPlayed(g) is { } sourceLast
                             && (previous.LastPlayedAt is null || DateTimeOffset.TryParse(previous.LastPlayedAt, out var targetLast) && sourceLast > targetLast))
                             dateFields = dateFields.Add("lastPlayed");
-                        Row(ImportMatch.Confirmed, ImportAction.FillMissing, previous, ["PREVIOUS_ADDITION_DATES_AVAILABLE"], dateFields);
-                        operations.Add(new(g, previous.Id, previous.Id, dateFields));
+                        Fill(previous, ["PREVIOUS_ADDITION_DATES_AVAILABLE"], dateFields);
                     }
                     else Row(ImportMatch.Confirmed, ImportAction.AlreadyImported, previous, ["SAME_SOURCE_RECORD_ALREADY_IMPORTED"]);
                 }
@@ -136,33 +126,24 @@ public static class MigrationResolver
                     if (!conflicts.Contains("LIVE_HISTORY_CONFLICT") && GameProgress.Higher(e.Status, g.Status) != e.Status)
                     {
                         ImmutableArray<string> progressFields = conflicts.Contains("PLAYTIME_OVERLAP_CONFLICT") ? ["status", "lineage", "history-pending"] : ["status", "lineage"];
-                        Row(ImportMatch.Confirmed, ImportAction.FillMissing, e, [.. conflicts, "HIGHER_PROGRESS_ONLY_OTHER_CONFLICTS_PRESERVED"], progressFields);
-                        operations.Add(new(g, e.Id, e.Id, progressFields));
+                        Fill(e, [.. conflicts, "HIGHER_PROGRESS_ONLY_OTHER_CONFLICTS_PRESERVED"], progressFields);
                     }
                     else Row(ImportMatch.Conflict, ImportAction.Skip, e, conflicts.ToImmutable(), blocked.ToImmutable());
                     continue;
                 }
-                var fields = ImmutableArray.CreateBuilder<string>();
-                if (GameProgress.Higher(e.Status, g.Status) != e.Status) fields.Add("status");
-                if (e.Notes.Length == 0 && g.Notes.Length != 0) fields.Add("notes");
-                if (e.PersonalRating is null && g.Rating is not null) fields.Add("rating");
-                if (!e.Favorite && g.Favorite == true) fields.Add("favorite");
-                if (g.Categories.Except(e.Categories).Any()) fields.Add("categories");
-                if (g.Tags.Except(e.CustomTags).Any()) fields.Add("tags");
-                if (e.LastPlayedAt is null && g.LastPlayed is not null) fields.Add("lastPlayed");
+                var fields = MissingFields(e, g, includePersonal: true);
                 if (e.TotalPlaySeconds == 0 && e.ManualPlaytime.IsEmpty && e.Sessions.IsEmpty && e.PlayCount == 0 && g.TotalSeconds > 0) fields.Add("history");
                 else if (g.TotalSeconds > 0) reasons.Add("EXISTING_HISTORY_PRESERVED_NOT_ADDED");
                 if (g.Status != e.Status) reasons.Add(fields.Contains("status") ? "HIGHER_PROGRESS_SELECTED" : "HIGHER_EXISTING_PROGRESS_PRESERVED");
                 if (g.Name != e.Name) reasons.Add("EXISTING_NAME_PRESERVED");
                 reasons.Add("EXTERNAL_ID_AND_EXACT_INSTALLATION");
                 fields.Add("lineage");
-                Row(ImportMatch.Confirmed, ImportAction.FillMissing, e, reasons.ToImmutable(), fields.ToImmutable());
-                operations.Add(new(g, e.Id, e.Id, fields.ToImmutable()));
+                Fill(e, reasons.ToImmutable(), fields.ToImmutable());
             }
             else if (byPath.Length != 0) Row(ImportMatch.Conflict, ImportAction.Skip, byPath[0], ["PATH_WITHOUT_CONFIRMED_IDENTITY"]);
-            else if (new[] { g.Name, g.OriginalName }.Concat(g.Aliases).Where(s => s.Length > 0).Any(n => names.ContainsKey(Name(n))))
+            else if (!reviewPool.IsEmpty)
                 Row(ImportMatch.Candidate, ImportAction.Skip, null, ["TITLE_ONLY_NEVER_MERGED", "BOUNDED_CANDIDATE_LIST_REPREVIEW_BEFORE_SELECTION"],
-                    candidates: [.. new[] { g.Name, g.OriginalName }.Concat(g.Aliases).Where(s => s.Length > 0).SelectMany(n => names.GetValueOrDefault(Name(n)) ?? []).Select(e => ImportHash.Text(e.Id)[..20]).Distinct().Take(20)]);
+                    candidates: [.. NameMatches().Select(e => ImportHash.Text(e.Id)[..20]).Distinct().Take(20)]);
             else
             {
                 var id = "migration-" + key;
@@ -170,12 +151,18 @@ public static class MigrationResolver
                 Row(ImportMatch.Unmatched, ImportAction.Create, null, ["NEW_ENTRY_NO_UNSAFE_IDENTITY_BINDING"], ["name", "status", "rating", "favorite", "categories", "tags", "notes", "installations", "history", "lastPlayed", "addedAt", "lineage"]);
                 operations.Add(new(g, null, id, rows[^1].Fields));
             }
+            void Fill(LibraryEntry entry, ImmutableArray<string> reasons, ImmutableArray<string> fields, ImportReviewDecision? decision = null)
+            {
+                Row(ImportMatch.Confirmed, ImportAction.FillMissing, entry, reasons, fields);
+                operations.Add(new(g, entry.Id, entry.Id, fields, decision));
+            }
             void Row(ImportMatch match, ImportAction action, LibraryEntry? e, ImmutableArray<string> why, ImmutableArray<string> fields = default, ImmutableArray<string> candidates = default)
             {
                 var dates = e is not null && !fields.IsDefault && (fields.Contains("history-add") || fields.Contains("history-dates"))
                     ? MigrationHistoryDates.Build(e, dataset.Manager, g) : null;
-                rows.Add(new(key, match, action, e is null ? null : ImportHash.Text(e.Id)[..20], why, fields.IsDefault ? [] : fields)
-                { CandidateKeys = candidates.IsDefault ? e is null ? [] : [ImportHash.Text(e.Id)[..20]] : candidates,
+                string? targetKey = e is null ? null : ImportHash.Text(e.Id)[..20];
+                rows.Add(new(key, match, action, targetKey, why, fields.IsDefault ? [] : fields)
+                { CandidateKeys = candidates.IsDefault ? targetKey is null ? [] : [targetKey] : candidates,
                     ReviewCandidates = reviewable && prior.Count <= 1 && (match is ImportMatch.Candidate or ImportMatch.Conflict
                         || decisions.ContainsKey(key) || why.Contains("HIGHER_PROGRESS_ONLY_OTHER_CONFLICTS_PRESERVED"))
                         ? [.. reviewPool.Where(t => !t.Sessions.Any(s => s.Native is { IsTerminal: false })).Select(t => MigrationReview.Candidate(t, g, dataset.Manager))] : [],
@@ -199,15 +186,34 @@ public static class MigrationResolver
             throw new InvalidDataException("同一次导入不能把多个来源记录合并到同一条目。");
         return new(dataset, digest, targetScope, rows.ToImmutable(), operations.ToImmutable(), reviews);
     }
+    private static ImmutableArray<string>.Builder MissingFields(LibraryEntry target, ImportGame source, bool includePersonal)
+    {
+        var fields = ImmutableArray.CreateBuilder<string>();
+        if (GameProgress.Higher(target.Status, source.Status) != target.Status) fields.Add("status");
+        if (!includePersonal) return fields;
+        if (target.Notes.Length == 0 && source.Notes.Length != 0) fields.Add("notes");
+        if (target.PersonalRating is null && source.Rating is not null) fields.Add("rating");
+        if (!target.Favorite && source.Favorite == true) fields.Add("favorite");
+        if (source.Categories.Except(target.Categories).Any()) fields.Add("categories");
+        if (source.Tags.Except(target.CustomTags).Any()) fields.Add("tags");
+        if (target.LastPlayedAt is null && source.LastPlayed is not null) fields.Add("lastPlayed");
+        return fields;
+    }
     public static ImmutableArray<ImportedIdentity> Identities(LibraryEntry entry)
         => [.. (entry.Metadata?.References.Where(r => r.Source is "vndb" or "bangumi" or "nextmoe" or "steam").Select(r => new ImportedIdentity(r.Source, r.Id)) ?? [])
             .Concat(entry.MigrationOrigins.Where(o => o.Review is null).SelectMany(o => o.Identities)).Where(MigrationLineage.Identity).Distinct()];
     private static bool SameRecordExceptProgress(MigrationOrigin origin, ImportGame game)
     {
-        if (origin.RecordDigest == ImportHash.Of(game) || origin.ProgressUpdate?.RecordDigest == ImportHash.Of(game) || origin.Review?.SourceRecordDigest == ImportHash.Of(game)) return true;
+        var digest = ImportHash.Of(game);
+        if (origin.RecordDigest == digest || origin.ProgressUpdate?.RecordDigest == digest || origin.Review?.SourceRecordDigest == digest) return true;
         // Includes the v1 mapper that collapsed PotatoVN's 想玩 into planned. No other changed fact is admitted.
-        return GameProgress.Ordered.Where(status => status != game.Status).Any(status =>
-            origin.RecordDigest == ImportHash.Of(game with { Status = status }) || origin.Review?.SourceRecordDigest == ImportHash.Of(game with { Status = status }));
+        foreach (var status in GameProgress.Ordered)
+        {
+            if (status == game.Status) continue;
+            digest = ImportHash.Of(game with { Status = status });
+            if (origin.RecordDigest == digest || origin.Review?.SourceRecordDigest == digest) return true;
+        }
+        return false;
     }
     private static bool ReviewCovers(MigrationOrigin origin, ImportGame game) => origin.Review is { } review
         && GameProgress.Ordered.Any(status => review.SourceRecordDigest == ImportHash.Of(game with { Status = status }));
@@ -227,8 +233,14 @@ public static class MigrationResolver
         foreach (var (key, entry) in data) { if (!result.TryGetValue(key, out var list)) result[key] = list = []; if (list.Count < maximum && !list.Any(x => x.Id == entry.Id)) list.Add(entry); }
         return result;
     }
-    private static HashSet<string> Duplicates(IEnumerable<(string Key, string Record)> data)
-        => data.GroupBy(x => x.Key, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+    private static HashSet<string> Duplicates(IEnumerable<string> keys)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in keys)
+            if (!seen.Add(key)) duplicates.Add(key);
+        return duplicates;
+    }
     private static HashSet<string> OverlappingPaths(IEnumerable<string> paths)
     {
         var all = paths.ToHashSet(StringComparer.Ordinal); var result = new HashSet<string>(StringComparer.Ordinal);
@@ -244,11 +256,12 @@ internal static class MigrationProjection
     internal static LibraryEntry Apply(MigrationOperation operation, ImportDataset dataset, LibraryEntry? old, string now)
     {
         var g = operation.Game;
-        var installations = g.Installations.Select(i => new Installation("import-" + ImportHash.Key(dataset.Manager, g.SourceId + ":" + i.SourceId), i.Folder, i.Executable, [])).ToImmutableArray();
-        var history = g.Sessions.Select(s => new PlaySession(MigrationHistoryDates.SessionId(dataset.Manager, g.SourceId, s), NativeSession.Format(s.Start), NativeSession.Format(s.End), s.Seconds)).ToImmutableArray();
-        var manual = g.Days.Select(d => new ManualPlaytime(MigrationHistoryDates.DayId(dataset.Manager, g.SourceId, d.Date), d.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), d.Seconds,
-            MigrationHistoryDates.DailyNote, now, false)).ToImmutableArray();
-        ImportedHistoryDates? dateCoverage = old is null || operation.Fields.Contains("history")
+        var installations = old is null ? g.Installations.Select(i => new Installation("import-" + ImportHash.Key(dataset.Manager, g.SourceId + ":" + i.SourceId), i.Folder, i.Executable, [])).ToImmutableArray() : default;
+        bool importHistory = old is null || operation.Fields.Contains("history");
+        var history = importHistory ? g.Sessions.Select(s => new PlaySession(MigrationHistoryDates.SessionId(dataset.Manager, g.SourceId, s), NativeSession.Format(s.Start), NativeSession.Format(s.End), s.Seconds)).ToImmutableArray() : default;
+        var manual = importHistory ? g.Days.Select(d => new ManualPlaytime(MigrationHistoryDates.DayId(dataset.Manager, g.SourceId, d.Date), d.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), d.Seconds,
+            MigrationHistoryDates.DailyNote, now, false)).ToImmutableArray() : default;
+        ImportedHistoryDates? dateCoverage = importHistory
             ? !g.Days.IsEmpty || !g.Sessions.IsEmpty ? MigrationHistoryDates.Initial(dataset.Manager, g) : null : null;
         var reportedTotal = checked(g.TotalSeconds - g.Days.Sum(d => d.Seconds));
         var e = old ?? new LibraryEntry(operation.GameId, g.Name, true, null, installations, installations.FirstOrDefault()?.Id,
@@ -263,6 +276,7 @@ internal static class MigrationProjection
                 Status = fields.Contains("status") ? GameProgress.Higher(old.Status, g.Status) : old.Status,
                 Notes = fields.Contains("notes") ? g.Notes : old.Notes,
                 PersonalRating = fields.Contains("rating") ? g.Rating : old.PersonalRating,
+                RatingAspects = fields.Contains("rating") ? null : old.RatingAspects,
                 Favorite = old.Favorite || fields.Contains("favorite"),
                 Categories = fields.Contains("categories") ? [.. old.Categories.Concat(g.Categories).Distinct(StringComparer.Ordinal)] : old.Categories,
                 CustomTags = fields.Contains("tags") ? [.. old.CustomTags.Concat(g.Tags).Distinct(StringComparer.Ordinal)] : old.CustomTags,
@@ -278,33 +292,27 @@ internal static class MigrationProjection
                     throw new InvalidDataException("Historical total requires explicit review.");
                 // Preserve all dated sessions, corrections and launch counts. Only the
                 // undated historical remainder changes; never manufacture daily rows.
-                e = e with { TotalPlaySeconds = g.TotalSeconds - old.ManualPlaytime.Where(m => !m.Undone).Sum(m => m.Seconds) };
+                e = e with { TotalPlaySeconds = g.TotalSeconds - ManualPlaytime.SumActive(old.ManualPlaytime) };
             }
             if (fields.Contains("history-add") || fields.Contains("history-dates"))
             {
                 var repair = fields.Contains("history-dates") && MigrationHistoryDates.CanRepair(old, dataset.Manager, g);
-                if (!repair && (operation.Review?.History != ImportHistoryChoice.AddSourceTotal || !MigrationReview.CanAddSourceTotal(old, dataset.Manager, g)))
-                    throw new InvalidDataException("Historical addition requires explicit review.");
                 var addition = MigrationHistoryDates.Build(old, dataset.Manager, g, now);
+                if (!repair && (operation.Review?.History != ImportHistoryChoice.AddSourceTotal || !MigrationReview.CanAddSeconds(old, addition.AdditionalSeconds)))
+                    throw new InvalidDataException("Historical addition requires explicit review.");
                 if (repair && addition.AdditionalSeconds != 0) throw new InvalidDataException("Date repair cannot add time.");
                 e = e with { TotalPlaySeconds = checked(old.TotalPlaySeconds + addition.AdditionalSeconds - MigrationHistoryDates.AddedDailySeconds(old, addition)),
                     Sessions = addition.Sessions, ManualPlaytime = addition.ManualPlaytime };
                 dateCoverage = addition.Coverage;
             }
         }
-        var sourceFields = new Dictionary<string, string>
-        { ["name"] = "Name.Value", ["status"] = "PlayType", ["rating"] = "MyRate", ["favorite"] = "source favorite", ["categories"] = "data.categoryGroups.json", ["tags"] = "Tags.Value", ["notes"] = "Comment", ["installations"] = "data.galgameSources.json / Path / ExePath", ["history"] = "TotalPlayTime / PlayedTime", ["history-total"] = "TotalPlayTime; explicitly reviewed cumulative total", ["lastPlayed"] = "LastPlayTime", ["addedAt"] = "AddTime", ["lineage"] = "Uuid / Ids / OriginalName / ChineseName" };
-        sourceFields["history-add"] = "source cumulative seconds; explicitly reviewed addition, deduplicated by source record";
-        sourceFields["history-dates"] = "dated history of a previously reviewed addition; total unchanged";
-        sourceFields["history-pending"] = "unresolved cumulative time conflict; no time mutation";
-        if (dataset.Manager != "potatovn")
-            foreach (var field in sourceFields.Keys.ToArray()) sourceFields[field] = dataset.Format + ": " + field;
-        var origin = new MigrationOrigin(dataset.Manager, g.SourceId, ImportHash.Of(g), dataset.DocumentDigest, dataset.Format, now,
-            g.OriginalName, g.Aliases, g.Identities, [.. operation.Fields.Select(f => new ImportedField(f, sourceFields[f], ImportHash.Of(new { f, value = Value(e, f), g.OriginalName, g.Aliases, g.Identities })))],
+        var recordDigest = ImportHash.Of(g);
+        var origin = new MigrationOrigin(dataset.Manager, g.SourceId, recordDigest, dataset.DocumentDigest, dataset.Format, now,
+            g.OriginalName, g.Aliases, g.Identities, [.. operation.Fields.Select(f => new ImportedField(f, SourceField(dataset, f), ImportHash.Of(new { f, value = Value(e, f), g.OriginalName, g.Aliases, g.Identities })))],
             g.Precision switch { ImportTimePrecision.DailyAggregate => "daily-aggregate", ImportTimePrecision.Sessions => "sessions", ImportTimePrecision.SessionsAndDailyAggregate => "sessions-and-daily-aggregate", _ => "undated-total" },
             g.TotalSeconds, g.PlayCount, g.LocalLastPlayed, g.LocalAddedAt, g.Edition, dataset.SourceTimeZone) { HistoryDates = dateCoverage };
         if (operation.Review is { } review)
-            origin = origin with { Review = new(ImportHash.Of(g), dataset.DocumentDigest, review.TargetKey!, review.IdentityAndVersionConfirmed,
+            origin = origin with { Review = new(recordDigest, dataset.DocumentDigest, review.TargetKey!, review.IdentityAndVersionConfirmed,
                 review.History == ImportHistoryChoice.AddSourceTotal ? "add-source-total" : review.History == ImportHistoryChoice.UseSourceTotal ? "use-source-total" : "keep-existing", old?.EffectivePlaySeconds ?? 0, e.EffectivePlaySeconds, now)
                 { AccountedSourceSeconds = review.History == ImportHistoryChoice.AddSourceTotal
                     ? Math.Max(g.TotalSeconds, old is null ? 0 : MigrationReview.SourceSecondsAlreadyAccounted(old, dataset.Manager, g))
@@ -315,8 +323,32 @@ internal static class MigrationProjection
             : e.MigrationOrigins.Replace(previous, previous with {
                 Fields = operation.Fields.Contains("history-pending") && !previous.Fields.Any(f => f.Target == "history-pending")
                     ? previous.Fields.Add(origin.Fields.Single(f => f.Target == "history-pending")) : previous.Fields,
-                ProgressUpdate = operation.Fields.Contains("status") ? new(e.Status, dataset.DocumentDigest, ImportHash.Of(g), now) : previous.ProgressUpdate,
+                ProgressUpdate = operation.Fields.Contains("status") ? new(e.Status, dataset.DocumentDigest, recordDigest, now) : previous.ProgressUpdate,
                 Review = origin.Review ?? previous.Review, HistoryDates = origin.HistoryDates ?? previous.HistoryDates }) };
+    }
+    private static string SourceField(ImportDataset dataset, string field)
+    {
+        var potatoName = field switch
+        {
+            "name" => "Name.Value",
+            "status" => "PlayType",
+            "rating" => "MyRate",
+            "favorite" => "source favorite",
+            "categories" => "data.categoryGroups.json",
+            "tags" => "Tags.Value",
+            "notes" => "Comment",
+            "installations" => "data.galgameSources.json / Path / ExePath",
+            "history" => "TotalPlayTime / PlayedTime",
+            "history-total" => "TotalPlayTime; explicitly reviewed cumulative total",
+            "lastPlayed" => "LastPlayTime",
+            "addedAt" => "AddTime",
+            "lineage" => "Uuid / Ids / OriginalName / ChineseName",
+            "history-add" => "source cumulative seconds; explicitly reviewed addition, deduplicated by source record",
+            "history-dates" => "dated history of a previously reviewed addition; total unchanged",
+            "history-pending" => "unresolved cumulative time conflict; no time mutation",
+            _ => throw new KeyNotFoundException(field)
+        };
+        return dataset.Manager == "potatovn" ? potatoName : dataset.Format + ": " + field;
     }
     private static object? Value(LibraryEntry e, string field) => field switch
     {

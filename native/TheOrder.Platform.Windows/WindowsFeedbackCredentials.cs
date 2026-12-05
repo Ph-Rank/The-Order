@@ -41,9 +41,7 @@ public sealed class WindowsFeedbackCredentials(NativeConfiguration configuration
             if (!credential.IsValid()) throw new JsonException();
             var plain = JsonSerializer.SerializeToUtf8Bytes(
                 new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, credential));
-            byte[] encrypted;
-            try { encrypted = WindowsDataProtection.Protect(plain, true); }
-            finally { CryptographicOperations.ZeroMemory(plain); }
+            var encrypted = WindowsDataProtection.EncryptAndClear(plain);
             if (encrypted.Length > MaximumBytes) throw new JsonException();
             await WriteAsync(profile, path, encrypted, cancellation).ConfigureAwait(false);
             return true;
@@ -72,9 +70,8 @@ public sealed class WindowsFeedbackCredentials(NativeConfiguration configuration
             {
                 var profile = configuration.Profile as NativeProfileStore ?? throw new FeedbackException(FeedbackFailure.Storage);
                 var root = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try { return await action(profile, Path.Combine(root, FileName)).ConfigureAwait(false); }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                return await action(profile, Path.Combine(root, FileName)).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException
                 or JsonException or DataIsolationException or NativeProfileException)

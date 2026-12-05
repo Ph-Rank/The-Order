@@ -43,8 +43,7 @@ public sealed partial class TransactionalLibrary
 
     private void AssertSessionIdentity(GameLaunchIdentity identity, string installationId, bool requireInstallation = true)
     {
-        if (identity.Epoch != epoch || !launchIncarnations.TryGetValue(identity.GameId, out var incarnation) || incarnation != identity.Incarnation
-            || !current.Entries.Any(e => e.Id == identity.GameId && (!requireInstallation || e.Installations.Any(i => i.Id == installationId))))
+        if (!CurrentLaunch(identity, installationId, requireInstallation))
             throw new StaleLibraryRequestException();
     }
 
@@ -65,7 +64,8 @@ public sealed partial class TransactionalLibrary
             var n = target.Native ?? throw new SessionConflictException(); n.Validate();
             if (n.WriterOwner != epoch || n.GameId != identity.GameId) throw new SessionConflictException();
             AssertSessionIdentity(identity, n.InstallationId, !(recover && n.IsTerminal));
-            var game = Find(games, identity.GameId);
+            int index = EntryIndex(identity.GameId);
+            var game = games[index];
             var previous = game.Sessions.FirstOrDefault(s => s.Id == target.Id);
             var old = previous?.Native;
             if (previous is null)
@@ -98,7 +98,7 @@ public sealed partial class TransactionalLibrary
             }
             var projected = n.Project(target.Id);
             if (n.IsTerminal && n.AwaitingRecordingMinimum)
-                return (games.Replace(game, game with { Sessions = game.Sessions.Remove(previous!) }), projected);
+                return (games.SetItem(index, game with { Sessions = game.Sessions.Remove(previous!) }), projected);
             bool countedBefore = old is { AwaitingRecordingMinimum: false };
             bool countedNow = !n.AwaitingRecordingMinimum;
             var delta = checked((countedNow ? projected.Seconds : 0) - (countedBefore ? previous!.Seconds : 0));
@@ -110,13 +110,16 @@ public sealed partial class TransactionalLibrary
                 PlayCount = checked(game.PlayCount + (countedNow && !countedBefore ? 1 : 0)),
                 LastPlayedAt = countedNow && (game.LastPlayedAt is null || string.CompareOrdinal(start, game.LastPlayedAt) > 0) ? start : game.LastPlayedAt
             };
-            return (games.Replace(game, changed), projected);
+            return (games.SetItem(index, changed), projected);
         }, cancellation, sessionMutation: true);
 
     private void ProtectSessionBindings(ImmutableArray<LibraryEntry> before, ImmutableArray<LibraryEntry> after, string? forceNewGeneration)
     {
-        foreach (var e in before)
+        for (int index = 0; index < before.Length; index++)
         {
+            var e = before[index];
+            if (forceNewGeneration != e.Id && index < after.Length && ReferenceEquals(e, after[index])) continue;
+            if (e.Sessions.IsEmpty && !pendingOwnedSessions.ContainsKey(e.Id)) continue;
             var bindings = e.Sessions.Where(s => s.Native is { IsTerminal: false }).Select(s => s.Native!.InstallationId).ToHashSet();
             if (pendingOwnedSessions.TryGetValue(e.Id, out var pending)) bindings.Add(pending);
             if (bindings.Count == 0) continue;

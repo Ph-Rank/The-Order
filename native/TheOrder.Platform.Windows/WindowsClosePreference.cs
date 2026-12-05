@@ -41,13 +41,9 @@ public sealed class WindowsClosePreference(NativeConfiguration configuration)
             return await Task.Run(async () =>
             {
                 var root = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try
-                {
-                    NativeProfileAccess.Validate(configuration);
-                    return await operation(Path.Combine(root, FileName)).ConfigureAwait(false);
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                NativeProfileAccess.Validate(configuration);
+                return await operation(Path.Combine(root, FileName)).ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
         finally { serial.Release(); }

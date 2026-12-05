@@ -1,11 +1,11 @@
 namespace TheOrder.Application;
 
-public sealed class BookBibliographyService(IBookBibliographyProvider provider, IBookBibliographyCache? cache = null,
+public sealed class BookBibliographyService(IBookBibliographyProvider provider, IMediaMetadataCache<BookCacheValue>? cache = null,
     IBookPublicationBindings? choices = null, Func<DateTimeOffset>? clock = null) : IBookBibliographyReader
 {
     public static readonly TimeSpan FreshFor = TimeSpan.FromDays(7), MaximumStaleAge = TimeSpan.FromDays(30);
     private readonly SemaphoreSlim reads = new(1), writes = new(1);
-    private readonly Dictionary<string, BookCacheValue> memory = new(StringComparer.Ordinal);
+    private readonly OrderedDictionary<string, BookCacheValue> memory = new(StringComparer.Ordinal);
     private DateTimeOffset Now => (clock ?? (() => DateTimeOffset.UtcNow))();
     public async Task<BookSearchResult> SearchAsync(BookSearchQuery query, bool refresh, CancellationToken cancellation)
     {
@@ -52,7 +52,11 @@ public sealed class BookBibliographyService(IBookBibliographyProvider provider, 
                 if (cache is not null)
                     try { await cache.WriteAsync(value, cancellation).ConfigureAwait(false); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { warning = "当前书目已读取，本地缓存暂不可保存。"; }
-                cancellation.ThrowIfCancellationRequested(); Put(value); return (value, false, false, warning);
+                // A completed disk replacement is also the memory state if cancellation raced it.
+                if (cache is null || warning is not null) cancellation.ThrowIfCancellationRequested();
+                Put(value);
+                cancellation.ThrowIfCancellationRequested();
+                return (value, false, false, warning);
             }
             catch (BookProviderException e) when (previous is not null && e.Failure is BookFailure.Offline or BookFailure.Timeout or BookFailure.RateLimited or BookFailure.Server)
             { cancellation.ThrowIfCancellationRequested(); Put(previous); return (previous, true, true, "暂时无法更新，显示上次书目资料。" + e.Message); }
@@ -73,7 +77,7 @@ public sealed class BookBibliographyService(IBookBibliographyProvider provider, 
     private void Put(BookCacheValue value)
     {
         memory.Remove(value.Key); memory.Add(value.Key, value);
-        while (memory.Count > 64) memory.Remove(memory.Keys.First());
+        if (memory.Count > 64) memory.RemoveAt(0);
     }
     public async Task<BookPublicationBinding[]> BindingsAsync(BookSource source, CancellationToken cancellation)
     {

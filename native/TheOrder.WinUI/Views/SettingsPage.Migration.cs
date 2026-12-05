@@ -16,7 +16,10 @@ public sealed partial class SettingsPage
     private int migrationGeneration;
     private bool migrationFlowActive;
     private string? migrationReviewKey;
-    private void OnMigrationState(object? sender, PropertyChangedEventArgs e) => SynchronizeMigration();
+    private void OnMigrationState(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ViewModel.CanEdit) or nameof(Migration.CanSelect)) SynchronizeMigration();
+    }
     private void SynchronizeMigration()
     {
         MigrationSelect.IsEnabled = !migrationFlowActive && !managerExportActive && Migration.CanSelect && ViewModel.CanEdit;

@@ -188,25 +188,25 @@
    <Grid x:Name="StatisticsHeader" ColumnSpacing="16" RowSpacing="12">
     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-    <TextBlock Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1" l:Localize.Text="游玩统计" />
+    <TextBlock Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1" Text="{l:Localized Key='游玩统计'}" />
     <views:TagFlowPanel x:Name="StatisticsFilters" Grid.Column="1" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center" MaximumItemWidth="500">
-     <Border x:Name="PeriodTrack" Style="{StaticResource StatsSegmentTrack}" VerticalAlignment="Center" AutomationProperties.AutomationId="StatisticsPeriod" l:Localize.Name="统计区间">
+     <Border x:Name="PeriodTrack" Style="{StaticResource StatsSegmentTrack}" VerticalAlignment="Center" AutomationProperties.AutomationId="StatisticsPeriod" AutomationProperties.Name="{l:Localized Key='统计区间'}">
       <StackPanel Orientation="Horizontal" Spacing="2">
        <ToggleButton x:Name="Period7Days" Style="{StaticResource StatsSegmentItem}" Tag="0" Checked="OnPeriodSegmentChanged" Unchecked="OnPeriodSegmentChanged"
-                     AutomationProperties.AutomationId="StatisticsPeriod:Last7Days" l:Localize.Content="7 天" l:Localize.Name="最近 7 天" />
+                     AutomationProperties.AutomationId="StatisticsPeriod:Last7Days" Content="{l:Localized Key='7 天'}" AutomationProperties.Name="{l:Localized Key='最近 7 天'}" />
        <ToggleButton x:Name="Period30Days" Style="{StaticResource StatsSegmentItem}" Tag="1" IsChecked="True" Checked="OnPeriodSegmentChanged" Unchecked="OnPeriodSegmentChanged"
-                     AutomationProperties.AutomationId="StatisticsPeriod:Last30Days" l:Localize.Content="30 天" l:Localize.Name="最近 30 天" />
+                     AutomationProperties.AutomationId="StatisticsPeriod:Last30Days" Content="{l:Localized Key='30 天'}" AutomationProperties.Name="{l:Localized Key='最近 30 天'}" />
        <ToggleButton x:Name="PeriodThisYear" Style="{StaticResource StatsSegmentItem}" Tag="2" Checked="OnPeriodSegmentChanged" Unchecked="OnPeriodSegmentChanged"
-                     AutomationProperties.AutomationId="StatisticsPeriod:ThisYear" l:Localize.Content="今年" l:Localize.Name="今年" />
+                     AutomationProperties.AutomationId="StatisticsPeriod:ThisYear" Content="{l:Localized Key='今年'}" AutomationProperties.Name="{l:Localized Key='今年'}" />
        <ToggleButton x:Name="PeriodAllTime" Style="{StaticResource StatsSegmentItem}" Tag="3" Checked="OnPeriodSegmentChanged" Unchecked="OnPeriodSegmentChanged"
-                     AutomationProperties.AutomationId="StatisticsPeriod:AllTime" l:Localize.Content="全部" l:Localize.Name="全部记录" />
+                     AutomationProperties.AutomationId="StatisticsPeriod:AllTime" Content="{l:Localized Key='全部'}" AutomationProperties.Name="{l:Localized Key='全部记录'}" />
       </StackPanel>
      </Border>
      <views:SelectedFirstComboBox x:Name="GameChoice" Width="204" VerticalAlignment="Center" DisplayMemberPath="Name"
                                   OptionChanged="OnGameChanged" AutomationProperties.AutomationId="StatisticsGame"
-                                  l:Localize.PlaceholderText="全部作品" l:Localize.Name="统计作品" />
+                                  PlaceholderText="{l:Localized Key='全部作品'}" AutomationProperties.Name="{l:Localized Key='统计作品'}" />
      <Button Click="OnRefresh" Style="{StaticResource SubtleButtonStyle}" Width="34" Height="34" Padding="0" VerticalAlignment="Center"
-             l:Localize.ToolTip="刷新统计" l:Localize.Name="刷新统计" AutomationProperties.AutomationId="StatisticsRefresh">
+             ToolTipService.ToolTip="{l:Localized Key='刷新统计'}" AutomationProperties.Name="{l:Localized Key='刷新统计'}" AutomationProperties.AutomationId="StatisticsRefresh">
       <FontIcon Glyph="&#xE72C;" FontSize="15" />
      </Button>
     </views:TagFlowPanel>
@@ -222,8 +222,8 @@
    <Border x:Name="EmptyShelf" Style="{StaticResource StatisticsCard}" Visibility="Collapsed" Padding="32">
     <StackPanel Spacing="12" HorizontalAlignment="Center">
      <FontIcon Glyph="&#xE9D9;" FontSize="32" Foreground="{ThemeResource TextSecondaryBrush}" />
-     <TextBlock TextAlignment="Center" Style="{StaticResource SectionTitleStyle}" l:Localize.Text="还没有可统计的作品" />
-     <Button HorizontalAlignment="Center" Click="OnImport" l:Localize.Content="导入游戏" />
+     <TextBlock TextAlignment="Center" Style="{StaticResource SectionTitleStyle}" Text="{l:Localized Key='还没有可统计的作品'}" />
+     <Button HorizontalAlignment="Center" Click="OnImport" Content="{l:Localized Key='导入游戏'}" />
     </StackPanel>
    </Border>
 
@@ -236,7 +236,7 @@
        <StackPanel Spacing="4">
         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
          <Border Width="16" Height="2.5" CornerRadius="1.25" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center" />
-         <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" l:Localize.Text="区间时长" />
+         <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" Text="{l:Localized Key='区间时长'}" />
         </StackPanel>
         <TextBlock x:Name="PeriodValue" Style="{StaticResource HeroMetricValue}" AutomationProperties.AutomationId="StatisticsPeriodTime">
          <Run x:Name="PeriodNumber" /><Run x:Name="PeriodUnit" FontSize="14" FontWeight="Normal" Foreground="{ThemeResource TextSecondaryBrush}" />
@@ -246,7 +246,7 @@
       </Border>
       <Border x:Name="LifetimeCard" Style="{StaticResource MetricCell}">
        <StackPanel Spacing="4" VerticalAlignment="Top">
-        <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" l:Localize.Text="累计游玩" />
+        <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" Text="{l:Localized Key='累计游玩'}" />
         <TextBlock x:Name="LifetimeValue" Style="{StaticResource MetricValue}" AutomationProperties.AutomationId="StatisticsLifetime">
          <Run x:Name="LifetimeNumber" /><Run x:Name="LifetimeUnit" FontSize="13" FontWeight="Normal" Foreground="{ThemeResource TextSecondaryBrush}" />
         </TextBlock>
@@ -255,7 +255,7 @@
       </Border>
       <Border x:Name="DaysCard" Style="{StaticResource MetricCell}">
        <StackPanel Spacing="4" VerticalAlignment="Top">
-        <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" l:Localize.Text="活跃天数" />
+        <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" Text="{l:Localized Key='活跃天数'}" />
         <TextBlock x:Name="DaysValue" Style="{StaticResource MetricValue}" AutomationProperties.AutomationId="StatisticsActiveDays">
          <Run x:Name="DaysNumber" /><Run FontSize="13" FontWeight="Normal" Foreground="{ThemeResource TextSecondaryBrush}" Text="天" />
         </TextBlock>
@@ -264,7 +264,7 @@
       </Border>
       <Border x:Name="GamesCard" Style="{StaticResource MetricCell}">
        <StackPanel Spacing="4" VerticalAlignment="Top">
-        <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" l:Localize.Text="游玩作品" />
+        <TextBlock Style="{StaticResource SecondaryTextStyle}" FontSize="13" Text="{l:Localized Key='游玩作品'}" />
         <TextBlock x:Name="GamesValue" Style="{StaticResource MetricValue}" AutomationProperties.AutomationId="StatisticsPlayedGames">
          <Run x:Name="GamesNumber" /><Run FontSize="13" FontWeight="Normal" Foreground="{ThemeResource TextSecondaryBrush}" Text="部" />
         </TextBlock>
@@ -281,17 +281,17 @@
        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
        <StackPanel Spacing="3" VerticalAlignment="Center">
-        <TextBlock Style="{StaticResource StatisticsChartHeading}" l:Localize.Text="游玩趋势" />
+        <TextBlock Style="{StaticResource StatisticsChartHeading}" Text="{l:Localized Key='游玩趋势'}" />
         <TextBlock x:Name="TrendInterval" Style="{StaticResource MetadataTextStyle}" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" />
        </StackPanel>
        <Border x:Name="TrendModeTrack" Grid.Column="1" Style="{StaticResource StatsSegmentTrack}" VerticalAlignment="Center" HorizontalAlignment="Right">
         <StackPanel Orientation="Horizontal" Spacing="2">
          <ToggleButton x:Name="DurationTrendMode" Style="{StaticResource StatsSegmentItem}" IsChecked="True"
                        Checked="OnTrendModeChanged" Unchecked="OnTrendModeChanged"
-                       AutomationProperties.AutomationId="StatisticsDurationMode" l:Localize.Content="时长" />
+                       AutomationProperties.AutomationId="StatisticsDurationMode" Content="{l:Localized Key='时长'}" />
          <ToggleButton x:Name="SessionTrendMode" Style="{StaticResource StatsSegmentItem}"
                        Checked="OnTrendModeChanged" Unchecked="OnTrendModeChanged"
-                       AutomationProperties.AutomationId="StatisticsSessionsMode" l:Localize.Content="游玩时段" />
+                       AutomationProperties.AutomationId="StatisticsSessionsMode" Content="{l:Localized Key='游玩时段'}" />
         </StackPanel>
        </Border>
       </Grid>
@@ -314,14 +314,14 @@
        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
        <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <TextBlock Style="{StaticResource StatisticsChartHeading}" l:Localize.Text="游玩时长排行" />
+        <TextBlock Style="{StaticResource StatisticsChartHeading}" Text="{l:Localized Key='游玩时长排行'}" />
         <TextBlock x:Name="RankingSummary" Grid.Column="1" Style="{StaticResource MetadataTextStyle}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
        </Grid>
        <TextBlock x:Name="RankingEmpty" Grid.Row="1" Style="{StaticResource MetadataTextStyle}" VerticalAlignment="Top"
-                  TextWrapping="Wrap" l:Localize.Text="当前区间暂无游玩时长。" />
+                  TextWrapping="Wrap" Text="{l:Localized Key='当前区间暂无游玩时长。'}" />
        <ScrollViewer x:Name="RankingScroll" Grid.Row="1" MaxHeight="296" VerticalScrollBarVisibility="Auto"
                      HorizontalScrollBarVisibility="Disabled" VerticalScrollMode="Enabled" Visibility="Collapsed"
-                     AutomationProperties.AutomationId="StatisticsRanking" l:Localize.Name="游玩时长排行">
+                     AutomationProperties.AutomationId="StatisticsRanking" AutomationProperties.Name="{l:Localized Key='游玩时长排行'}">
         <ItemsRepeater x:Name="RankingRows" Margin="0,0,10,0">
          <ItemsRepeater.Layout><StackLayout Spacing="6" /></ItemsRepeater.Layout>
          <ItemsRepeater.ItemTemplate>
@@ -366,7 +366,7 @@
        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
        <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <TextBlock Style="{StaticResource StatisticsChartHeading}" l:Localize.Text="书架进度" />
+        <TextBlock Style="{StaticResource StatisticsChartHeading}" Text="{l:Localized Key='书架进度'}" />
         <TextBlock x:Name="ProgressSummary" Grid.Column="1" Style="{StaticResource MetadataTextStyle}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
        </Grid>
        <Grid x:Name="StatusContent" Grid.Row="1" VerticalAlignment="Center" ColumnSpacing="24" RowSpacing="12" SizeChanged="OnStatusSizeChanged">
@@ -379,7 +379,7 @@
           <Viewbox MaxWidth="112" StretchDirection="DownOnly">
            <TextBlock x:Name="CompletionValue" FontSize="26" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
           </Viewbox>
-          <TextBlock x:Name="CompletionLabel" Style="{StaticResource MetadataTextStyle}" HorizontalAlignment="Center" l:Localize.Text="玩过" />
+          <TextBlock x:Name="CompletionLabel" Style="{StaticResource MetadataTextStyle}" HorizontalAlignment="Center" Text="{l:Localized Key='玩过'}" />
           <TextBlock x:Name="CompletionShare" FontSize="11.5" Foreground="{ThemeResource TextTertiaryBrush}" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
          </StackPanel>
         </Grid>
@@ -396,7 +396,7 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="232" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
       <StackPanel x:Name="WeekdayAside" Spacing="12" VerticalAlignment="Center">
        <StackPanel Spacing="4">
-        <TextBlock Style="{StaticResource StatisticsChartHeading}" l:Localize.Text="每周节奏" />
+        <TextBlock Style="{StaticResource StatisticsChartHeading}" Text="{l:Localized Key='每周节奏'}" />
         <TextBlock x:Name="WeekdayHeadline" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}"
                    TextWrapping="Wrap" Margin="0,6,0,0" />
         <TextBlock x:Name="WeekdayPeakDetail" Style="{StaticResource MetadataTextStyle}" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" />

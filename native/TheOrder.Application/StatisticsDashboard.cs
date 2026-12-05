@@ -38,29 +38,42 @@ public static class StatisticsDashboardBuilder
             _ => null
         };
         var sessions = new StatisticsSessionTimeline(request.Entries, request.Zone, requestedStart, today);
-        var report = PlaytimeStatistics.Build(entries, request.Zone, cancellation, sessions.AddSession);
-        var available = report.Days.Where(x => x.Date <= today).ToImmutableArray();
-        var start = requestedStart ?? (available.IsEmpty ? today.AddDays(-29) : available.Min(x => x.Date));
-        var days = available.Where(x => x.Date >= start).ToImmutableArray();
-        var byDay = days.GroupBy(x => x.Date).ToDictionary(x => x.Key, x => x.Sum(y => y.Seconds));
-        var games = days.GroupBy(x => x.GameId, StringComparer.Ordinal)
-            .Select(x => new StatisticsGame(x.Key, x.First().Name, x.Sum(y => y.Seconds)))
-            .Where(x => x.Seconds != 0).OrderByDescending(x => x.Seconds).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Id, StringComparer.Ordinal).ToImmutableArray();
-        var statuses = GameProgress.Ordered.Select(key => new StatisticsStatus(key, GameProgress.Label(key), entries.Count(e => e.Status == key))).ToImmutableArray();
-        var weekdays = new[] { "周一", "周二", "周三", "周四", "周五", "周六", "周日" }
-            .Select((name, index) => new StatisticsWeekday(name, byDay.Where(x => ((int)x.Key.DayOfWeek + 6) % 7 == index).Sum(x => x.Value))).ToImmutableArray();
+        var report = PlaytimeStatistics.Build(entries, request.Zone, cancellation, sessions);
+        // The ledger supplies ascending dates. Advance through the disjoint chart buckets once.
+        var start = requestedStart ?? (report.Days.IsEmpty || report.Days[0].Date > today ? today.AddDays(-29) : report.Days[0].Date);
         var windows = Windows(start, today, request.Period, out var interval);
-        // O(rows + buckets), including old libraries with many dated records.
-        var values = new long[windows.Length];
-        foreach (var day in byDay)
+        var values = new long[windows.Length]; var weekdaySeconds = new long[7];
+        var byDay = new Dictionary<DateOnly, long>();
+        var byGame = new Dictionary<string, (string Name, long Seconds)>(StringComparer.Ordinal);
+        var days = new List<DailyPlaytime>();
+        long period = 0, manual = 0, future = 0; bool estimated = false; int bucket = 0;
+        foreach (var day in report.Days)
         {
             cancellation.ThrowIfCancellationRequested();
-            for (int i = 0; i < windows.Length; i++)
-                if (day.Key >= windows[i].Start && day.Key <= windows[i].End) { values[i] = checked(values[i] + day.Value); break; }
+            if (day.Date > today) { future = checked(future + day.Seconds); continue; }
+            if (day.Date < start) continue;
+            while (windows[bucket].End < day.Date) bucket++;
+            days.Add(day);
+            checked
+            {
+                long seconds = day.Seconds;
+                values[bucket] += seconds; weekdaySeconds[((int)day.Date.DayOfWeek + 6) % 7] += seconds;
+                byDay[day.Date] = byDay.GetValueOrDefault(day.Date) + seconds;
+                var game = byGame.GetValueOrDefault(day.GameId);
+                byGame[day.GameId] = (game.Name ?? day.Name, game.Seconds + seconds);
+                period += seconds; manual += day.ManualSeconds;
+            }
+            estimated |= day.Estimated;
         }
+        var games = byGame.Select(x => new StatisticsGame(x.Key, x.Value.Name, x.Value.Seconds))
+            .Where(x => x.Seconds != 0).OrderByDescending(x => x.Seconds).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Id, StringComparer.Ordinal).ToImmutableArray();
+        var counts = entries.CountBy(e => e.Status).ToDictionary();
+        var statuses = GameProgress.Ordered.Select(key => new StatisticsStatus(key, GameProgress.Label(key), counts.GetValueOrDefault(key))).ToImmutableArray();
+        var weekdays = new[] { "周一", "周二", "周三", "周四", "周五", "周六", "周日" }
+            .Select((name, index) => new StatisticsWeekday(name, weekdaySeconds[index])).ToImmutableArray();
         var trend = windows.Select((x, i) => new StatisticsBucket(x.Start, x.End, x.Label, values[i])).ToImmutableArray();
-        return new(start, today, entries.Length, report.TotalSeconds, days.Sum(x => x.Seconds), byDay.Count(x => x.Value > 0), games.Count(x => x.Seconds > 0),
-            report.UnknownSeconds, report.Days.Where(x => x.Date > today).Sum(x => x.Seconds), days.Sum(x => x.ManualSeconds), days.Any(x => x.Estimated), interval,
+        return new(start, today, entries.Length, report.TotalSeconds, period, byDay.Count(x => x.Value > 0), games.Count(x => x.Seconds > 0),
+            report.UnknownSeconds, future, manual, estimated, interval,
             trend, games, statuses, weekdays, [.. days.OrderByDescending(x => x.Date).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.GameId, StringComparer.Ordinal)])
         {
             SessionTimeline = sessions.Build(trend, cancellation)

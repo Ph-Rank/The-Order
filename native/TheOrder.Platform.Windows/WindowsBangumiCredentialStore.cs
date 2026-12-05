@@ -32,9 +32,7 @@ public sealed class WindowsBangumiCredentialStore(NativeConfiguration configurat
                 profile.Manifest.ProfileId, profile.Manifest.StoreId, token, refresh, credential.Expires, credential.Service?.AbsoluteUri, credential.AccountId), Options))
             : JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId,
                 credential?.WithSecrets((token, _) => token)), Options);
-        byte[] encrypted;
-        try { encrypted = WindowsDataProtection.Protect(plain, true); }
-        finally { CryptographicOperations.ZeroMemory(plain); }
+        var encrypted = WindowsDataProtection.EncryptAndClear(plain);
         cancellation.ThrowIfCancellationRequested();
         await WindowsAtomicFile.WriteAsync(target, encrypted, async stage =>
         {
@@ -91,13 +89,9 @@ public sealed class WindowsBangumiCredentialStore(NativeConfiguration configurat
             {
                 if (configuration.Profile is not NativeProfileStore profile) throw Error();
                 var root = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try
-                {
-                    profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
-                    return await action(Path.Combine(root, FileName), profile).ConfigureAwait(false);
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
+                return await action(Path.Combine(root, FileName), profile).ConfigureAwait(false);
             }, cancellation).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DataIsolationException

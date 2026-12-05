@@ -47,18 +47,14 @@ public sealed class WindowsNextMoeAuthStore(NativeConfiguration configuration) :
             cancellation.ThrowIfCancellationRequested();
             var profile = configuration.Profile as NativeProfileStore ?? throw new OnlineException(OnlineFailure.CredentialStorage);
             profile.ValidateAccess(); var root = NativeProfileAccess.Validate(configuration);
-            var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-            try
-            {
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, record), Json);
-                byte[] encrypted;
-                try { if (bytes.Length > 65536) throw new OnlineException(OnlineFailure.CredentialStorage); encrypted = WindowsDataProtection.Protect(bytes, true); }
-                finally { CryptographicOperations.ZeroMemory(bytes); }
-                profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
-                var receipt = await WindowsAtomicFile.WriteAsync(Path.Combine(root, "native-nextmoe-auth.dpapi"), encrypted).ConfigureAwait(false);
-                if (receipt.Warning is not null) throw new OnlineException(OnlineFailure.CredentialStorage);
-            }
-            finally { foreach (var handle in held) handle.Dispose(); }
+            using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, profile.Manifest.ProfileId, profile.Manifest.StoreId, record), Json);
+            byte[] encrypted;
+            try { if (bytes.Length > 65536) throw new OnlineException(OnlineFailure.CredentialStorage); encrypted = WindowsDataProtection.Protect(bytes, true); }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+            profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
+            var receipt = await WindowsAtomicFile.WriteAsync(Path.Combine(root, "native-nextmoe-auth.dpapi"), encrypted).ConfigureAwait(false);
+            if (receipt.Warning is not null) throw new OnlineException(OnlineFailure.CredentialStorage);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { throw new OnlineException(OnlineFailure.CredentialStorage); }
         finally { serial.Release(); }

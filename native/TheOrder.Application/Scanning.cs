@@ -68,7 +68,8 @@ public sealed partial class BoundedScanner(IFilesystemIdentity identity, IScanFi
                 if (!InstallationPreflightService.SameObservation(item.Observation, directory.Observation!) || !InScope(directory.Observation!))
                 { Warn(UiText.Get("排队目录的身份、链接或授权范围已变化，已跳过。请重新扫描。")); continue; }
                 if (!visited.Add(directory.Observation!.Identity)) continue;
-                var executables = new List<string>(); var scripts = new List<string>(); var subdirectories = new List<PathObservation>();
+                var launchFiles = new List<string>(); var subdirectories = new List<PathObservation>();
+                var launchEvidence = new DirectoryLaunchEvidence();
                 bool deeperDirectory = false;
                 try
                 {
@@ -78,6 +79,7 @@ public sealed partial class BoundedScanner(IFilesystemIdentity identity, IScanFi
                         current = current with { Entries = current.Entries + 1 };
                         if (current.Entries > limits.MaxEntries) throw new ScanLimitException();
                         if (entry.IsReparsePoint) continue; // Old scanner excludes links. Never follow loops or read external trees.
+                        launchEvidence.Observe(entry);
                         if (entry.IsDirectory)
                         {
                             if (ScanDirectoryPolicy.SkipChild(item.Observation, entry.Name)) continue;
@@ -90,11 +92,14 @@ public sealed partial class BoundedScanner(IFilesystemIdentity identity, IScanFi
                                 else Warn(UiText.Get("子目录不可读取或包含不支持的链接，已跳过。"));
                             }
                         }
-                        else if (IsGameExecutable(entry.Name)) executables.Add(entry.Path);
-                        else if (IsLauncherScript(entry.Name)) scripts.Add(entry.Path);
+                        else if (LaunchFileDiscovery.IsLaunchFile(entry.Name)) launchFiles.Add(entry.Path);
                     }
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Warn(UiText.Get("有目录无法读取或已消失，已跳过。")); continue; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    if (item.Depth == 0) return Result(ScanStatus.Failed, UiText.Get("无法读取所选目录，请检查驱动器连接和目录权限后重试。"));
+                    Warn(UiText.Get("有目录无法读取或已消失，已跳过。")); continue;
+                }
                 RequireCurrentRoot();
                 // Discard discoveries if the enumerated path changed while its entries were read.
                 var after = identity.Inspect(itemPath);
@@ -102,12 +107,10 @@ public sealed partial class BoundedScanner(IFilesystemIdentity identity, IScanFi
                 { Warn(UiText.Get("枚举期间目录发生变化，本目录结果已丢弃。请重新扫描。")); continue; }
                 // A launcher-only folder is also importable; recognition still reads titles
                 // and available exe evidence only. No script is interpreted or executed.
-                if (executables.Count == 0) executables.AddRange(scripts);
-                if (executables.Count > 0)
+                var name = launchFiles.Count == 0 ? "" : ScanDirectoryPolicy.CandidateName(directory.Observation, authorizedRoot);
+                var sorted = launchEvidence.ScanChoices(launchFiles, name);
+                if (!sorted.IsEmpty)
                 {
-                    var name = ScanDirectoryPolicy.CandidateName(directory.Observation);
-                    var sorted = executables.OrderByDescending(p => Compact(Path.GetFileNameWithoutExtension(p)) == Compact(name))
-                        .ThenBy(p => p, StringComparer.CurrentCulture).ToImmutableArray();
                     candidates.Add(new(Guid.NewGuid().ToString(), name, directory.Observation, sorted,
                         UiText.Format($"根目录发现 {sorted.Length} 个候选启动文件；未执行、未识别作品资料。"), preflight.Check(itemPath, observed, cancellation)));
                 }
@@ -121,6 +124,7 @@ public sealed partial class BoundedScanner(IFilesystemIdentity identity, IScanFi
                 current = current with { Candidates = candidates.Count };
                 if (current.Directories == 1 || lastReport.ElapsedMilliseconds >= 50) { progress?.Report(current); lastReport.Restart(); }
             }
+            cancellation.ThrowIfCancellationRequested();
             RequireCurrentRoot();
             return Result(candidates.Count == 0 ? ScanStatus.NoCandidates : ScanStatus.Completed,
                 truncation == ScanTruncation.DepthLimit ? UiText.Get("扫描已完成，但因深度限制可能未检查全部目录。请缩小扫描范围后重试。") :
@@ -144,11 +148,10 @@ public sealed partial class BoundedScanner(IFilesystemIdentity identity, IScanFi
         catch (Exception e) when (e is InvalidDataException or ScanLimitException or IOException or UnauthorizedAccessException)
         { return Result(ScanStatus.Failed, e is ScanLimitException ? UiText.Get("扫描范围达到上限，请选择更具体的目录。") : e.Message); }
         void Warn(string message) { if (warnings.Count < 100) warnings.Add(message); }
-        ScanResult Result(ScanStatus status, string message) => new(status, candidates.ToImmutable(), current with { Candidates = candidates.Count }, warnings.ToImmutable(), message) { Truncation = truncation };
+        ScanResult Result(ScanStatus status, string message) => new(status, status == ScanStatus.Completed ? candidates.ToImmutable() : [],
+            current with { Candidates = candidates.Count }, warnings.ToImmutable(), message) { Truncation = truncation };
     }
     private sealed class ScanLimitException : Exception;
-    private static string Compact(string name) => NonAlphanumeric().Replace(name.ToLowerInvariant(), "");
     [GeneratedRegex(@"^(?:unins\d*|uninstall(?:er)?|setup|install(?:er)?|vcredist.*|vc_redist.*|dxsetup|directx.*|redist.*|unitycrashhandler.*|crashreport.*|updater?|configure|configuration)(?:[._ -].*)?\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex ExcludedExecutable();
-    [GeneratedRegex(@"[^\p{L}\p{N}]")] private static partial Regex NonAlphanumeric();
     [GeneratedRegex(@"(?:^|[\\/])(?:汉化补丁|补丁|patches|_patch|backup|beifen)(?:[\\/]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex PatchDirectory();
 }

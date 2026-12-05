@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 using TheOrder.Presentation;
@@ -45,8 +46,7 @@ public sealed partial class SettingsPage : Page
     public Func<Task>? CredentialSaved { get; set; }
     public Func<MaterialMode, Task>? ChangeMaterialMode { get; set; }
     // MainWindow owns persisted intent; system policy owns effective state.
-    internal void ShowMaterialState(MaterialMode mode, bool effectsAllowed, bool highContrast,
-        bool controlledAdvanced, bool readOnly, string? notice)
+    internal void ShowMaterialState(MaterialMode mode, bool readOnly, string? notice)
     {
         synchronizing = true;
         MaterialChoice.OptionIndex = mode == MaterialMode.Opaque ? (int)MaterialMode.Standard : (int)mode;
@@ -70,29 +70,70 @@ public sealed partial class SettingsPage : Page
             new(BackupCategory, BackupPanel), new(UpdatesCategory, UpdatesPanel),
             new(HelpCategory, HelpPanel)
         ];
-        Loaded += (_, _) => { Migration.PropertyChanged += OnMigrationState; ViewModel.PropertyChanged += OnMigrationState; SynchronizeMigration(); };
-        Unloaded += (_, _) => { Migration.PropertyChanged -= OnMigrationState; ViewModel.PropertyChanged -= OnMigrationState; CancelMigrationDialog(); Migration.Clear(); };
-        Loaded += (_, _) => Bangumi.RefreshState();
-        Unloaded += (_, _) => { Bangumi.Cancel(); BangumiToken.Password = ""; BangumiEditor.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; };
-        Unloaded += (_, _) => { Vndb.Cancel(); CloseVndbEditor(); };
-        Loaded += (_, _) => { Backups.PropertyChanged += OnBackupState; SynchronizeBackups(); };
-        Unloaded += (_, _) => { Backups.PropertyChanged -= OnBackupState; };
-        Loaded += (_, _) => { NextMoe.PropertyChanged += OnNextMoeState; SynchronizeNextMoe(); };
-        Unloaded += (_, _) => { NextMoe.PropertyChanged -= OnNextMoeState; };
-        Loaded += (_, _) => { Updates.PropertyChanged += OnUpdateState; SynchronizeUpdate(); };
-        Unloaded += (_, _) => Updates.PropertyChanged -= OnUpdateState;
-        Loaded += (_, _) => { Languages.PropertyChanged += OnLanguageState; SynchronizeLanguage(); };
-        Unloaded += (_, _) => Languages.PropertyChanged -= OnLanguageState;
-        Loaded += (_, _) => { ContentLanguages.PropertyChanged += OnContentLanguageState; SynchronizeContentLanguage(); };
-        Unloaded += (_, _) => ContentLanguages.PropertyChanged -= OnContentLanguageState;
-        Loaded += async (_, _) => { Online.PropertyChanged += OnCredentialState; await Online.CheckCredentialAsync(); if (IsLoaded) SynchronizeCredential(); };
-        Loaded += (_, _) => { ViewModel.PropertyChanged += OnState; Synchronize(); };
-        Loaded += (_, _) => { Browsing.PropertyChanged += OnBrowseState; SynchronizeBrowsing(); };
-        Unloaded += (_, _) => Browsing.PropertyChanged -= OnBrowseState;
-        Unloaded += (_, _) => { ViewModel.PropertyChanged -= OnState; Online.PropertyChanged -= OnCredentialState; ApiCredential.Password = ""; editingCredential = false; };
+        Loaded += OnSettingsLoaded;
+        Unloaded += OnSettingsUnloaded;
     }
+
+    private async void OnSettingsLoaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        Migration.PropertyChanged += OnMigrationState;
+        ViewModel.PropertyChanged += OnMigrationState;
+        Backups.PropertyChanged += OnBackupState;
+        NextMoe.PropertyChanged += OnNextMoeState;
+        Updates.PropertyChanged += OnUpdateState;
+        Languages.PropertyChanged += OnLanguageState;
+        ContentLanguages.PropertyChanged += OnContentLanguageState;
+        Online.PropertyChanged += OnCredentialState;
+        ViewModel.PropertyChanged += OnState;
+        Browsing.PropertyChanged += OnBrowseState;
+
+        SynchronizeMigration();
+        Bangumi.RefreshState();
+        SynchronizeBackups();
+        SynchronizeNextMoe();
+        SynchronizeUpdate();
+        SynchronizeLanguage();
+        SynchronizeContentLanguage();
+        var credential = Online.CheckCredentialAsync();
+        Synchronize();
+        SynchronizeBrowsing();
+        await credential;
+        if (IsLoaded) SynchronizeCredential();
+    }
+
+    private void OnSettingsUnloaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        Migration.PropertyChanged -= OnMigrationState;
+        ViewModel.PropertyChanged -= OnMigrationState;
+        Backups.PropertyChanged -= OnBackupState;
+        NextMoe.PropertyChanged -= OnNextMoeState;
+        Updates.PropertyChanged -= OnUpdateState;
+        Languages.PropertyChanged -= OnLanguageState;
+        ContentLanguages.PropertyChanged -= OnContentLanguageState;
+        Online.PropertyChanged -= OnCredentialState;
+        ViewModel.PropertyChanged -= OnState;
+        Browsing.PropertyChanged -= OnBrowseState;
+
+        CancelMigrationDialog();
+        Migration.Clear();
+        Bangumi.Cancel();
+        CloseTokenEditor(BangumiEditor, BangumiToken);
+        Vndb.Cancel();
+        CloseTokenEditor(VndbEditor, VndbToken);
+        ApiCredential.Password = "";
+        editingCredential = false;
+    }
+
+    private static void CloseTokenEditor(FrameworkElement editor, PasswordBox entry)
+    {
+        entry.Password = "";
+        editor.Visibility = Visibility.Collapsed;
+    }
+
     private void OnUpdateState(object? sender, PropertyChangedEventArgs e)
     {
+        // Notify publishes the complete state together, including progress and channel changes.
+        if (e.PropertyName != nameof(Updates.Message)) return;
         var wasVisible = UpdateHighlights.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
         SynchronizeUpdate();
         if (!wasVisible && Updates.HasUpdate)
@@ -136,9 +177,12 @@ public sealed partial class SettingsPage : Page
     }
     private void OnCancelUpdate(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => Updates.Cancel();
     internal void ChooseUpdateChannelTest(int index) => UpdateChannelChoice.OptionIndex = index;
-    private void OnBrowseState(object? sender, PropertyChangedEventArgs e) => SynchronizeBrowsing();
-    private void OnLanguageState(object? sender, PropertyChangedEventArgs e) => SynchronizeLanguage();
-    private void OnContentLanguageState(object? sender, PropertyChangedEventArgs e) => SynchronizeContentLanguage();
+    private void OnBrowseState(object? sender, PropertyChangedEventArgs e)
+    { if (e.PropertyName == nameof(Browsing.CanChange)) SynchronizeBrowsing(); }
+    private void OnLanguageState(object? sender, PropertyChangedEventArgs e)
+    { if (e.PropertyName == nameof(Languages.CanChange)) SynchronizeLanguage(); }
+    private void OnContentLanguageState(object? sender, PropertyChangedEventArgs e)
+    { if (e.PropertyName == nameof(ContentLanguages.Preference)) SynchronizeContentLanguage(); }
     private void SynchronizeContentLanguage()
     {
         synchronizing = true;

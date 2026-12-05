@@ -57,6 +57,30 @@ public sealed class ManagerInterchangeTests
         if (manager == "lunabox") Assert.Equal(new DateTime(2026, 1, 2, 14, 45, 0, DateTimeKind.Utc), game.Sessions[0].Start.UtcDateTime);
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(28, false)]
+    [InlineData(28, true)]
+    public async Task ReinaImportRequiresACompletedRollbackJournal(int headerLength, bool pending)
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fixtures", "migration", "interchange", "reinamanager-sqlite32.zip");
+        using var archive = new MemoryStream();
+        using (var source = File.OpenRead(fixture)) source.CopyTo(archive);
+        using (var zip = new ZipArchive(archive, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var database = zip.Entries.Single(entry => entry.Name.EndsWith(".db", StringComparison.OrdinalIgnoreCase));
+            using var journal = zip.CreateEntry(database.FullName + "-journal").Open();
+            var header = new byte[headerLength];
+            if (pending) header[0] = 0xd9;
+            journal.Write(header);
+            if (headerLength != 0) journal.Write(new byte[512]); // Page data may remain in PERSIST mode.
+        }
+        archive.Position = 0;
+        var read = new ManagerImportAdapter().ReadAsync(archive, ImportHash.Bytes(archive.ToArray()));
+        if (pending) await Assert.ThrowsAsync<InvalidDataException>(() => read);
+        else Assert.Equal(5400, Assert.Single((await read).Games).TotalSeconds);
+    }
+
     [Theory] [InlineData("potatovn")] [InlineData("vnite")] [InlineData("playnite")] [InlineData("reinamanager")] [InlineData("lunabox")]
     public async Task AThousandSyntheticGamesRetainDistinctIdentitiesAndIdempotentPlans(string manager)
     {
@@ -124,6 +148,14 @@ public sealed class ManagerInterchangeTests
         using var zip = new ZipArchive(new MemoryStream(package.Archive.ToArray())); Assert.NotNull(zip.GetEntry("the-order-supplement.json"));
         if (manager == "vnite") Assert.DoesNotContain(zip.Entries, e => e.FullName.EndsWith("/LOG", StringComparison.Ordinal) || e.FullName.EndsWith("/LOCK", StringComparison.Ordinal));
     }
+    [Fact]
+    public async Task CompatibleExportReportsWhichRatingsWillLoseTheirBreakdown()
+    {
+        var scores = new RatingAspects(7, 8, 8, 8, 8, 8, 8, 8);
+        var package = await new ManagerArchiveWriter().CreateAsync("potatovn",
+            [Entry() with { RatingAspects = scores, PersonalRating = scores.Average }, Entry("legacy")], default);
+        Assert.Equal(1, Assert.Single(package.Notices, n => n.Message.Contains("八项分数", StringComparison.Ordinal)).Count);
+    }
     [Theory] [InlineData("potatovn")] [InlineData("vnite")] [InlineData("playnite")] [InlineData("reinamanager")] [InlineData("lunabox")]
     public async Task EmptyLibrariesAreValidBackupsRatherThanUnrecognizedFiles(string manager)
     {
@@ -184,5 +216,29 @@ public sealed class ManagerInterchangeTests
         Assert.Throws<InvalidDataException>(() => InterchangeCsv.Read("id,id\n1,2", CancellationToken.None));
         Assert.Throws<InvalidDataException>(() => InterchangeCsv.Read("id,name\n1,\"bad", CancellationToken.None));
         Assert.Throws<InvalidDataException>(() => InterchangeCsv.Read("id,name\n1,2,3", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task LunaBoxImportPreservesBlankLinesInsideQuotedReview(string newline)
+    {
+        using var bytes = new MemoryStream();
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            void Write(string name, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry("database/" + name).Open());
+                writer.Write(text);
+            }
+
+            Write("schema.sql", "-- LunaBox layout");
+            Write("games.csv", $"id,name,source_type,source_id{newline}1,Fixture,vndb,701{newline}");
+            Write("game_reviews.csv", $"game_id,content{newline}1,\"A{newline}{newline}\"\"B\"\"\"{newline}");
+        }
+
+        bytes.Position = 0;
+        var dataset = await new ManagerImportAdapter().ReadAsync(bytes, ImportHash.Bytes(bytes.ToArray()));
+        Assert.Equal($"A{newline}{newline}\"B\"", Assert.Single(dataset.Games).Notes);
     }
 }

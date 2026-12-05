@@ -37,11 +37,6 @@ public sealed class WindowsLibrarySourcesStore(NativeConfiguration configuration
         try { cancellation.ThrowIfCancellationRequested(); using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { file.Write(bytes); file.Flush(true); } _ = Read(root, id); File.Move(temporary, target, true); return true; }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }, cancellation);
-    private async Task<T> Run<T>(Func<string, string, T> action, CancellationToken cancellation)
-    {
-        await queue.WaitAsync(cancellation).ConfigureAwait(false);
-        try { return await Task.Run(() => { var root = NativeProfileAccess.Validate(configuration); var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-            try { NativeProfileAccess.Validate(configuration); return action(root, Identity(configuration, root)); } finally { foreach (var h in held) h.Dispose(); } }, cancellation).ConfigureAwait(false); }
-        finally { queue.Release(); }
-    }
+    private Task<T> Run<T>(Func<string, string, T> action, CancellationToken cancellation)
+        => NativeProfileAccess.WithPinnedProfileAsync(configuration, queue, root => action(root, Identity(configuration, root)), cancellation);
 }

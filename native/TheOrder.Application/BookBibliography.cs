@@ -96,11 +96,6 @@ public interface IBookBibliographyProvider
     Task<BookSearchPage> SearchAsync(BookSearchQuery query, CancellationToken cancellation);
     Task<BookPublication> FetchAsync(string id, CancellationToken cancellation);
 }
-public interface IBookBibliographyCache
-{
-    Task<BookCacheValue?> ReadAsync(string key, CancellationToken cancellation);
-    Task WriteAsync(BookCacheValue value, CancellationToken cancellation);
-}
 // Separate persistent user choices; never part of disposable remote-cache eviction.
 public interface IBookPublicationBindings
 {

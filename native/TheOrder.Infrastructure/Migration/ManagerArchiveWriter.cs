@@ -15,12 +15,13 @@ public sealed partial class ManagerArchiveWriter : IManagerArchiveWriter
         => Task.Run(() => Build(manager, entries, cancellation), cancellation);
     private static ManagerExportPackage Build(string manager, ImmutableArray<LibraryEntry> entries, CancellationToken token)
     {
-        if (!MigrationFormats.Valid(manager, ImportRecord.ManagerFormat(manager)) || entries.IsDefault || entries.Length > 10000)
+        if (MigrationFormats.ForManager(manager) is null || entries.IsDefault || entries.Length > 10000)
             throw new InvalidDataException("UNSUPPORTED_EXPORT_TARGET");
         if (entries.Any(e => e.Sessions.Any(s => s.Native is { IsTerminal: false }))) throw new InvalidDataException("请先结束计时，再导出兼容备份。");
         var notices = new List<ManagerExportNotice>();
         var rows = entries.Select(e => Project(e, manager, notices)).ToImmutableArray();
         using var output = new MemoryStream();
+        ImmutableArray<ManagerExportNotice> summary;
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true))
         {
             switch (manager)
@@ -32,7 +33,7 @@ public sealed partial class ManagerArchiveWriter : IManagerArchiveWriter
                 case "lunabox": WriteLuna(zip, rows, notices, token); break;
                 default: throw new InvalidDataException("UNSUPPORTED_EXPORT_TARGET");
             }
-            var summary = notices.GroupBy(n => (n.Field, n.Message)).Select(g => new ManagerExportNotice(g.Key.Field, g.Key.Message, g.Sum(n => n.Count))).ToImmutableArray();
+            summary = notices.GroupBy(n => (n.Field, n.Message)).Select(g => new ManagerExportNotice(g.Key.Field, g.Key.Message, g.Sum(n => n.Count))).ToImmutableArray();
             Json(zip, "the-order-export-report.json", new { schema = 1, manager, entries = rows.Length, notices = summary,
                 omitted = new[] { "credentials", "cookies", "plugins", "scripts", "game files", "save files", "image bytes" } });
             // Foreign programs ignore this file. It retains facts their own schema
@@ -47,7 +48,7 @@ public sealed partial class ManagerArchiveWriter : IManagerArchiveWriter
         }
         token.ThrowIfCancellationRequested();
         if (output.Length > 64 * 1024 * 1024) throw new InvalidDataException("EXPORT_ARCHIVE_LIMIT");
-        return new(manager, entries.Length, output.ToArray(), [.. notices.GroupBy(n => (n.Field, n.Message)).Select(g => new ManagerExportNotice(g.Key.Field, g.Key.Message, g.Sum(n => n.Count)))]);
+        return new(manager, entries.Length, output.ToArray(), summary);
     }
     private static ImportGame Project(LibraryEntry e, string manager, List<ManagerExportNotice> notices)
     {
@@ -62,18 +63,17 @@ public sealed partial class ManagerArchiveWriter : IManagerArchiveWriter
             [.. e.Sessions.Where(s => s.Seconds > 0).Select(s => new ImportSession(s.Id, DateTimeOffset.Parse(s.StartedAt, CultureInfo.InvariantCulture), DateTimeOffset.Parse(s.EndedAt, CultureInfo.InvariantCulture), s.Seconds))],
             e.LastPlayedAt is null ? null : DateTimeOffset.Parse(e.LastPlayedAt, CultureInfo.InvariantCulture), DateTimeOffset.Parse(e.AddedAt, CultureInfo.InvariantCulture), null, null,
             e.MigrationOrigins.Select(o => o.Edition).FirstOrDefault(x => x is not null), []);
+        if (e.RatingAspects is not null) notices.Add(new("rating", "目标格式只导出综合评分。请使用 The Order 原生备份保留八项分数。", 1));
         if (g.Installations.Length > 1 && manager != "potatovn") notices.Add(new("installations", "目标格式仅采用首个安装；其余安装保留在 The Order 原生备份中。", 1));
         if (e.ManualPlaytime.Any(m => !m.Undone && m.Seconds < 0) || g.Days.Sum(d => d.Seconds) + g.Sessions.Sum(s => s.Seconds) > g.TotalSeconds
-            || g.Days.Any(d => d.Seconds > 86400) || g.Sessions.OrderBy(s => s.Start).Zip(g.Sessions.OrderBy(s => s.Start).Skip(1)).Any(p => p.Second.Start < p.First.End))
+            || g.Days.Any(d => d.Seconds > 86400) || ImportModel.HasOverlappingSessions(g.Sessions))
         { g = g with { Days = [], Sessions = [] }; notices.Add(new("history", "时长含修正或重叠记录：仅导出有效累计，不伪造逐日记录或会话。", 1)); }
         if (e.Metadata is not null) notices.Add(new("metadata", "仅导出名称、原名、别名和可靠外部编号；封面、角色、制作人员及在线确认关系不迁移。", 1));
         if (e.Installations.Any(i => !i.Arguments.IsEmpty || i.Compatibility is not null)) notices.Add(new("launch", "启动参数、转区、脚本及插件设置不迁移；仅保留安全的程序路径。", 1));
         return g;
     }
     private static string Id(ImportGame g, string provider) => g.Identities.FirstOrDefault(i => i.Provider == provider)?.Id ?? "";
-    private static bool KnownGalgame(ImportGame g) => g.Identities.Any(i => i.Provider is "vndb" or "nextmoe")
-        || g.Tags.Concat(g.Categories).Any(t => t.Trim().ToLowerInvariant() is "galgame" or "visual novel" or "visual novels" or "美少女游戏" or "视觉小说" or "ビジュアルノベル");
-    private static IEnumerable<string> TypeTags(ImportGame g) => g.Tags.Concat(KnownGalgame(g) ? ["Galgame"] : []).Distinct();
+    private static IEnumerable<string> TypeTags(ImportGame g) => g.Tags.Concat(g.IsKnownGalgame() ? ["Galgame"] : []).Distinct();
     private static string Stamp(DateTimeOffset? time) => time?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) ?? "";
     private static string Key(string value) => ImportHash.GuidFor("the-order-export:" + value);
     private static void Json(ZipArchive zip, string name, object value) => Bytes(zip, name, JsonSerializer.SerializeToUtf8Bytes(value));

@@ -19,11 +19,10 @@ public sealed class ExecutableEvidenceParser : IExecutableEvidenceParser
     private const string Utility = @"^(?:digitalsignature(?:fileintegrity)?checktool|fileintegritychecktool|ファイル(?:破損|整合性)チェック(?:ツール)?|エンジン設定|起動設定|環境設定|alpharomdie)|(?:siglus|alpharom).*(?:一键解锁|解锁工具|破解器)";
     private const string Menu = @"(?:\s|[_\-–—])+[（(]?(?:開始メニュー|起動メニュー|スタートメニュー|(?:中文)?模组启动器|start\s*menu|launcher)[）)]?$";
     private static bool Match(string value, string pattern, bool ignoreCase = false) => TitleMatching.Rx(pattern, ignoreCase).IsMatch(value);
-    private static string Compact(string value) => string.Concat(LegacyPathCase.Lower(value.Normalize(NormalizationForm.FormKC)).EnumerateRunes().Where(r => Rune.IsLetter(r) || Rune.IsNumber(r)).Select(r => r.ToString()));
     public bool IsUsefulExecutable(string name) => Match(name, @"\.exe$", true) && !Match(name, Helper, true) && !Match(name, OtherHelper, true);
     public bool IsUsefulTitle(string title)
     {
-        string value = Compact(title), variant = TitleMatching.Rx(@"(?:(?:chs|cht|cn|jp|patch|crack|x64|x86|32bit|64bit))+$").Replace(TitleMatching.Rx(@"(?:v\d+)$").Replace(value, ""), "");
+        string value = TitleMatching.EvidenceKey(title), variant = TitleMatching.Rx(@"(?:(?:chs|cht|cn|jp|patch|crack|x64|x86|32bit|64bit))+$").Replace(TitleMatching.Rx(@"(?:v\d+)$").Replace(value, ""), "");
         return value.Length >= 3 && value.Any(char.IsLetter) && !Match(value, Generic) && !Match(variant, Generic) && !Match(value, Engine) && !Match(value, Utility) && !Match(value, @"^(?:microsoft|visualstudio|windowsapplication|todo)");
     }
     private static string Clean(string value) => LocalEvidenceParser.Clean(value.Split('\0')[0]) is var s ? s[..Math.Min(s.Length, 512)] : "";
@@ -137,13 +136,13 @@ public sealed class ExecutableEvidenceParser : IExecutableEvidenceParser
             foreach (var value in fields.Products) Title(value, "product-name");
             foreach (var value in fields.Descriptions) Title(value, "file-description");
             foreach (var value in fields.OriginalNames) if (Path.GetExtension(value) is "" || Path.GetExtension(value).Equals(".exe", StringComparison.OrdinalIgnoreCase)) Title(Stem(value), "executable-name");
-            if (hasTitle) companies.AddRange(fields.Companies.Where(c => c.Length > 0 && !Match(Compact(c), @"^(?:companyname|unknown|yourcompany|todo)", true)));
+            if (hasTitle) companies.AddRange(fields.Companies.Where(c => c.Length > 0 && !Match(TitleMatching.EvidenceKey(c), @"^(?:companyname|unknown|yourcompany|todo)", true)));
         }
         // ProductName wins a duplicate program title deterministically, not whichever resource
         // happened to arrive first. Keep the existing 16-title / 8-company per-executable limits.
         var acceptedTitles = titles.OrderBy(t => t.Source switch { "product-name" => 0, "file-description" => 1, _ => 2 })
-            .ThenBy(t => Compact(t.Value), StringComparer.Ordinal).ThenBy(t => t.Value, StringComparer.Ordinal)
-            .DistinctBy(t => (t.Source is "product-name" or "file-description" ? "program" : t.Source, Compact(t.Value)))
+            .ThenBy(t => TitleMatching.EvidenceKey(t.Value), StringComparer.Ordinal).ThenBy(t => t.Value, StringComparer.Ordinal)
+            .DistinctBy(t => (t.Source is "product-name" or "file-description" ? "program" : t.Source, TitleMatching.EvidenceKey(t.Value)))
             .Take(16).ToImmutableArray();
         var acceptedCompanies = companies.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(8).ToImmutableArray();
         return new(new(acceptedTitles, [], acceptedCompanies, []), hash) { EvidenceDigest = Digest(parsed, acceptedTitles, acceptedCompanies, false) };

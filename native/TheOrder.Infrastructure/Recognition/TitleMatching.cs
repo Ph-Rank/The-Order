@@ -17,7 +17,7 @@ public sealed record TitleMarkers(string Base, System.Collections.Immutable.Immu
 // Pure compatibility algorithm. No filesystem, network, repository, or UI access.
 public static class TitleMatching
 {
-    public const string AlgorithmVersion = "recognition-v2-release-aware-8";
+    public const string AlgorithmVersion = "recognition-v2-release-aware-9";
     private const string TsukihimeRemakeSubtitle = " a piece of blue glass moon";
     internal const string TsukihimeRemakeTitle = "Tsukihime -A piece of blue glass moon-";
     private const string Packaging = @"^(?:(?:pc|windows|win(?:32|64)|x(?:86|64)|chs|cht|cn|jp|en)|(?:简体|繁体|官方)?中文(?:版)?|官中(?:版)?|汉化(?:硬盘|整合)?版?|(?:日文|英文|日语|英语|简中|繁中)版?|免安装(?:版)?|硬盘版|绿色版|直装版|解压即玩)$";
@@ -72,7 +72,8 @@ public static class TitleMatching
     public static string Normalize(string value) => Separate(Lower(Fold(Prepared(value))));
     // Legacy index keys deliberately differ from title comparison: no accent fold,
     // and combining marks are omitted. Do not silently unify these algorithms.
-    public static string IndexKey(string value) => string.Concat(Lower(Prepared(value)).EnumerateRunes().Where(r=>Rune.IsLetterOrDigit(r)||Rune.GetUnicodeCategory(r) is UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber).Select(r=>r.ToString()));
+    public static string IndexKey(string value) => LegacyClientTextRules.LettersAndNumbers(Lower(Prepared(value)));
+    internal static string EvidenceKey(string value) => LegacyClientTextRules.LettersAndNumbers(Lower(value.Normalize(NormalizationForm.FormKC)));
     internal static string Compact(string value) => Rx(@"\s+").Replace(value,"");
     private static bool Meaningful(string value) => value.Length>0&&!Generic.Contains(Compact(value));
     private static readonly (string Key,string Pattern)[] Editions = [
@@ -141,18 +142,31 @@ public static class TitleMatching
         foreach(var prefix in new[]{"resolution:","anniversary:","version:"}) {var left=a.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).ToArray();var right=b.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).ToArray();if(left.Length>0&&right.Length>0&&!left.Intersect(right).Any())return "conflict";}
         return "unspecified";
     }
-    private static double Dice(string a,string b)
+    private static double Dice(Rune[] l, Rune[] r)
     {
-        if(a==b)return a.Length>0?1:0;var l=a.EnumerateRunes().ToArray();var r=b.EnumerateRunes().ToArray();if(l.Length<2||r.Length<2)return 0;
+        if (l.Length < 2 || r.Length < 2) return 0;
         Dictionary<(Rune,Rune),int> pairs=[];for(int i=1;i<l.Length;i++){var key=(l[i-1],l[i]);pairs[key]=pairs.GetValueOrDefault(key)+1;}
         int common=0;for(int i=1;i<r.Length;i++){var key=(r[i-1],r[i]);if(pairs.GetValueOrDefault(key)>0){common++;pairs[key]--;}}
         return 2d*common/(l.Length+r.Length-2);
     }
-    private static double Edit(string a,string b)
+    private static double Edit(Rune[] left, Rune[] right)
     {
-        var l=a.EnumerateRunes().ToArray();var r=b.EnumerateRunes().ToArray();if(l.Length==0||r.Length==0)return 0;
-        var previous=Enumerable.Range(0,r.Length+1).ToArray();for(int i=1;i<=l.Length;i++){var row=new int[r.Length+1];row[0]=i;for(int j=1;j<=r.Length;j++)row[j]=Math.Min(Math.Min(row[j-1]+1,previous[j]+1),previous[j-1]+(l[i-1]==r[j-1]?0:1));previous=row;}
-        return 1-(double)previous[r.Length]/Math.Max(l.Length,r.Length);
+        if (left.Length == 0 || right.Length == 0) return 0;
+        var row = new int[right.Length + 1];
+        for (int j = 1; j < row.Length; j++) row[j] = j;
+        for (int i = 1; i <= left.Length; i++)
+        {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j < row.Length; j++)
+            {
+                int above = row[j];
+                int replace = diagonal + (left[i - 1] == right[j - 1] ? 0 : 1);
+                row[j] = Math.Min(replace, 1 + Math.Min(row[j - 1], above));
+                diagonal = above;
+            }
+        }
+        return 1 - (double)row[^1] / Math.Max(left.Length, right.Length);
     }
     private static bool Informative(string value) => Meaningful(value)&&(Rx("^[a-z0-9]+$",true).IsMatch(Compact(value))?Compact(value).Length>=4:Compact(value).EnumerateRunes().Count()>=2);
     public static TitleComparison Compare(string local,string candidate)
@@ -166,7 +180,9 @@ public static class TitleMatching
         if(version=="conflict"){conflict="版本或追加篇标识不同";ceiling=.35;}
         if(!l.Numbers.SequenceEqual(r.Numbers)){if(l.Numbers.Length>0&&r.Numbers.Length>0){version="conflict";conflict="作品或篇章编号不同";ceiling=.25;}else{if(version!="conflict")version="unspecified";conflict??="作品编号未完整对应";ceiling=Math.Min(ceiling,.65);}}
         if(l.Expansions.Contains("new-episode")&&r.Chapters.Count>0||r.Expansions.Contains("new-episode")&&l.Chapters.Count>0){version="conflict";conflict="新章与编号章节不同";ceiling=Math.Min(ceiling,.25);}
-        double score=.6*Dice(a,b)+.4*Edit(a,b);var baseA=Compact(l.Base);if(baseA.Length>0&&baseA==Compact(r.Base))score=Math.Max(score,version=="same"?.96:.88);
+        var leftRunes = a.EnumerateRunes().ToArray();
+        var rightRunes = b.EnumerateRunes().ToArray();
+        double score=.6*Dice(leftRunes,rightRunes)+.4*Edit(leftRunes,rightRunes);var baseA=Compact(l.Base);if(baseA.Length>0&&baseA==Compact(r.Base))score=Math.Max(score,version=="same"?.96:.88);
         if(version=="unspecified")ceiling=Math.Min(ceiling,.88);
         var shorter=a.Length<=b.Length?a:b;var longer=a.Length<=b.Length?b:a;var shortTitle=a.Length<=b.Length?l.Normalized:r.Normalized;
         if(Rx("^[a-z]+$",true).IsMatch(shortTitle)&&longer.Contains(shorter,StringComparison.Ordinal)){var longerTitle=a.Length<=b.Length?r.Normalized:l.Normalized;if(!longerTitle.Split(' ').Contains(shorter))ceiling=Math.Min(ceiling,shorter.Length<=4?.3:.6);}

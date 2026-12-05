@@ -14,6 +14,30 @@ public sealed class NativeProfileTests(ITestOutputHelper output)
 {
     internal static readonly NativeLibraryCodec Codec = new();
     [Fact]
+    public async Task ChangingCallerBufferDuringBackupDoesNotChangeValidatedMainOrWriterGeneration()
+    {
+        using var fixture = new ProfileFixture();
+        var candidate = Codec.Encode([SessionTestRig.Entry(total: 0, count: 0)], SessionTestRig.Date);
+        var expected = candidate.ToArray();
+        var probe = new MutateOnBackup(candidate);
+        using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, Path.Combine(fixture.Parent, "test")),
+            Codec, persistenceProbe: probe);
+        using var writer = owner.CreateLibraryPersistence();
+        await writer.SaveAsync(writer.ReadMain()!, candidate);
+        Assert.NotEqual(candidate, expected);
+        Assert.Equal(expected, writer.ReadMain());
+        await writer.SaveAsync(expected, expected);
+        Assert.Equal(expected, owner.ReadComponent("library.json"));
+    }
+    private sealed class MutateOnBackup(byte[] candidate) : IPersistenceProbe
+    {
+        public Task ReachAsync(PersistenceTarget target, PersistenceStage stage)
+        {
+            if (target == PersistenceTarget.Backup && stage == PersistenceStage.BeforeBackup) candidate[0] = 0;
+            return Task.CompletedTask;
+        }
+    }
+    [Fact]
     public async Task FreshBootstrapAndThreeReopensRetainIdentityLibraryPreferencesAndCredential()
     {
         using var f = new ProfileFixture(); Guid profileId, storeId;
@@ -103,7 +127,7 @@ public sealed class NativeProfileTests(ITestOutputHelper output)
     }
     [Theory]
     [InlineData("Version")][InlineData("ProfileId")][InlineData("StoreId")][InlineData("FutureField")][InlineData("libraryField")]
-    [InlineData("libraryVersion")][InlineData("libraryFormat")]
+    [InlineData("libraryVersion")][InlineData("libraryFormat")][InlineData("libraryVersionType")][InlineData("libraryFormatType")]
     public void FutureComponentNeverFallsBackToOlderBackup(string field)
     {
         using var f = new ProfileFixture(); using (f.Open()) { }
@@ -113,6 +137,8 @@ public sealed class NativeProfileTests(ITestOutputHelper output)
             var data = JsonNode.Parse(Convert.FromBase64String(json["Data"]!.GetValue<string>()))!;
             if (field == "libraryField") data["futureImportant"] = true;
             else if (field == "libraryVersion") data["version"] = 2;
+            else if (field == "libraryVersionType") data["version"] = "2";
+            else if (field == "libraryFormatType") data["format"] = 2;
             else data["format"] = "future-native-format";
             json["Data"] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(data));
         }
@@ -272,7 +298,8 @@ internal sealed class ProfileFixture : IDisposable
     public Process Start(string name, string fault, bool wait)
     {
         var dll = Path.Combine(ReferenceSources.FixtureOutput("TheOrder.ProfileProbe"), "TheOrder.ProfileProbe.dll");
-        var dotnet = Path.Combine(ReferenceSources.Repository(), ".artifacts", "native-phase1", "tools", "dotnet", "dotnet.exe");
+        var localHost = Path.Combine(ReferenceSources.Repository(), ".artifacts", "native-phase1", "tools", "dotnet", "dotnet.exe");
+        var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? (File.Exists(localHost) ? localHost : "dotnet");
         var start = new ProcessStartInfo(dotnet) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { dll, Root, name, fault, wait ? "wait" : "once" }) start.ArgumentList.Add(a);
         return Process.Start(start)!;

@@ -9,6 +9,11 @@ using TheOrder.Presentation;
 
 namespace TheOrder.WinUI.Views;
 
+internal sealed record RelatedMediaReaders(
+    IBangumiSubjectDetailsReader Subjects, IMusicBrainzReader Music, IMusicBrainzEntityReader? MusicEntities,
+    IAniListReader AniList, IBangumiWatchLinksReader? WatchLinks, IBangumiEpisodesReader Episodes,
+    IBookBibliographyReader Books, IBangumiBookRelationsReader BookRelations);
+
 // Read-only exploration inside the existing details host. The owning page keeps
 // the originating game, scroll position and shell back path; this view owns only
 // one anonymous public subject request and its image lifetime.
@@ -33,27 +38,36 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
     private readonly Expander sources = new SmoothExpander() { Header = "资料来源", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly Expander sourceEvidence = new SmoothExpander() { Header = "详细证据", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly ScrollViewer scroll;
-    private BangumiSubjectDetailsViewModel? model;
+    private readonly BangumiSubjectDetailsViewModel model;
     private IRemoteCoverRegistry? registry;
     private Func<string, Task>? openLink;
     private string originTitle = "";
     private string? shownCover;
     private long generation;
     private bool active, disposed;
-    private MusicBrainzAlbumView? musicView;
-    private IBangumiSubjectDetailsReader? subjectReader;
-    private IImagePipeline? images;
-    private BangumiRelationItem? musicItem;
-    private bool musicActive;
-    private AniListDetailView? aniListView;
-    private bool aniListActive;
+    private readonly MusicBrainzAlbumView musicView;
+    private BangumiRelationItem? openedItem;
+    private bool MusicActive => openedItem?.Kind == BangumiRelationKind.Music;
+    private readonly AniListDetailView aniListView;
+    private bool AniListActive => openedItem?.Kind is BangumiRelationKind.Anime or BangumiRelationKind.Book;
     // Display-only refinement from the originating relation projection. The
     // original provider label remains independently visible in provenance.
     public string? RelationLabel { get; set; }
     public string? RelationEvidence { get; set; }
 
-    public RelatedMediaDetailView()
+    internal RelatedMediaDetailView(RelatedMediaReaders readers, IImagePipeline images,
+        IRemoteCoverRegistry? coverRegistry, Func<string, Task> openExternal)
     {
+        registry = coverRegistry;
+        openLink = openExternal;
+        picture.Pipeline = images;
+        model = new(readers.Subjects);
+        model.PropertyChanged += OnState;
+
+        musicView = new() { Visibility = Visibility.Collapsed };
+        musicView.Configure(readers.Subjects, readers.Music, images, registry, openExternal, readers.MusicEntities);
+        aniListView = new(readers, images, registry, openExternal) { Visibility = Visibility.Collapsed };
+
         AutomationProperties.SetAutomationId(this, "RelatedMediaDetail");
         AutomationProperties.SetAutomationId(title, "RelatedMediaDetailTitle");
         AutomationProperties.SetAutomationId(media, "RelatedMediaDetailType");
@@ -91,7 +105,7 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
         Children.Add(scroll);
-        cancel.Click += (_, _) => { model?.Cancel(); retry.Focus(FocusState.Programmatic); };
+        cancel.Click += (_, _) => { model.Cancel(); retry.Focus(FocusState.Programmatic); };
         retry.Click += async (_, _) => await RefreshAsync();
         refresh.Click += async (_, _) => await RefreshAsync();
         source.Click += async (_, _) => await OpenSourceAsync();
@@ -103,62 +117,35 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
         };
         // A deferred old Unloaded event must not cancel a newly reattached page.
         Unloaded += (_, _) => { if (!IsLoaded) Deactivate(); };
+        Children.Add(musicView);
+        Children.Add(aniListView);
         Synchronize();
-    }
-
-    public void Configure(IBangumiSubjectDetailsReader reader, IImagePipeline images,
-        IRemoteCoverRegistry? coverRegistry, Func<string, Task> openExternal)
-    {
-        if (disposed) return;
-        Deactivate();
-        if (model is not null) { model.PropertyChanged -= OnState; model.Dispose(); }
-        registry = coverRegistry; picture.Pipeline = images; this.images = images; subjectReader = reader; openLink = openExternal;
-        model = new(reader); model.PropertyChanged += OnState;
-    }
-
-    public void ConfigureMusic(IMusicBrainzReader music, IMusicBrainzEntityReader? entities = null)
-    {
-        if (disposed || subjectReader is null || images is null || openLink is null) return;
-        musicView?.Dispose(); if (musicView is not null) Children.Remove(musicView);
-        musicView = new() { Visibility = Visibility.Collapsed };
-        musicView.Configure(subjectReader, music, images, registry, openLink, entities); Children.Add(musicView);
-    }
-
-    public void ConfigureAniList(IAniListReader reader, IWatchLinkPreferencesStore? watchPreferences = null, IBangumiWatchLinksReader? watchReader = null)
-    {
-        if (disposed || subjectReader is null || images is null || openLink is null) return;
-        aniListView?.Dispose(); if (aniListView is not null) Children.Remove(aniListView);
-        aniListView = new() { Visibility = Visibility.Collapsed };
-        aniListView.Configure(subjectReader, reader, images, registry, openLink, watchPreferences, watchReader); Children.Add(aniListView);
     }
 
     public async Task OpenAsync(BangumiRelationItem item, string originTitle, CancellationToken cancellation = default)
     {
-        if (disposed || model is null) return;
+        if (disposed) return;
         generation++; active = true; this.originTitle = originTitle;
-        musicView?.Deactivate(); musicItem = null; musicActive = false;
-        aniListView?.Deactivate(); aniListActive = false;
-        if (aniListView is not null) aniListView.Visibility = Visibility.Collapsed;
-        if (musicView is not null) musicView.Visibility = Visibility.Collapsed;
-        if (item.Kind is BangumiRelationKind.Anime or BangumiRelationKind.Book && aniListView is not null)
+        musicView.Deactivate();
+        aniListView.Deactivate();
+        openedItem = item;
+        aniListView.Visibility = Visibility.Collapsed;
+        musicView.Visibility = Visibility.Collapsed;
+        if (AniListActive)
         {
-            model.Deactivate(); aniListActive = true; scroll.Visibility = Visibility.Collapsed; aniListView.Visibility = Visibility.Visible;
+            model.Deactivate(); scroll.Visibility = Visibility.Collapsed; aniListView.Visibility = Visibility.Visible;
             await aniListView.OpenAsync(item, originTitle, RelationLabel, RelationEvidence, cancellation); return;
         }
-        if (item.Kind == BangumiRelationKind.Music && musicView is not null)
+        if (MusicActive)
         {
-            model.Deactivate(); musicActive = true; musicItem = item; scroll.Visibility = Visibility.Collapsed; musicView.Visibility = Visibility.Visible;
+            model.Deactivate(); scroll.Visibility = Visibility.Collapsed; musicView.Visibility = Visibility.Visible;
             await musicView.OpenAsync(item, originTitle, RelationLabel, RelationEvidence, cancellation); return;
         }
-        scroll.Visibility = Visibility.Visible; if (musicView is not null) musicView.Visibility = Visibility.Collapsed;
+        scroll.Visibility = Visibility.Visible;
         sources.IsExpanded = sourceEvidence.IsExpanded = false; scroll.ChangeView(null, 0, null);
         shownCover = null; picture.SourceKey = null;
         await model.OpenAsync(item, cancellation);
     }
-
-    public void ConfigureEpisodes(IBangumiEpisodesReader reader) => aniListView?.ConfigureEpisodes(reader);
-    public void ConfigureBooks(IBookBibliographyReader books, IBangumiBookRelationsReader relations)
-        => aniListView?.ConfigureBooks(books, relations);
 
     private void OnState(object? sender, PropertyChangedEventArgs args)
     {
@@ -175,8 +162,8 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
     private BangumiSubjectDetails? displayedDetails;
     private void Synchronize()
     {
-        var item = model?.Item;
-        var details = model?.Result?.Details;
+        var item = model.Item;
+        var details = model.Result?.Details;
         var reveal = details is not null && !ReferenceEquals(details, displayedDetails);
         displayedDetails = details;
         title.Text = details?.Title ?? item?.Title ?? "关联作品";
@@ -209,19 +196,19 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
             shownCover = cover;
             picture.SourceKey = registry?.Register(cover, details?.FetchedAtUtc.ToString("O", CultureInfo.InvariantCulture) ?? "bangumi-relation");
         }
-        status.Text = model?.Message ?? "";
+        status.Text = model.Message ?? "";
         status.Visibility = Visible(status.Text.Length > 0);
-        progress.IsActive = model?.IsBusy == true; progress.Visibility = Visible(progress.IsActive);
-        cancel.Visibility = Visible(model?.CanCancel == true); cancel.IsEnabled = model?.CanCancel == true;
-        var needsRetry = model?.State is BangumiSubjectDetailsState.Failed or BangumiSubjectDetailsState.Cancelled || model?.Result?.Warning is not null;
-        retry.Visibility = Visible(needsRetry && model?.CanLoad == true);
-        retry.IsEnabled = model?.CanLoad == true;
+        progress.IsActive = model.IsBusy == true; progress.Visibility = Visible(progress.IsActive);
+        cancel.Visibility = Visible(model.CanCancel == true); cancel.IsEnabled = model.CanCancel == true;
+        var needsRetry = model.State is BangumiSubjectDetailsState.Failed or BangumiSubjectDetailsState.Cancelled || model.Result?.Warning is not null;
+        retry.Visibility = Visible(needsRetry && model.CanLoad == true);
+        retry.IsEnabled = model.CanLoad == true;
         actions.Visibility = Visible(progress.IsActive || retry.Visibility == Visibility.Visible);
         // Collapse the entire status container as well, so a successful read does
         // not leave an empty section's spacing above the summary.
         if (status.Parent is StackPanel statusPanel)
             statusPanel.Visibility = Visible(status.Visibility == Visibility.Visible || actions.Visibility == Visibility.Visible);
-        refresh.IsEnabled = model?.CanLoad == true;
+        refresh.IsEnabled = model.CanLoad == true;
         source.IsEnabled = item is not null;
         var fetched = details is null ? "" : "\n资料读取时间 · " + details.FetchedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         var relationEvidence = string.IsNullOrWhiteSpace(RelationEvidence) ? "" : "\n关系说明 · " + RelationEvidence;
@@ -234,16 +221,20 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
         Text = name + " · " + value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
     });
 
-    private Task RefreshAsync() => active && !disposed ? aniListActive ? aniListView?.RefreshAsync() ?? Task.CompletedTask : musicActive ? musicView?.RefreshAsync() ?? Task.CompletedTask
-        : model?.RefreshAsync() ?? Task.CompletedTask : Task.CompletedTask;
+    private Task RefreshAsync()
+    {
+        if (!active || disposed) return Task.CompletedTask;
+        if (AniListActive) return aniListView.RefreshAsync();
+        return MusicActive ? musicView.RefreshAsync() : model.RefreshAsync();
+    }
     private async Task OpenSourceAsync()
     {
-        var requestModel = model; var item = requestModel?.Item; var version = generation;
+        var item = model.Item; var version = generation;
         if (!active || disposed || item is null || openLink is null) return;
         try { await openLink(item.Url); }
         catch
         {
-            if (!disposed && active && version == generation && ReferenceEquals(model, requestModel) && model?.Item == item)
+            if (!disposed && active && version == generation && model.Item == item)
             {
                 status.Text = "未能打开 Bangumi 页面，请稍后重试。"; status.Visibility = Visibility.Visible;
                 if (status.Parent is StackPanel panel) panel.Visibility = Visibility.Visible;
@@ -254,18 +245,18 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
     public void Deactivate()
     {
         InteractionMotion.StopPage(scroll);
-        active = false; generation++; model?.Deactivate();
-        musicView?.Deactivate();
-        aniListView?.Deactivate();
+        active = false; generation++; model.Deactivate();
+        musicView.Deactivate();
+        aniListView.Deactivate();
         picture.SourceKey = null; shownCover = null; progress.IsActive = false;
     }
     internal Task RefreshForFixtureAsync() => RefreshAsync();
-    internal void CancelForFixture() { if (aniListActive) aniListView?.Cancel(); else if (musicActive) musicView?.Cancel(); else model?.Cancel(); }
-    internal bool GoBackMedia() => aniListActive && aniListView?.GoBack() == true || musicActive && musicView?.GoBack() == true;
-    internal Task AniListFixtureAsync(string action, string? id) => aniListActive ? aniListView?.FixtureAsync(action, id) ?? Task.CompletedTask : Task.CompletedTask;
+    internal void CancelForFixture() { if (AniListActive) aniListView.Cancel(); else if (MusicActive) musicView.Cancel(); else model.Cancel(); }
+    internal bool GoBackMedia() => AniListActive && aniListView.GoBack() || MusicActive && musicView.GoBack();
+    internal Task AniListFixtureAsync(string action, string? id) => AniListActive ? aniListView.FixtureAsync(action, id) : Task.CompletedTask;
     internal Task MusicFixtureAsync(string action, string? id)
     {
-        if (!musicActive || musicView is null) return Task.CompletedTask;
+        if (!MusicActive) return Task.CompletedTask;
         return action switch
         {
             "musicOriginal" => ShowMusicOriginal(),
@@ -278,22 +269,22 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
             "musicTracks" => ShowMusicTracks(id), _ => Task.CompletedTask
         };
     }
-    private Task ShowMusicOriginal() { musicView?.OriginalForFixture(); return Task.CompletedTask; }
-    private Task BackMusicEntity() { musicView?.GoBack(); return Task.CompletedTask; }
-    private Task ShowMusicTrack(string? id) { if (int.TryParse(id, out var position) && position is > 0 and <= 1000) musicView?.TrackForFixture(position); return Task.CompletedTask; }
-    private Task ShowMusicTracks(string? id) { musicView?.TracksForFixture(int.TryParse(id, out var n) ? n : null); return Task.CompletedTask; }
-    internal object Evidence => aniListActive ? (object)new { active, state = "AniListMedia", aniList = aniListView?.Evidence } : musicActive ? (object)new
+    private Task ShowMusicOriginal() { musicView.OriginalForFixture(); return Task.CompletedTask; }
+    private Task BackMusicEntity() { musicView.GoBack(); return Task.CompletedTask; }
+    private Task ShowMusicTrack(string? id) { if (int.TryParse(id, out var position) && position is > 0 and <= 1000) musicView.TrackForFixture(position); return Task.CompletedTask; }
+    private Task ShowMusicTracks(string? id) { musicView.TracksForFixture(int.TryParse(id, out var n) ? n : null); return Task.CompletedTask; }
+    internal object Evidence => AniListActive ? (object)new { active, state = "AniListMedia", aniList = aniListView.Evidence } : MusicActive ? (object)new
     {
-        active, state = "MusicAlbum", subjectId = musicItem?.Id, kind = "Music", title = musicItem?.Title,
-        rawRelation = musicItem?.Relation, RelationLabel, RelationEvidence, originTitle, sourceUrl = musicItem?.Url, music = musicView?.Evidence
+        active, state = "MusicAlbum", subjectId = openedItem?.Id, kind = "Music", title = openedItem?.Title,
+        rawRelation = openedItem?.Relation, RelationLabel, RelationEvidence, originTitle, sourceUrl = openedItem?.Url, music = musicView.Evidence
     } : new
     {
-        active, state = model?.State.ToString(), subjectId = model?.Item?.Id,
-        kind = model?.Item?.Kind.ToString(), title = title.Text, originalTitle = originalTitle.Text,
-        relation = relation.Text, rawRelation = model?.Item?.Relation, RelationLabel, RelationEvidence, originTitle,
+        active, state = model.State.ToString(), subjectId = model.Item?.Id,
+        kind = model.Item?.Kind.ToString(), title = title.Text, originalTitle = originalTitle.Text,
+        relation = relation.Text, rawRelation = model.Item?.Relation, RelationLabel, RelationEvidence, originTitle,
         summary = summary.Text, facts = facts.Children.OfType<TextBlock>().Select(x => x.Text).ToArray(),
-        sourceUrl = model?.Item?.Url, status = status.Text, fromCache = model?.Result?.FromCache,
-        stale = model?.Result?.IsStale, canCancel = model?.CanCancel, canRetry = retry.Visibility == Visibility.Visible,
+        sourceUrl = model.Item?.Url, status = status.Text, fromCache = model.Result?.FromCache,
+        stale = model.Result?.IsStale, canCancel = model.CanCancel, canRetry = retry.Visibility == Visibility.Visible,
         picture.HasImage, picture.SourceStatus, width = ActualWidth, coverWidth = picture.ActualWidth,
         titleWidth = title.ActualWidth, scrollOffset = scroll.VerticalOffset
     };
@@ -301,9 +292,9 @@ public sealed class RelatedMediaDetailView : Grid, IDisposable
     {
         if (disposed) return;
         Deactivate(); disposed = true;
-        if (model is not null) { model.PropertyChanged -= OnState; model.Dispose(); }
+        model.PropertyChanged -= OnState; model.Dispose();
         openLink = null; registry = null; picture.Pipeline = null;
-        musicView?.Dispose(); subjectReader = null; images = null;
-        aniListView?.Dispose();
+        musicView.Dispose();
+        aniListView.Dispose();
     }
 }

@@ -6,11 +6,15 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { readFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-const repo = resolve("../..");
-const root = resolve(repo, ".artifacts/bangumi-worker-20261014");
+const worker = fileURLToPath(new URL("../", import.meta.url));
+const repo = resolve(worker, "../..");
+const productRun = process.argv[2] === "--native-product";
+const root = productRun ? resolve(process.argv[4]) : resolve(repo, ".artifacts/bangumi-worker-20261014");
+await mkdir(root, {recursive:true});
 const source = resolve(root, "bridge-worker.mjs");
-await build({entryPoints:["src/index.ts"],outfile:source,bundle:true,format:"esm",target:"es2022"});
+await build({entryPoints:[resolve(worker,"src/index.ts")],outfile:source,bundle:true,format:"esm",target:"es2022"});
 const origin="https://the-order-bangumi-auth.zyx2251721565.workers.dev";
 let exchanges=0,refreshes=0,directMetadata=0;
 const access="synthetic_bridge_access_123456789";
@@ -56,18 +60,17 @@ const server=createServer(async(req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
 const address="http://127.0.0.1:"+server.address().port+"/";
-const dotnet=process.env.THE_ORDER_TEST_DOTNET;
+const dotnet=productRun ? process.argv[3] : process.env.THE_ORDER_TEST_DOTNET;
 assert(dotnet,"Set THE_ORDER_TEST_DOTNET to the existing pinned SDK executable");
-await mkdir(resolve(root,"tests"),{recursive:true});
 const fullSuite=process.argv.includes("--all-client-tests");
 const runName=(fullSuite?"client-full-with-worker-":"worker-client-bridge-")+Date.now();
-const resultDirectory=process.env.THE_ORDER_TEST_RESULTS_DIR?resolve(process.env.THE_ORDER_TEST_RESULTS_DIR):resolve(root,"tests");
+const resultDirectory=productRun ? root : resolve(process.env.THE_ORDER_TEST_RESULTS_DIR || resolve(root,"tests"));
 await mkdir(resultDirectory,{recursive:true});
 try{
-  const child=spawn(dotnet,["test",resolve(repo,"native/TheOrder.Tests/TheOrder.Tests.csproj"),"-c","Release","--no-restore","-p:Platform=x64","-p:UseSharedCompilation=true",
-    ...(fullSuite?[]:["--filter","FullyQualifiedName~WorkerBrokerIntegrationTests"]),"--logger","trx;LogFileName="+runName+".trx","--results-directory",resultDirectory],
-    {cwd:repo,stdio:"inherit",windowsHide:true,env:{...process.env,THE_ORDER_WORKER_FIXTURE_URL:address}});
+  const args=productRun ? process.argv.slice(5) : ["test",resolve(repo,"native/TheOrder.Tests/TheOrder.Tests.csproj"),"-c","Release","--no-restore","-p:Platform=x64","-p:UseSharedCompilation=true",
+    ...(fullSuite?[]:["--filter","FullyQualifiedName~WorkerBrokerIntegrationTests"]),"--logger","trx;LogFileName="+runName+".trx","--results-directory",resultDirectory];
+  const child=spawn(dotnet,args,{cwd:resolve(repo,"native"),stdio:"inherit",windowsHide:true,env:{...process.env,THE_ORDER_WORKER_FIXTURE_URL:address}});
   const code=await new Promise((resolve,reject)=>{child.on("exit",resolve);child.on("error",reject);});
   assert.equal(code,0,"C# / Worker contract smoke failed");
-  console.log(JSON.stringify({localContract:"PASS",clientSuite:fullSuite?"full":"worker-only",syntheticUpstream:true,exchanges,refreshes,directMetadata,productionProfileAccess:false,cloudflareDeployment:false,realAccountAuthorization:false}));
+  console.log(JSON.stringify({localContract:"PASS",clientSuite:productRun?"native-product":fullSuite?"full":"worker-only",syntheticUpstream:true,exchanges,refreshes,directMetadata,productionProfileAccess:false,cloudflareDeployment:false,realAccountAuthorization:false}));
 }finally{await new Promise(resolve=>server.close(resolve));await mf.dispose();}

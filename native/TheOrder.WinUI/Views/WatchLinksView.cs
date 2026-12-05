@@ -3,6 +3,8 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 // Provider-independent renderer. PV is a separate component and is never placed
@@ -30,7 +32,6 @@ internal sealed class WatchLinksView : StackPanel
     }
     // Retain the optional store boundary for compatibility; existing preference
     // files are untouched. The current UI always uses Bilibili-first ordering.
-    public void Configure(IWatchLinkPreferencesStore? preferenceStore) { }
     public void Show(AnimeWatchIdentity? current, IEnumerable<WatchLink> data, WatchDataResult? result = null)
     {
         if (disposed) return;
@@ -84,5 +85,4 @@ internal sealed class WatchLinksView : StackPanel
     public void Dispose() { disposed = true; values = []; identity = null; cards.Children.Clear(); sourceBody.Children.Clear(); }
     private static string Region(WatchLink value) => value.Regions.Length == 0 ? "未标注地区" : string.Join(" / ", value.Regions.Select(x => x switch { "CN" => "中国大陆", "HK" => "香港", "MO" => "澳门", "TW" => "台湾", "JP" => "日本", _ => x }));
     private static string Verification(WatchLink value) => value.Verification == WatchLinkVerification.PageIdentityChecked ? "页面对应已核对" : value.Verification == WatchLinkVerification.UserSupplied ? "用户提供" : "来源收录";
-    private static TextBlock Text(double size, string value = "") => new() { FontSize = size, Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 }

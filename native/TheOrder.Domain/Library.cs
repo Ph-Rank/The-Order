@@ -47,19 +47,10 @@ public sealed record LibraryEntry(
     public ImmutableArray<string> GuidePaths { get; init; } = [];
     public MetadataMix? MetadataMix { get; init; }
     public CollectionBindings? CollectionBindings { get; init; }
+    public RatingAspects? RatingAspects { get; init; }
     public ImmutableArray<MigrationOrigin> MigrationOrigins { get; init; } = [];
     public ImmutableArray<PlaySession> RecordedSessions
         => Sessions.RemoveAll(session => session.Native?.AwaitingRecordingMinimum == true);
     // Process accounting remains an immutable fact. Corrections are a separate, undoable ledger.
-    public long EffectivePlaySeconds => checked(TotalPlaySeconds + ManualPlaytime.Where(x => !x.Undone).Sum(x => x.Seconds));
-}
-
-// Lists bind only summaries. Metadata, embedded images and history stay out of each visual item.
-public sealed record LibrarySummary(string Id, string Name, string Progress, int Installations, long TotalPlaySeconds)
-{
-    public override string ToString() => Name;
-    public string Subtitle => $"{Progress} · {Installations} 个安装 · {TotalPlaySeconds / 60} 分钟";
-    public static LibrarySummary From(LibraryEntry entry) => new(entry.Id, entry.Name,
-        GameProgress.Label(entry.Status),
-        entry.Installations.Length, entry.EffectivePlaySeconds);
+    public long EffectivePlaySeconds => checked(TotalPlaySeconds + Domain.ManualPlaytime.SumActive(ManualPlaytime));
 }

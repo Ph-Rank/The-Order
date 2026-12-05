@@ -118,6 +118,7 @@ public sealed class GlobalLaunchPersistenceTests
     [InlineData("StoreId")]
     [InlineData("Future")]
     [InlineData("InvalidPath")]
+    [InlineData("VersionType")]
     [InlineData("NullDefaults")]
     [InlineData("Corrupt")]
     [InlineData("DuplicateEnvelope")]
@@ -134,6 +135,7 @@ public sealed class GlobalLaunchPersistenceTests
         switch (kind)
         {
             case "Version": json["Version"] = 2; break;
+            case "VersionType": json["Version"] = "1"; break;
             case "ProfileId": json["ProfileId"] = Guid.NewGuid(); break;
             case "StoreId": json["StoreId"] = Guid.NewGuid(); break;
             case "Future": json["Future"] = "preserve this value"; break;

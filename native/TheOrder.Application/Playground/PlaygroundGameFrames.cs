@@ -46,6 +46,15 @@ public sealed partial class PlaygroundService
         quote = quote.Trim();
         if (!SafeGameQuote(quote)) return Result("invalid_arguments", notice: "只能核实当前游戏画面中的短句，不能提交账户、凭据、路径或联系方式。");
         if (run.GameQuotePayloads.TryGetValue(quote, out var cached)) return cached;
+        // A model that also saw a note, file or previous turn cannot attest that its quote came from the frame.
+        var options = run.Conversation.Options;
+        bool mixedContext = run.IncludesPlayData || run.ContextMessageIds.Any(id => id != run.UserId)
+            || run.Sources.Values.Any(s => s.Kind is PlaygroundSourceKind.LocalRecord or PlaygroundSourceKind.Memory)
+            || run.Attachments.Any(a => !a.IsGameFrame) || options.SystemInstructions.Length != 0
+            || (options.Spoiler == PlaygroundSpoilerMode.Progress && options.WorkProgress.Count != 0)
+            || PrivatePublicClause.IsMatch(PublicRequestPrefix.Replace(run.Question, "")) || PrivatePath.IsMatch(run.Question);
+        if (mixedContext && !UserQuoted(run.Question, quote))
+            return Result("permission_denied", notice: "本轮含私人上下文。请玩家在当前提问中用引号写出愿意公开检索的原句。");
         var previous = (run.SafePublicQuestion, run.PublicSearchAttempted, run.PublicSearchPayload);
         run.GameQuotePayloads[quote] = Result("not_available", notice: "本句已尝试核实，未自动重复付费请求。");
         try
@@ -56,4 +65,8 @@ public sealed partial class PlaygroundService
         }
         finally { (run.SafePublicQuestion, run.PublicSearchAttempted, run.PublicSearchPayload) = previous; }
     }
+
+    private static bool UserQuoted(string question, string quote) =>
+        question.Contains("「" + quote + "」", StringComparison.Ordinal) || question.Contains("『" + quote + "』", StringComparison.Ordinal)
+        || question.Contains("“" + quote + "”", StringComparison.Ordinal) || question.Contains("\"" + quote + "\"", StringComparison.Ordinal);
 }

@@ -24,9 +24,10 @@ public sealed partial class ImportPage : Page
     }
     public Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
     public Visibility TextVisible(string? text) => Visible(!string.IsNullOrWhiteSpace(text));
+    private bool selectingAll;
     private void OnState(object? sender, PropertyChangedEventArgs e)
     {
-        SynchronizeActions();
+        if (e.PropertyName is nameof(WorkspaceViewModel.CanEdit) or nameof(FilesViewModel.SelectedImportCount)) SynchronizeActions();
         if (e.PropertyName == nameof(FilesViewModel.Candidates) && ViewModel.Stage == ImportStage.Review && ViewModel.HasCandidates)
             InteractionMotion.RevealContent(CandidateList);
     }
@@ -42,7 +43,11 @@ public sealed partial class ImportPage : Page
         IgnoreAllButton.IsEnabled = editable && ViewModel.IsSourceDiscovery && ViewModel.HasCandidates;
         SelectionSummary.Text = ViewModel.SelectedImportCount == 0 ? UiText.Get("尚未选择游戏") : UiText.Format($"已选择 {ViewModel.SelectedImportCount} 个游戏");
     }
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => ViewModel.SelectForImport(CandidateList.SelectedItems.OfType<ScanCandidate>());
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!selectingAll) PublishSelection();
+    }
+    private void PublishSelection() => ViewModel.SelectForImport(CandidateList.SelectedItems.OfType<ScanCandidate>());
     private async void OnChoose(object sender, RoutedEventArgs e)
     { try { if (ChooseFolder is not null && await ChooseFolder() is { } path) await ViewModel.ScanAsync(path); } catch (Exception) { Workspace.ReportUnexpected(); } }
     private async void OnLibrarySources(object sender, RoutedEventArgs e)
@@ -52,7 +57,17 @@ public sealed partial class ImportPage : Page
     private void OnCancel(object sender, RoutedEventArgs e) => ViewModel.CancelScan();
     private async void OnRetry(object sender, RoutedEventArgs e)
     { try { await ViewModel.RetryScanAsync(); } catch (Exception) { Workspace.ReportUnexpected(); } }
-    private void OnSelectAll(object sender, RoutedEventArgs e) { CandidateList.SelectedItems.Clear(); foreach (var item in ViewModel.Candidates.Where(c => c.Preflight.CanAttach)) CandidateList.SelectedItems.Add(item); }
+    private void OnSelectAll(object sender, RoutedEventArgs e)
+    {
+        selectingAll = true;
+        try
+        {
+            CandidateList.SelectedItems.Clear();
+            foreach (var item in ViewModel.Candidates)
+                if (item.Preflight.CanAttach) CandidateList.SelectedItems.Add(item);
+        }
+        finally { selectingAll = false; PublishSelection(); }
+    }
     private void OnClearSelection(object sender, RoutedEventArgs e) => CandidateList.SelectedItems.Clear();
     private async void OnIgnoreSelected(object sender, RoutedEventArgs e) => await IgnoreAsync(ViewModel.SelectedImportCandidates);
     private async void OnIgnoreAll(object sender, RoutedEventArgs e) => await IgnoreAsync([.. ViewModel.Candidates]);

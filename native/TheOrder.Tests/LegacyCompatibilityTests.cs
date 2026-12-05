@@ -14,6 +14,14 @@ public sealed class LegacyCompatibilityTests
     private static JsonObject Document() => JsonNode.Parse(Bytes())!.AsObject();
     private static byte[] Encode(JsonNode json) => Encoding.UTF8.GetBytes(json.ToJsonString());
 
+    [Fact] public void FullLowercasePreservesUnpairedCodeUnitsAndFinalSigmaContext()
+    {
+        Assert.Equal("\ud800i\u0307\udfff𐐨", LegacyPathCase.Lower("\ud800İ\udfff𐐀"));
+        Assert.Equal("a\u0301ς\u0301!", LegacyPathCase.Lower("A\u0301Σ\u0301!"));
+        Assert.Equal("a\u0301σ\u0301b", LegacyPathCase.Lower("A\u0301Σ\u0301B"));
+        Assert.Equal("a\ud800σ", LegacyPathCase.Lower("A\ud800Σ"));
+    }
+
     [Fact] public void MapsAllImportantSemantics()
     {
         var games = LegacyLibraryReader.Parse(Bytes()); Assert.Equal(3, games.Length);

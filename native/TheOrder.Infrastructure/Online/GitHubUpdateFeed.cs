@@ -138,14 +138,8 @@ public sealed partial class GitHubUpdateFeed : IAppUpdateChannelFeed, IAppUpdate
             throw new AppUpdateException("更新服务暂时限制了请求，请稍后再检查。");
         if (!response.IsSuccessStatusCode) throw new AppUpdateException("更新服务暂时不可用，请稍后重试。");
     }
-    private static async Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, int limit, CancellationToken cancellation)
-    {
-        if (response.Content.Headers.ContentLength > limit) throw new AppUpdateException("更新信息超过允许的大小，已停止读取。");
-        await using var input = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
-        using var output = new MemoryStream(); var buffer = new byte[8192]; int read;
-        while ((read = await input.ReadAsync(buffer, cancellation).ConfigureAwait(false)) != 0)
-        { if (output.Length + read > limit) throw new AppUpdateException("更新信息超过允许的大小，已停止读取。"); output.Write(buffer, 0, read); }
-        return output.ToArray();
-    }
+    private static Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, int limit, CancellationToken cancellation)
+        => HttpResponseLimits.ReadBodyAsync(response.Content, limit,
+            static () => new AppUpdateException("更新信息超过允许的大小，已停止读取。"), cancellation);
     public void Dispose() => client.Dispose();
 }

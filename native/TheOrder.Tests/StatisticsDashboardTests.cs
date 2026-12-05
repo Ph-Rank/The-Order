@@ -480,8 +480,48 @@ public sealed class StatisticsDashboardTests
         var date = Today; int calls = 0;
         using var vm = new StatisticsViewModel((request, _) => { calls++; return Task.FromResult(StatisticsDashboardBuilder.Build(request)); }, () => date, TimeZoneInfo.Utc);
         var snapshot = Snapshot(Game()); await vm.RefreshAsync(snapshot); await vm.RefreshAsync(snapshot); Assert.Equal(1, calls);
+        vm.Leave(); await vm.RefreshAsync(snapshot); Assert.Equal(1, calls);
         date = date.AddDays(1); await vm.RefreshAsync(snapshot); Assert.Equal(2, calls);
         await vm.RefreshAsync(Snapshot(Game("b"))); Assert.Equal(3, calls);
+    }
+    [Fact] public async Task ReturningAfterCancelledPeriodChangeRebuildsDespitePreviousGoodData()
+    {
+        var requests = new List<(StatisticsRequest Request, TaskCompletionSource<StatisticsDashboard> Completion)>();
+        using var vm = new StatisticsViewModel((request, _) =>
+        {
+            var next = new TaskCompletionSource<StatisticsDashboard>(TaskCreationOptions.RunContinuationsAsynchronously);
+            requests.Add((request, next));
+            return next.Task;
+        }, () => Today, TimeZoneInfo.Utc);
+        var snapshot = Snapshot(Game());
+        var original = vm.RefreshAsync(snapshot);
+        requests[0].Completion.SetResult(StatisticsDashboardBuilder.Build(requests[0].Request));
+        await original;
+        var pending = vm.SelectPeriodAsync(StatisticsPeriod.Last7Days);
+        vm.Leave();
+        var resumed = vm.RefreshAsync(snapshot);
+        Assert.Equal(3, requests.Count);
+        requests[2].Completion.SetResult(StatisticsDashboardBuilder.Build(requests[2].Request));
+        await resumed;
+        var current = vm.Data;
+        requests[1].Completion.SetResult(StatisticsDashboardBuilder.Build(requests[1].Request));
+        await pending;
+        Assert.Equal(Today.AddDays(-6), current!.Start);
+        Assert.Same(current, vm.Data);
+    }
+    [Fact] public async Task PeriodAndScopeChangesKeepTheSameGameOptionsUntilTheLibraryChanges()
+    {
+        using var vm = new StatisticsViewModel(today: () => Today, zone: TimeZoneInfo.Utc);
+        await vm.RefreshAsync(Snapshot(Game("b"), Game("a")));
+        var options = vm.GameOptions;
+        var notifications = 0;
+        vm.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(vm.GameOptions)) notifications++; };
+        await vm.SelectPeriodAsync(StatisticsPeriod.Last7Days);
+        await vm.SelectGameAsync("a");
+        Assert.Equal(options, vm.GameOptions); Assert.Equal(0, notifications);
+        await vm.RefreshAsync(Snapshot(Game("c")));
+        Assert.Equal(1, notifications); Assert.Null(vm.GameId);
+        Assert.Equal(new string?[] { null, "c" }, vm.GameOptions.Select(option => option.Id));
     }
     [Fact] public async Task RemovingFilteredGameRestoresAllScopeWithoutStaleNumbers()
     {

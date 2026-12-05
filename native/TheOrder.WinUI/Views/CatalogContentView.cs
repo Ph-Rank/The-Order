@@ -64,19 +64,6 @@ public sealed class CatalogContentView : StackPanel,IImageHost
     }
     private readonly List<(string Kind,CoverPresenter View)> artwork=[];
     internal object ImageEvidence=>artwork.Select(a=>new{a.Kind,a.View.SourceStatus,a.View.HasImage,width=a.View.ActualWidth,height=a.View.ActualHeight}).ToArray();
-    // Prime the exact display buckets before binding cards. Originals were fetched by import;
-    // reopening at another DPI decodes only local bytes, without painting a loading placeholder.
-    public async Task PrepareImagesAsync(WorkMetadata work,double scale,CancellationToken token)
-    {
-        var rows=(work.Presentation?.Characters.Select(c=>(c.Entity.ImageUrl,122d,146d))??work.Characters.Select(c=>(c.ImageUrl,122d,146d)))
-            .Concat((ShowRelatedWorks ? CatalogRelatedWorks.Visible(work.Presentation) : []).Select(w=>(w.ImageUrl,146d,196d)))
-            .Where(r=>r.ImageUrl is {Length:>0}).DistinctBy(r=>r.ImageUrl).Take(164);
-        foreach(var (url,width,height) in rows)
-        {
-            token.ThrowIfCancellationRequested();var key=Registry?.Register(url,work.FetchedAt);if(key is null)continue;
-            await Images.LoadAsync(key,ThumbnailSizing.Edge(width,height,scale),token);
-        }
-    }
     public CatalogContentView()
     {
         Spacing = 22;

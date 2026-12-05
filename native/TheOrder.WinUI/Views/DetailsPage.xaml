@@ -9,29 +9,29 @@
      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
      <BreadcrumbBar x:Name="Breadcrumb" VerticalAlignment="Center" ItemClicked="OnBreadcrumb" AutomationProperties.AutomationId="DetailsBreadcrumb" />
      <views:TagFlowPanel x:Name="HeroActions" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" HorizontalSpacing="8" VerticalSpacing="8">
-         <Button x:Name="ConfirmLaunchButton" MinWidth="112" Height="36" Padding="14,0" CornerRadius="6" Style="{StaticResource AccentButtonStyle}" Visibility="{x:Bind ActionVisible(Launch.PositionChanged), Mode=OneWay}" Click="OnConfirmPosition" IsEnabled="{x:Bind Launch.CanConfirm, Mode=OneWay}" AutomationProperties.AutomationId="ConfirmLaunchPosition" l:Localize.Content="确认启动位置" />
-         <Button x:Name="LaunchGameButton" MinWidth="112" Height="36" Padding="14,0" CornerRadius="6" Click="OnLaunch" IsEnabled="{x:Bind Launch.CanActivate, Mode=OneWay}" Visibility="{x:Bind HasInstallations(Launch.Installations.Length), Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="LaunchGame" l:Localize.Name="启动游戏" ToolTipService.ToolTip="{x:Bind LaunchHint(Launch.DetailNotice), Mode=OneWay}">
-          <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock l:Localize.Text="启动游戏" /></StackPanel>
+         <Button x:Name="ConfirmLaunchButton" MinWidth="112" Height="36" Padding="14,0" CornerRadius="6" Style="{StaticResource AccentButtonStyle}" Visibility="{x:Bind ActionVisible(Launch.PositionChanged), Mode=OneWay}" Click="OnConfirmPosition" IsEnabled="{x:Bind Launch.CanConfirm, Mode=OneWay}" AutomationProperties.AutomationId="ConfirmLaunchPosition" Content="{l:Localized Key='确认启动位置'}" />
+         <Button x:Name="LaunchGameButton" MinWidth="112" Height="36" Padding="14,0" CornerRadius="6" Click="OnLaunch" IsEnabled="{x:Bind Launch.CanActivate, Mode=OneWay}" Visibility="{x:Bind HasInstallations(Launch.Installations.Length), Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="LaunchGame" AutomationProperties.Name="{l:Localized Key='启动游戏'}" ToolTipService.ToolTip="{x:Bind LaunchHint(Launch.DetailNotice), Mode=OneWay}">
+          <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock Text="{l:Localized Key='启动游戏'}" /></StackPanel>
          </Button>
-         <Button x:Name="AddInstallationButton" MinWidth="144" Height="36" Padding="14,0" CornerRadius="6" Style="{StaticResource AccentButtonStyle}" Visibility="{x:Bind NoInstallations(Launch.Installations.Length), Mode=OneWay}" Click="OnInstallations" AutomationProperties.AutomationId="AddLocalInstallation" l:Localize.Content="关联游戏文件夹" l:Localize.ToolTip="选择这款游戏已有的文件夹" />
-         <Button x:Name="CancelLaunchButton" MinWidth="104" Height="36" Padding="12,0" CornerRadius="6" Visibility="{x:Bind ActionVisible(Launch.CanCancel), Mode=OneWay}" Click="OnCancelLaunch" IsEnabled="{x:Bind Launch.CanCancel, Mode=OneWay}" AutomationProperties.AutomationId="CancelLaunch" l:Localize.Content="取消启动" />
-          <Button x:Name="EditDetailsButton" MinWidth="84" Height="36" Padding="12,0" CornerRadius="6" Click="OnEdit" AutomationProperties.AutomationId="EditGame" l:Localize.Name="编辑个人记录"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock l:Localize.Text="编辑" /></StackPanel></Button>
+         <Button x:Name="AddInstallationButton" MinWidth="144" Height="36" Padding="14,0" CornerRadius="6" Style="{StaticResource AccentButtonStyle}" Visibility="{x:Bind NoInstallations(Launch.Installations.Length), Mode=OneWay}" Click="OnInstallations" AutomationProperties.AutomationId="AddLocalInstallation" Content="{l:Localized Key='关联游戏文件夹'}" ToolTipService.ToolTip="{l:Localized Key='选择这款游戏已有的文件夹'}" />
+         <Button x:Name="CancelLaunchButton" MinWidth="104" Height="36" Padding="12,0" CornerRadius="6" Visibility="{x:Bind ActionVisible(Launch.CanCancel), Mode=OneWay}" Click="OnCancelLaunch" IsEnabled="{x:Bind Launch.CanCancel, Mode=OneWay}" AutomationProperties.AutomationId="CancelLaunch" Content="{l:Localized Key='取消启动'}" />
+          <Button x:Name="EditDetailsButton" MinWidth="84" Height="36" Padding="12,0" CornerRadius="6" Click="OnEdit" AutomationProperties.AutomationId="EditGame" AutomationProperties.Name="{l:Localized Key='编辑个人记录'}"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock Text="{l:Localized Key='编辑'}" /></StackPanel></Button>
           <Button Height="36" Padding="12,0" CornerRadius="6" Click="OnLaunchSettings" Content="启动设置" ToolTipService.ToolTip="Locale Emulator、Magpie 与启动兼容设置" Visibility="{x:Bind HasInstallations(Launch.Installations.Length), Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="OpenLaunchSettings" />
           <Button Height="36" Padding="12,0" CornerRadius="6" Click="OnShowRelatedWorks" Content="关联作品" ToolTipService.ToolTip="浏览关联动画、音乐和书籍" AutomationProperties.AutomationId="GameRelatedJump" />
-          <Button x:Name="HeroMore" Width="40" Height="36" Padding="8,0" CornerRadius="6" AutomationProperties.AutomationId="DetailsMore" l:Localize.Name="更多作品操作"><FontIcon Glyph="" FontSize="14" />
+          <Button x:Name="HeroMore" Width="40" Height="36" Padding="8,0" CornerRadius="6" AutomationProperties.AutomationId="DetailsMore" AutomationProperties.Name="{l:Localized Key='更多作品操作'}"><FontIcon Glyph="" FontSize="14" />
           <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedLeft" ShouldConstrainToRootBounds="True" MenuFlyoutPresenterStyle="{StaticResource OrderDropDownMenuStyle}" Opening="OnLaunchMenuOpening">
-           <MenuFlyoutItem Click="OnInstallations" l:Localize.Text="游戏文件与启动"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+           <MenuFlyoutItem Click="OnInstallations" Text="{l:Localized Key='游戏文件与启动'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
            <MenuFlyoutItem Text="同步状态与评分" Click="OnSyncCollection" AutomationProperties.AutomationId="SyncWorkStatusAndRating" />
            <MenuFlyoutItem Text="游玩记录、攻略与补充资料" Click="OnGameTools" AutomationProperties.AutomationId="GameTools" />
-           <MenuFlyoutSubItem x:Name="LaunchInstallationsMenu" l:Localize.Text="本次启动哪个文件夹的游戏" />
-           <MenuFlyoutItem x:Name="CoverButton" Click="OnCover" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ChooseLocalCover" l:Localize.Text="选择本地封面"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-           <MenuFlyoutItem Click="OnWorkCover" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ChooseWorkCover" l:Localize.Text="选择作品封面" />
-           <MenuFlyoutItem Click="OnDefaultCover" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="RestoreDefaultCover" l:Localize.Text="恢复自动推荐封面" />
-           <MenuFlyoutItem Click="OnBanner" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ChooseLocalBanner" l:Localize.Text="选择本地横幅"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-           <MenuFlyoutItem Click="OnDefaultBanner" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="RestoreDefaultBanner" l:Localize.Text="恢复自动横幅" />
-           <MenuFlyoutItem x:Name="RecognizeButton" Click="OnRecognize" AutomationProperties.AutomationId="RecognizeOne" l:Localize.Text="重新识别"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+           <MenuFlyoutSubItem x:Name="LaunchInstallationsMenu" Text="{l:Localized Key='本次启动哪个文件夹的游戏'}" />
+           <MenuFlyoutItem x:Name="CoverButton" Click="OnCover" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ChooseLocalCover" Text="{l:Localized Key='选择本地封面'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+           <MenuFlyoutItem Click="OnWorkCover" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ChooseWorkCover" Text="{l:Localized Key='选择作品封面'}" />
+           <MenuFlyoutItem Click="OnDefaultCover" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="RestoreDefaultCover" Text="{l:Localized Key='恢复自动推荐封面'}" />
+           <MenuFlyoutItem Click="OnBanner" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ChooseLocalBanner" Text="{l:Localized Key='选择本地横幅'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+           <MenuFlyoutItem Click="OnDefaultBanner" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="RestoreDefaultBanner" Text="{l:Localized Key='恢复自动横幅'}" />
+           <MenuFlyoutItem x:Name="RecognizeButton" Click="OnRecognize" AutomationProperties.AutomationId="RecognizeOne" Text="{l:Localized Key='重新识别'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
            <MenuFlyoutSeparator />
-           <MenuFlyoutItem Click="OnRefreshOnline" l:Localize.Text="刷新在线资料"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+           <MenuFlyoutItem Click="OnRefreshOnline" Text="{l:Localized Key='刷新在线资料'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
            <MenuFlyoutItem x:Name="RemoveWishlistButton" Click="OnRemoveWishlist" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Text="从书架移除"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
           </MenuFlyout></Button.Flyout>
          </Button>
@@ -47,7 +47,7 @@
       <Border x:Name="HeroPlate" Grid.RowSpan="2" MaxWidth="620" HorizontalAlignment="Left" VerticalAlignment="Bottom" Padding="24,18,24,18" CornerRadius="23">
        <Grid x:Name="HeroPlateContent">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-        <views:CoverPresenter x:Name="HeroFallbackCover" Width="108" Height="144" VerticalAlignment="Top" Visibility="Collapsed" PreserveEntireImage="True" l:Localize.Name="作品封面" />
+        <views:CoverPresenter x:Name="HeroFallbackCover" Width="108" Height="144" VerticalAlignment="Top" Visibility="Collapsed" PreserveEntireImage="True" AutomationProperties.Name="{l:Localized Key='作品封面'}" />
        <StackPanel Grid.Column="1" Spacing="5">
          <TextBlock x:Name="HeroTitle" Text="{x:Bind ViewModel.Draft.Source.Personal.Name, Mode=OneWay}" Style="{StaticResource WorkTitleStyle}" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="DetailTitle" AutomationProperties.HeadingLevel="Level1" />
         <views:CatalogFactsView x:Name="HeroFacts" />
@@ -57,7 +57,7 @@
         <StackPanel Orientation="Horizontal" Spacing="12">
          <TextBlock x:Name="HeroStatusText" Text="{x:Bind StatusLabel(ViewModel.Draft.Status), Mode=OneWay}" Opacity=".86" Style="{StaticResource SecondaryTextStyle}" AutomationProperties.AutomationId="DetailPersonalStatus" />
          <TextBlock x:Name="HeroRatingText" Text="{x:Bind RatingLabel(ViewModel.Draft.Source.Personal.Rating), Mode=OneWay}" Opacity=".86" Style="{StaticResource BodyTextStyle}" />
-         <FontIcon x:Name="HeroFavoriteIcon" Glyph="" FontSize="14" Visibility="{x:Bind ActionVisible(ViewModel.Draft.Favorite), Mode=OneWay}" l:Localize.Name="收藏">
+         <FontIcon x:Name="HeroFavoriteIcon" Glyph="" FontSize="14" Visibility="{x:Bind ActionVisible(ViewModel.Draft.Favorite), Mode=OneWay}" AutomationProperties.Name="{l:Localized Key='收藏'}">
           <FontIcon.Style><Style TargetType="FontIcon"><Setter Property="Foreground" Value="{ThemeResource AccentBrush}" /></Style></FontIcon.Style>
          </FontIcon>
         </StackPanel>
@@ -81,8 +81,8 @@
     </Border>
     </views:DetailsBannerHost>
     <views:TagFlowPanel x:Name="HeroArtworkFailure" Visibility="Collapsed" HorizontalSpacing="10" VerticalSpacing="6" MaximumItemWidth="1000">
-     <TextBlock l:Localize.Text="图片暂未载入，作品资料已保留。" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" />
-     <Button l:Localize.Content="重试图片" MinHeight="28" Padding="10,2" Click="OnRetryHeroArtwork" AutomationProperties.AutomationId="RetryHeroArtwork" />
+     <TextBlock Text="{l:Localized Key='图片暂未载入，作品资料已保留。'}" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" />
+     <Button Content="{l:Localized Key='重试图片'}" MinHeight="28" Padding="10,2" Click="OnRetryHeroArtwork" AutomationProperties.AutomationId="RetryHeroArtwork" />
     </views:TagFlowPanel>
 <Grid x:Name="BodyGrid" ColumnSpacing="32" RowSpacing="24" Margin="0,4,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -90,14 +90,14 @@
       <StackPanel x:Name="ReadOnlyDetails" Spacing="22">
         <views:TagFlowPanel x:Name="CatalogStatusRow" HorizontalSpacing="12" VerticalSpacing="6" Visibility="Collapsed">
          <TextBlock x:Name="CatalogReadStatus" Style="{StaticResource MetadataTextStyle}" Opacity="0.82" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-         <Button x:Name="RetryCatalog" HorizontalAlignment="Left" MinHeight="28" Padding="10,2" CornerRadius="6" Visibility="Collapsed" Click="OnRetryCatalog" l:Localize.Content="重试资料" />
+         <Button x:Name="RetryCatalog" HorizontalAlignment="Left" MinHeight="28" Padding="10,2" CornerRadius="6" Visibility="Collapsed" Click="OnRetryCatalog" Content="{l:Localized Key='重试资料'}" />
         </views:TagFlowPanel>
         <StackPanel x:Name="CloudPersonalSection" Spacing="8" Visibility="Collapsed"><TextBlock Text="NextMoe 个人记录" Style="{StaticResource SectionTitleStyle}" /><TextBlock x:Name="CloudPersonalText" TextWrapping="Wrap" AutomationProperties.AutomationId="CloudPersonalFacts" /></StackPanel>
-        <views:CatalogContentView x:Name="RichCatalog">       <views:SmoothExpander x:Name="SourcesInfo" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Top" l:Localize.Header="资料与图片来源"><StackPanel Spacing="8"><TextBlock x:Name="ArtworkSourceText" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" /><ItemsControl x:Name="SourceLinks"><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:DetailSourceLink"><views:ExternalLinkButton Content="{x:Bind Title}" Tag="{x:Bind Url}" Click="OnSourceLink" Margin="0,0,0,4" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></views:SmoothExpander>
+        <views:CatalogContentView x:Name="RichCatalog">       <views:SmoothExpander x:Name="SourcesInfo" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Top" Header="{l:Localized Key='资料与图片来源'}"><StackPanel Spacing="8"><TextBlock x:Name="ArtworkSourceText" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" /><ItemsControl x:Name="SourceLinks"><ItemsControl.ItemTemplate><DataTemplate x:DataType="views:DetailSourceLink"><views:ExternalLinkButton Content="{x:Bind Title}" Tag="{x:Bind Url}" Click="OnSourceLink" Margin="0,0,0,4" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></views:SmoothExpander>
         <ContentControl x:Name="GameVideosHost" HorizontalContentAlignment="Stretch" IsTabStop="False" />
         </views:CatalogContentView>
         <views:BangumiRelatedView x:Name="BangumiRelated" />
-        <StackPanel x:Name="NotesSection" Spacing="10"><TextBlock Style="{StaticResource SectionTitleStyle}" l:Localize.Text="我的笔记" /><views:MarkdownView x:Name="PersonalNotesText" /></StackPanel>
+        <StackPanel x:Name="NotesSection" Spacing="10"><TextBlock Style="{StaticResource SectionTitleStyle}" Text="{l:Localized Key='我的笔记'}" /><views:MarkdownView x:Name="PersonalNotesText" /></StackPanel>
         <ContentControl x:Name="CatalogSupplementalHost" HorizontalContentAlignment="Stretch" IsTabStop="False" Visibility="Collapsed" />
        </StackPanel>
 
@@ -106,27 +106,27 @@
        <Grid x:Name="EditorHeader" ColumnSpacing="12" RowSpacing="10">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <TextBlock Style="{StaticResource SectionTitleStyle}" TextWrapping="Wrap" l:Localize.Text="个人记录" />
+        <TextBlock Style="{StaticResource SectionTitleStyle}" TextWrapping="Wrap" Text="{l:Localized Key='个人记录'}" />
         <Grid x:Name="EditorHeaderActions" Grid.Column="1" ColumnSpacing="12" VerticalAlignment="Center">
          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
          <TextBlock x:Name="DraftStatus" Text="{x:Bind DirtyText(ViewModel.IsDirty), Mode=OneWay}" VerticalAlignment="Center" TextWrapping="Wrap" Style="{StaticResource MetadataTextStyle}" AutomationProperties.AutomationId="DraftState" AutomationProperties.LiveSetting="Polite" />
-         <Button Grid.Column="1" Click="OnFinishEditing" CornerRadius="6" l:Localize.Content="结束编辑" l:Localize.Name="结束编辑" />
+         <Button Grid.Column="1" Click="OnFinishEditing" CornerRadius="6" Content="{l:Localized Key='结束编辑'}" AutomationProperties.Name="{l:Localized Key='结束编辑'}" />
         </Grid>
        </Grid>
        <Border Height="1" Background="{ThemeResource DividerBrush}" />
        <ContentControl IsEnabled="{x:Bind ViewModel.CanEditDetails, Mode=OneWay}" HorizontalContentAlignment="Stretch">
         <StackPanel x:Name="Editor" Spacing="16">
-         <TextBox x:Name="NameEditor" Text="{x:Bind ViewModel.Draft.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="2000" AutomationProperties.AutomationId="EditName" l:Localize.Header="个人名称" l:Localize.Name="个人名称" />
+         <TextBox x:Name="NameEditor" Text="{x:Bind ViewModel.Draft.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="2000" AutomationProperties.AutomationId="EditName" Header="{l:Localized Key='个人名称'}" AutomationProperties.Name="{l:Localized Key='个人名称'}" />
          <Grid x:Name="PersonalFields" ColumnSpacing="16" RowSpacing="16">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <views:SelectedFirstComboBox x:Name="StatusEditor" HorizontalAlignment="Stretch" OptionIndex="{x:Bind StatusOptionIndex(ViewModel.Draft.Status), Mode=TwoWay, BindBack=SetStatusOptionIndex}" AutomationProperties.AutomationId="EditStatus" l:Localize.Header="游玩状态" l:Localize.Name="作品的个人游玩状态"><ComboBoxItem Tag="completed" l:Localize.Content="玩过" /><ComboBoxItem Tag="playing" l:Localize.Content="在玩" /><ComboBoxItem Tag="wish" l:Localize.Content="想玩" /><ComboBoxItem Tag="paused" l:Localize.Content="搁置" /><ComboBoxItem Tag="dropped" l:Localize.Content="放弃" /><ComboBoxItem Tag="planned" l:Localize.Content="未设置" /></views:SelectedFirstComboBox>
-          <TextBox x:Name="RatingEditor" Grid.Column="1" Text="{x:Bind ViewModel.Draft.Rating, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditRating" l:Localize.Header="个人评分 · 0–10，可留空" l:Localize.Name="个人评分，0到10，可留空" />
-          <ToggleSwitch x:Name="FavoriteEditor" Grid.Column="2" IsOn="{x:Bind ViewModel.Draft.Favorite, Mode=TwoWay}" AutomationProperties.AutomationId="EditFavorite" l:Localize.Header="收藏" l:Localize.OnContent="已收藏" l:Localize.OffContent="未收藏" />
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <views:SelectedFirstComboBox x:Name="StatusEditor" HorizontalAlignment="Stretch" OptionIndex="{x:Bind StatusOptionIndex(ViewModel.Draft.Status), Mode=TwoWay, BindBack=SetStatusOptionIndex}" AutomationProperties.AutomationId="EditStatus" Header="{l:Localized Key='游玩状态'}" AutomationProperties.Name="{l:Localized Key='作品的个人游玩状态'}"><ComboBoxItem Tag="completed" Content="{l:Localized Key='玩过'}" /><ComboBoxItem Tag="playing" Content="{l:Localized Key='在玩'}" /><ComboBoxItem Tag="wish" Content="{l:Localized Key='想玩'}" /><ComboBoxItem Tag="paused" Content="{l:Localized Key='搁置'}" /><ComboBoxItem Tag="dropped" Content="{l:Localized Key='放弃'}" /><ComboBoxItem Tag="planned" Content="{l:Localized Key='未设置'}" /></views:SelectedFirstComboBox>
+          <ToggleSwitch x:Name="FavoriteEditor" Grid.Column="1" IsOn="{x:Bind ViewModel.Draft.Favorite, Mode=TwoWay}" AutomationProperties.AutomationId="EditFavorite" Header="{l:Localized Key='收藏'}" OnContent="{l:Localized Key='已收藏'}" OffContent="{l:Localized Key='未收藏'}" />
          </Grid>
-         <TextBox Text="{x:Bind ViewModel.Draft.Categories, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditCategories" l:Localize.Header="分类 · 逗号、中文逗号或换行分隔" l:Localize.Name="个人分类" />
-         <TextBox Text="{x:Bind ViewModel.Draft.Tags, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditTags" l:Localize.Header="个人标签" l:Localize.Name="个人标签" />
-         <TextBox MinHeight="150" MaxHeight="320" AcceptsReturn="True" TextWrapping="Wrap" Text="{x:Bind ViewModel.Draft.Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditNotes" l:Localize.Header="笔记" l:Localize.Name="个人笔记" />
+         <ContentControl x:Name="RatingHost" HorizontalContentAlignment="Stretch" IsTabStop="False" AutomationProperties.AutomationId="EditRating" />
+         <TextBox Text="{x:Bind ViewModel.Draft.Categories, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditCategories" Header="{l:Localized Key='分类 · 逗号、中文逗号或换行分隔'}" AutomationProperties.Name="{l:Localized Key='个人分类'}" />
+         <TextBox Text="{x:Bind ViewModel.Draft.Tags, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditTags" Header="{l:Localized Key='个人标签'}" AutomationProperties.Name="{l:Localized Key='个人标签'}" />
+         <TextBox MinHeight="150" MaxHeight="320" AcceptsReturn="True" TextWrapping="Wrap" Text="{x:Bind ViewModel.Draft.Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="EditNotes" Header="{l:Localized Key='笔记'}" AutomationProperties.Name="{l:Localized Key='个人笔记'}" />
         </StackPanel>
        </ContentControl>
       </StackPanel>
@@ -140,10 +140,10 @@
    <Grid x:Name="SaveFooter" ColumnSpacing="16">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
     <Ellipse Width="8" Height="8" Fill="{ThemeResource WarningTextBrush}" VerticalAlignment="Center" />
-    <TextBlock Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" l:Localize.Text="有尚未保存的修改" />
+    <TextBlock Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" Text="{l:Localized Key='有尚未保存的修改'}" />
     <StackPanel x:Name="SaveActions" Grid.Column="2" Orientation="Horizontal" Spacing="8">
-     <Button Click="OnCancel" IsEnabled="{x:Bind ViewModel.CanReload, Mode=OneWay}" AutomationProperties.AutomationId="CancelEdit" l:Localize.Content="取消修改" />
-     <Button Style="{StaticResource AccentButtonStyle}" Click="OnSave" IsEnabled="{x:Bind ViewModel.CanSave, Mode=OneWay}" AutomationProperties.AutomationId="SaveEdit" l:Localize.Content="保存修改" />
+     <Button Click="OnCancel" IsEnabled="{x:Bind ViewModel.CanReload, Mode=OneWay}" AutomationProperties.AutomationId="CancelEdit" Content="{l:Localized Key='取消修改'}" />
+     <Button Style="{StaticResource AccentButtonStyle}" Click="OnSave" IsEnabled="{x:Bind ViewModel.CanSave, Mode=OneWay}" AutomationProperties.AutomationId="SaveEdit" Content="{l:Localized Key='保存修改'}" />
     </StackPanel>
    </Grid>
   </Border>

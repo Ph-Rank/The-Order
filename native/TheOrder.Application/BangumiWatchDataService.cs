@@ -51,22 +51,23 @@ public sealed class BangumiWatchDataService(IBangumiWatchDataProvider provider, 
     {
         if (index is not null) return;
         var built = await provider.BuiltInAsync(cancellation).ConfigureAwait(false);
-        var selected = built;
         try
         {
             var cached = await store.ReadAsync(cancellation).ConfigureAwait(false);
             if (cached is not null && cached.Primary.UpdatedAtUtc >= built.Primary.UpdatedAtUtc && cached.CheckedAtUtc <= now().AddMinutes(5))
             {
-                await Task.Run(() => new BangumiWatchDataIndex(cached), cancellation).ConfigureAwait(false); selected = cached;
-                // Correct bundled provenance metadata for identical data bytes,
-                // without discarding the cache's successful check timestamp.
-                if (cached.Primary.Revision == built.Primary.Revision && cached.Primary.Sha256 == built.Primary.Sha256) selected = selected with { Primary = built.Primary };
-                if (cached.Supplement?.Revision == built.Supplement?.Revision && cached.Supplement?.Sha256 == built.Supplement?.Sha256) selected = selected with { Supplement = built.Supplement };
+                var (selected, parsed) = await Task.Run(() =>
+                {
+                    var candidate = cached with { Primary = cached.Primary.WithBundledProvenance(built.Primary),
+                        Supplement = cached.Supplement?.WithBundledProvenance(built.Supplement) };
+                    return (candidate, new BangumiWatchDataIndex(candidate));
+                }, cancellation).ConfigureAwait(false);
+                snapshot = selected; index = parsed; attempt = selected.CheckedAtUtc; return;
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
         catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException or ArgumentException) { }
-        index = await Task.Run(() => new BangumiWatchDataIndex(selected), cancellation).ConfigureAwait(false); snapshot = selected; attempt = selected.CheckedAtUtc;
+        index = await Task.Run(() => new BangumiWatchDataIndex(built), cancellation).ConfigureAwait(false); snapshot = built; attempt = built.CheckedAtUtc;
     }
     public async ValueTask DisposeAsync() { await gate.WaitAsync().ConfigureAwait(false); try { disposed = true; snapshot = null; index = null; } finally { gate.Release(); } }
 }

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace TheOrder.Tests;
 
-internal sealed class AniListMemoryCache : IAniListCache, IMediaIdentityDecisionOwner
+internal sealed class AniListMemoryCache : IMediaMetadataCache<AniListCacheValue>, IMediaIdentityDecisionOwner
 {
     private IMediaIdentityDecisions? choices;
     public IMediaIdentityDecisions IdentityDecisions => choices ??= new TestMediaIdentityDecisions(() => Refuse);
@@ -34,6 +34,19 @@ internal sealed class AniListFakeProvider : IAniListProvider
 }
 public sealed class AniListServiceTests
 {
+    [Fact] public async Task FrequentlyOpenedDetailsSurviveOverflowAndOldestUntouchedDetailsExpire()
+    {
+        var provider = new AniListFakeProvider();
+        var service = new AniListService(provider, clock: () => AniListTestData.Stamp);
+        Task<AniListResult> Read(int id) => service.LoadAsync(id, AniListMediaKind.Anime, false, 1, default);
+        for (int id = 1; id <= 64; id++) await Read(id);
+        Assert.True((await Read(1)).FromCache);
+        await Read(65);
+        Assert.True((await Read(1)).FromCache);
+        Assert.False((await Read(2)).FromCache);
+        Assert.Equal(66, provider.Fetches);
+    }
+
     [Fact] public async Task EpisodeAndDateDifferencesRemainUnconfirmedDespiteMatchingTitleAndType()
     {
         var provider=new AniListFakeProvider();var service=new AniListService(provider);var match=await service.MatchAsync(AniListTestData.Source(),null,false,default);
@@ -133,6 +146,20 @@ public sealed class AniListDetailsViewModelTests
         Assert.Equal(AniListDetailState.Failed,vm.State);Assert.Null(vm.Bridge);Assert.Null(vm.Source);
         Assert.Equal("Bangumi 基础资料读取失败，请重试。",vm.Message);Assert.DoesNotContain("仍可浏览",vm.Message);
         Assert.Equal(0,provider.Searches);Assert.True(vm.CanLoad);
+    }
+    [Fact] public async Task ExternalCancellationWinsOverLateTransportFailure()
+    {
+        var pending = new TaskCompletionSource<BangumiSubjectDetailsResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var bridge = new AniListBridgeReader { Load = (_, _) => pending.Task };
+        using var model = new AniListDetailsViewModel(bridge, new AniListService(new AniListFakeProvider()));
+        var opening = model.OpenAsync(Item(), cancellation.Token);
+        cancellation.Cancel();
+        pending.SetException(new IOException("late transport failure"));
+        await opening;
+        Assert.Equal(AniListDetailState.Cancelled, model.State);
+        Assert.True(model.CanLoad);
+        Assert.Null(model.Displayed);
     }
     [Fact] public async Task UnexpectedInitialFailureIsRedactedAndRetryRestoresOnlyCurrentIdentity()
     {

@@ -124,6 +124,22 @@ public sealed class SessionHardeningTests
         Assert.Equal(1, engine.Snapshot.Session!.Native!.Recovery.Count); Assert.Equal(6, library.Snapshot.Entries[0].PlayCount);
     }
     [Theory]
+    [InlineData(null, ProcessTrackingState.RunningConfirmed, SessionReason.RecoveryUnavailable)]
+    [InlineData(8, ProcessTrackingState.RunningConfirmed, SessionReason.BootChanged)]
+    [InlineData(7, ProcessTrackingState.Unknown, SessionReason.RecoveryUnavailable)]
+    [InlineData(7, ProcessTrackingState.Exited, SessionReason.ProcessGone)]
+    public async Task RecoveryReasonRequiresEvidenceOfExitOrBootChange(int? boot, ProcessTrackingState state, SessionReason expected)
+    {
+        await using var f = new SessionTestRig(); await f.Start(); await f.Engine.SampleAsync();
+        await f.Advance(4); await f.Engine.CheckpointAsync();
+        var id = f.Stored.Id;
+        f.Tokens.BootId = (uint?)boot; f.Platform.Processes[71].State = state;
+        await f.Reopen();
+        Assert.Equal(id, f.Stored.Id); Assert.Equal(4, f.Stored.Seconds);
+        Assert.Equal(SessionLifecycle.Incomplete, f.Native.Lifecycle); Assert.Null(f.Native.EndedAtUtc);
+        Assert.Equal(expected, f.Native.Reason); Assert.Equal(6, f.Library.Snapshot.Entries[0].PlayCount);
+    }
+    [Theory]
     [InlineData("missing")]
     [InlineData("staleSession")]
     [InlineData("wrongInstallation")]

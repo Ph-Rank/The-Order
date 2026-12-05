@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using TheOrder.Application;
 
 namespace TheOrder.Platform.Windows;
@@ -18,9 +17,6 @@ public sealed partial class IsolatedMediaIdentityDecisions(NativeConfiguration c
     private readonly SemaphoreSlim serial = configuration.Profile is NativeProfileStore owner ? Gates.GetValue(owner, _ => new(1, 1)) : new(1, 1);
     private readonly HashSet<MediaIdentityPurpose> initialized = [];
     private LegacyMediaIdentityChoice[] legacy = [];
-    private static readonly JsonSerializerOptions Options = new()
-    { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true, MaxDepth = 32 };
-    private sealed record Envelope(int Version, string Kind, Guid ProfileId, Guid StoreId, string Key, string Hash, byte[] Payload);
 
     public Task InitializeAsync(CancellationToken cancellation = default) => Run(async (root, profile) =>
     {
@@ -54,9 +50,10 @@ public sealed partial class IsolatedMediaIdentityDecisions(NativeConfiguration c
                 // replacing an unassigned historical choice by an automatic one.
                 return MediaIdentityDecisionDocument.Empty(source.Anchor) with
                 { HasLegacyConflict = legacy.Any(x => !x.Automatic && x.Purpose == source.Anchor.Purpose && x.SourceAnchor is null) };
-            var targets = choices.Select(x => x.Target).Distinct().ToArray();
+            var target = choices[0].Target;
             MediaIdentityDecisionDocument imported;
-            if (targets.Length != 1 || !MediaIdentityDecisionRules.Compatible(source.Anchor, targets[0]) || choices.Any(x => x.NeedsReview || x.SourceAnchor is { } assigned && assigned != source.Anchor))
+            if (!MediaIdentityDecisionRules.Compatible(source.Anchor, target) || choices.Any(x =>
+                x.Target != target || x.NeedsReview || x.SourceAnchor is { } assigned && assigned != source.Anchor))
                 imported = new(source.Anchor, 1, []) { HasLegacyConflict = true };
             else
             {
@@ -91,53 +88,51 @@ public sealed partial class IsolatedMediaIdentityDecisions(NativeConfiguration c
     {
         var archivePath = Path.Combine(root, LegacyArchiveName);
         var archived = ReadPayload<LegacyMediaIdentityChoice[]>(archivePath, profile, "legacy-confirmations", "legacy");
-        var collected = new List<LegacyMediaIdentityChoice>(archived ?? []);
-        if (collected.Count > 16384 || collected.Any(x => !LegacyValid(x))) throw new IOException("历史关联备份内容无效，原文件保留。");
-        if (initialized.Contains(purpose)) { legacy = collected.ToArray(); return; }
+        var existing = archived ?? [];
+        if (existing.Length > 16384 || existing.Any(x => !LegacyValid(x))) throw new IOException("历史关联备份内容无效，原文件保留。");
+        if (initialized.Contains(purpose)) { legacy = existing; return; }
+        var collected = new List<LegacyMediaIdentityChoice>(existing);
         var parent = Path.GetDirectoryName(root)!;
         foreach (var directory in new[] { IsolatedAniListCache.DirectoryName, IsolatedMusicBrainzCache.DirectoryName })
         {
             if ((directory == IsolatedAniListCache.DirectoryName ? MediaIdentityPurpose.AniListMedia : MediaIdentityPurpose.MusicRelease) != purpose) continue;
-            var source = Path.Combine(parent, directory); NativeProfilePaths.CheckChain(source);
-            if (!Directory.Exists(source)) continue;
-            var pins = IsolatedLibraryPersistence.PinDirectoryChain(source);
-            try
+            var source = Path.Combine(parent, directory);
+            using var pins = IsolatedLibraryPersistence.PinProfileChild(source, create: false);
+            if (pins is null) continue;
+            var files = Directory.EnumerateFiles(source, "*.json").Take(129).ToArray();
+            if (files.Length > 128) throw new IOException("旧关联缓存超出既有边界，未猜测或删除历史记录。");
+            foreach (var path in files)
             {
-                var files = Directory.EnumerateFiles(source, "*.json").Take(129).ToArray();
-                if (files.Length > 128) throw new IOException("旧关联缓存超出既有边界，未猜测或删除历史记录。");
-                foreach (var path in files)
+                cancellation.ThrowIfCancellationRequested();
+                if (directory == IsolatedAniListCache.DirectoryName)
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    if (directory == IsolatedAniListCache.DirectoryName)
+                    var value = IsolatedAniListCache.ReadVerified(path, profile);
+                    if (value is null) throw new IOException("旧 AniList 文件不可验证，保留原文件，请恢复有效备份后重试。");
+                    if (value.Binding is { } b && !b.Evidence.StartsWith("自动关联", StringComparison.Ordinal))
                     {
-                        var value = IsolatedAniListCache.ReadVerified(path, profile);
-                        if (value is null) throw new IOException("旧 AniList 文件不可验证，保留原文件，请恢复有效备份后重试。");
-                        if (value.Binding is { } b && !b.Evidence.StartsWith("自动关联", StringComparison.Ordinal))
-                        {
-                            await BackupLegacyFile(root, profile, purpose, path, cancellation).ConfigureAwait(false);
-                            collected.Add(new(MediaIdentityPurpose.AniListMedia, b.SourceFingerprint,
-                                new("AniList", b.Kind == AniListMediaKind.Anime ? "Anime" : "Manga", b.MediaId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                                value.CachedAtUtc, b.Evidence, false,
-                                !b.Evidence.StartsWith("用户", StringComparison.Ordinal) && !b.Evidence.StartsWith("人工", StringComparison.Ordinal)));
-                        }
+                        await BackupLegacyFile(root, profile, purpose, path, cancellation).ConfigureAwait(false);
+                        collected.Add(new(MediaIdentityPurpose.AniListMedia, b.SourceFingerprint,
+                            new("AniList", b.Kind == AniListMediaKind.Anime ? "Anime" : "Manga", b.MediaId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                            value.CachedAtUtc, b.Evidence, false,
+                            !b.Evidence.StartsWith("用户", StringComparison.Ordinal) && !b.Evidence.StartsWith("人工", StringComparison.Ordinal)));
                     }
-                    else
+                }
+                else
+                {
+                    var value = IsolatedMusicBrainzCache.ReadVerified(path, profile);
+                    if (value is null) throw new IOException("旧音乐文件不可验证，保留原文件，请恢复有效备份后重试。");
+                    if (value.Binding is { } b)
                     {
-                        var value = IsolatedMusicBrainzCache.ReadVerified(path, profile);
-                        if (value is null) throw new IOException("旧音乐文件不可验证，保留原文件，请恢复有效备份后重试。");
-                        if (value.Binding is { } b)
-                        {
-                            await BackupLegacyFile(root, profile, purpose, path, cancellation).ConfigureAwait(false);
-                            collected.Add(new(MediaIdentityPurpose.MusicRelease, b.SourceFingerprint,
-                                new("MusicBrainz", "Release", b.ReleaseId), value.CachedAtUtc, "用户选择发行版 · 旧版记录"));
-                        }
+                        await BackupLegacyFile(root, profile, purpose, path, cancellation).ConfigureAwait(false);
+                        collected.Add(new(MediaIdentityPurpose.MusicRelease, b.SourceFingerprint,
+                            new("MusicBrainz", "Release", b.ReleaseId), value.CachedAtUtc, "用户选择发行版 · 旧版记录"));
                     }
                 }
             }
-            finally { foreach (var pin in pins) pin.Dispose(); }
         }
-        legacy = collected.Where(x => x.SourceAnchor is not null || !collected.Any(y => y.SourceAnchor is not null
-            && y.Purpose == x.Purpose && y.Fingerprint == x.Fingerprint && y.Target == x.Target)).Distinct()
+        var assigned = collected.Where(x => x.SourceAnchor is not null)
+            .Select(x => (x.Purpose, x.Fingerprint, x.Target)).ToHashSet();
+        legacy = collected.Where(x => x.SourceAnchor is not null || !assigned.Contains((x.Purpose, x.Fingerprint, x.Target))).Distinct()
             .OrderBy(x => x.Purpose).ThenBy(x => x.Fingerprint, StringComparer.Ordinal).ThenBy(x => x.Target.Id, StringComparer.Ordinal).ToArray();
         if (legacy.Length > 16384) throw new IOException("历史关联数量超出边界，原文件保留。");
         if (archived is null || !archived.SequenceEqual(legacy))
@@ -149,10 +144,17 @@ public sealed partial class IsolatedMediaIdentityDecisions(NativeConfiguration c
         var archived = ReadPayload<LegacyMediaIdentityChoice[]>(Path.Combine(root, LegacyArchiveName), profile, "legacy-confirmations", "legacy");
         if (archived is null) return;
         if (archived.Length > 16384 || archived.Any(x => !LegacyValid(x))) throw new IOException("历史关联来源记录无效。");
-        var updated = archived.Select(x => x.SourceAnchor is null && x.Purpose == source.Anchor.Purpose && x.Fingerprint == source.Fingerprint
-            ? x with { SourceAnchor = source.Anchor } : x).ToArray();
-        if (updated.SequenceEqual(archived)) return;
-        await Write(root, profile, "legacy", "legacy-confirmations", updated, cancellation).ConfigureAwait(false); legacy = updated;
+        bool changed = false;
+        for (var i = 0; i < archived.Length; i++)
+        {
+            var choice = archived[i];
+            if (choice.SourceAnchor is not null || choice.Purpose != source.Anchor.Purpose || choice.Fingerprint != source.Fingerprint) continue;
+            archived[i] = choice with { SourceAnchor = source.Anchor };
+            changed = true;
+        }
+        if (!changed) return;
+        await Write(root, profile, "legacy", "legacy-confirmations", archived, cancellation).ConfigureAwait(false);
+        legacy = archived;
     }
     private async Task BackupLegacyFile(string root, NativeProfileStore profile, MediaIdentityPurpose purpose, string path, CancellationToken cancellation)
     {
@@ -186,73 +188,36 @@ public sealed partial class IsolatedMediaIdentityDecisions(NativeConfiguration c
             using var file = IsolatedLibrarySource.OpenChecked(path);
             if (file.Length is < 1 or > MaximumBytes) throw new IOException("关联文件大小无效。");
             var bytes = new byte[checked((int)file.Length)]; file.ReadExactly(bytes);
-            var envelope = Decode<Envelope>(bytes);
-            if (envelope is null || envelope.Version != 1 || envelope.Kind != kind || envelope.Key != key
-                || envelope.ProfileId != profile.Manifest.ProfileId || envelope.StoreId != profile.Manifest.StoreId
-                || envelope.Payload is not { Length: > 0 and <= MaximumBytes }
-                || envelope.Hash != Convert.ToHexString(SHA256.HashData(envelope.Payload))) throw new IOException("关联文件版本、身份或校验无效，原文件保留。");
+            var envelope = Decode<ProfileDataEnvelope>(bytes);
+            if (envelope is null || !envelope.Matches(profile, kind) || envelope.Key != key
+                || !envelope.ValidPayload(MaximumBytes)) throw new IOException("关联文件版本、身份或校验无效，原文件保留。");
             return Decode<T>(envelope.Payload) ?? throw new IOException("关联文件内容缺失。");
         }
         catch (FileNotFoundException) { return default; }
     }
-    private static T? Decode<T>(byte[] bytes)
-    {
-        try
-        {
-            using var parsed = JsonDocument.Parse(bytes, new() { MaxDepth = 32 });
-            Unique(parsed.RootElement); return parsed.RootElement.Deserialize<T>(Options);
-        }
-        catch (JsonException e) { throw new IOException("关联文件格式不可读取，原文件保留。", e); }
-    }
-    private static void Unique(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var p in element.EnumerateObject()) { if (!names.Add(p.Name)) throw new JsonException("Duplicate property"); Unique(p.Value); }
-        }
-        else if (element.ValueKind == JsonValueKind.Array) foreach (var item in element.EnumerateArray()) Unique(item);
-    }
+    private static T? Decode<T>(byte[] bytes) => ProfileDataEnvelope.Decode<T>(bytes, "关联文件格式不可读取，原文件保留。");
     private async Task Write<T>(string root, NativeProfileStore profile, string key, string kind, T value, CancellationToken cancellation)
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(value, Options);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, kind, profile.Manifest.ProfileId, profile.Manifest.StoreId,
-            key, Convert.ToHexString(SHA256.HashData(payload)), payload), Options);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(value, ProfileDataEnvelope.Options);
+        var bytes = ProfileDataEnvelope.Encode(profile, kind, key, payload);
         if (bytes.Length > MaximumBytes) throw new IOException("关联记录超过单文件边界，原内容保留。");
         var target = Path.Combine(root, key == "legacy" ? LegacyArchiveName : key + ".json");
-        cancellation.ThrowIfCancellationRequested();
-        await WindowsAtomicFile.WriteAsync(target, bytes, async stage =>
+        await ProfileDataEnvelope.WriteAsync(target, bytes, persistenceProbe, () =>
         {
-            if (persistenceProbe is not null) await persistenceProbe(stage).ConfigureAwait(false);
-            if (stage is PersistenceStage.BeforeTempWrite or PersistenceStage.BeforeReplace) cancellation.ThrowIfCancellationRequested();
-            if (stage == PersistenceStage.BeforeReplace)
+            profile.ValidateAccess();
+            _ = ReadPayload<JsonElement>(target, profile, kind, key);
+        }, cancellation).ConfigureAwait(false);
+    }
+    private Task<T> Run<T>(Func<string, NativeProfileStore, Task<T>> action, CancellationToken cancellation) =>
+        NativeProfileAccess.RunUserDataAsync(configuration, serial, "当前环境没有可保存关联的 Profile。", "关联资料路径或身份不可用，原内容保留。",
+            async (parent, profile) =>
             {
+                var root = Path.Combine(parent, DirectoryName);
+                NativeProfilePaths.CheckChain(root);
+                Directory.CreateDirectory(root);
+                using var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
                 profile.ValidateAccess();
-                _ = ReadPayload<JsonElement>(target, profile, kind, key);
-            }
-        }).ConfigureAwait(false);
-    }
-    private async Task<T> Run<T>(Func<string, NativeProfileStore, Task<T>> action, CancellationToken cancellation)
-    {
-        if (configuration.Profile is not NativeProfileStore profile) throw new IOException("当前环境没有可保存关联的 Profile。");
-        await serial.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(async () =>
-            {
-                var parent = NativeProfileAccess.Validate(configuration); var held = IsolatedLibraryPersistence.PinDirectoryChain(parent);
-                try
-                {
-                    profile.ValidateAccess(); var root = Path.Combine(parent, DirectoryName); NativeProfilePaths.CheckChain(root);
-                    Directory.CreateDirectory(root); var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                    try { profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested(); return await action(root, profile).ConfigureAwait(false); }
-                    finally { foreach (var pin in pinned) pin.Dispose(); }
-                }
-                finally { foreach (var pin in held) pin.Dispose(); }
-            }, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is NativeProfileException or DataIsolationException or JsonException or ArgumentException)
-        { throw new IOException("关联资料路径或身份不可用，原内容保留。", e); }
-        finally { serial.Release(); }
-    }
+                cancellation.ThrowIfCancellationRequested();
+                return await action(root, profile).ConfigureAwait(false);
+            }, cancellation);
 }

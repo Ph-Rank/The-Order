@@ -12,6 +12,17 @@ namespace TheOrder.Tests;
 
 public sealed class OnlineTransportTests
 {
+    [Theory]
+    [InlineData(0, 0)] [InlineData(3, 3)] [InlineData(3, 1)] [InlineData(3, 5)]
+    public async Task BoundedBodyReturnsExactlyTheReceivedBytes(int actual, int advertised)
+    {
+        byte[] bytes = [.. Enumerable.Range(0, actual).Select(i => (byte)(i + 1))];
+        using var content = new ByteArrayContent(bytes);
+        content.Headers.ContentLength = advertised;
+        var result = await HttpResponseLimits.ReadBodyAsync(content, 5, static () => new InvalidDataException(), default);
+        Assert.Equal(bytes, result);
+    }
+
     internal sealed class Credential(string? value = "synthetic-only") : ICredentialProvider, ICredentialSettings
     {
         public string? Value = value;

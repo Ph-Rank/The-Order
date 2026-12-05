@@ -30,21 +30,17 @@ public sealed class ImageCacheStorage(IsolatedArtworkCache artwork, IsolatedThum
             {
                 var profile = NativeProfileAccess.Validate(configuration);
                 var root = Path.Combine(profile, directory);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(profile);
-                try
-                {
-                    NativeProfileAccess.Validate(configuration);
-                    FileAttributes attributes;
-                    try { attributes = File.GetAttributes(root); }
-                    catch (FileNotFoundException) { return default(ImageCacheUsage); }
-                    catch (DirectoryNotFoundException) { return default(ImageCacheUsage); }
-                    if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                        throw new DataIsolationException("Cache directory must be an ordinary directory.");
-                    held.AddRange(IsolatedLibraryPersistence.PinDirectoryChain(root));
-                    NativeProfilePaths.CheckChain(root);
-                    return InspectDirectory(root, ownsFile, maximumEntries, clear);
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(profile);
+                NativeProfileAccess.Validate(configuration);
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(root); }
+                catch (FileNotFoundException) { return default(ImageCacheUsage); }
+                catch (DirectoryNotFoundException) { return default(ImageCacheUsage); }
+                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    throw new DataIsolationException("Cache directory must be an ordinary directory.");
+                held.AddRange(IsolatedLibraryPersistence.PinDirectoryChain(root));
+                NativeProfilePaths.CheckChain(root);
+                return InspectDirectory(root, ownsFile, maximumEntries, clear);
             }).ConfigureAwait(false);
         }
         finally { gate.Release(); }

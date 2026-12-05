@@ -78,14 +78,16 @@ public sealed class AppleCatalogProvider(HttpClient http, Func<DateTimeOffset>? 
     public static AppleCatalogResult Map(AppleCatalogQuery query, JsonElement root, string evidence, DateTimeOffset now)
     {
         if (query is not { IsValid: true } || root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array
-            || results.GetArrayLength() > 100 || !root.TryGetProperty("resultCount", out var total) || !total.TryGetInt32(out var count) || count != results.GetArrayLength()) throw Invalid();
+            || results.GetArrayLength() > 100 || !root.TryGetProperty("resultCount", out var total)
+            || total.ValueKind != JsonValueKind.Number || !total.TryGetInt32(out var count) || count != results.GetArrayLength()) throw Invalid();
         var candidates = new List<AppleAlbumCandidate>(); var dropped = 0;
         foreach (var row in results.EnumerateArray())
         {
             if (row.ValueKind != JsonValueKind.Object) { dropped++; continue; }
             string Text(string name) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-            if (Text("wrapperType") != "collection" || Text("collectionType") != "Album" || !row.TryGetProperty("collectionId", out var number) || !number.TryGetInt64(out var id)
-                || !row.TryGetProperty("trackCount", out var tracks) || !tracks.TryGetInt32(out var n)) { dropped++; continue; }
+            if (Text("wrapperType") != "collection" || Text("collectionType") != "Album"
+                || !row.TryGetProperty("collectionId", out var number) || number.ValueKind != JsonValueKind.Number || !number.TryGetInt64(out var id)
+                || !row.TryGetProperty("trackCount", out var tracks) || tracks.ValueKind != JsonValueKind.Number || !tracks.TryGetInt32(out var n)) { dropped++; continue; }
             var date = DateTimeOffset.TryParse(Text("releaseDate"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var stamp) ? stamp.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null;
             var value = new AppleAlbumCandidate(id.ToString(System.Globalization.CultureInfo.InvariantCulture), query.Country, Text("collectionName"), Text("artistName"), Text("collectionViewUrl"), date, n, evidence);
             var expectedCountry = query.Country switch { "JP" => "JPN", "CN" => "CHN", _ => "USA" };

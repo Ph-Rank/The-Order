@@ -12,13 +12,27 @@ public sealed record BangumiWatchDataset(string Repository, string Revision, Dat
     public string DataVersion => Version + " · " + Revision[..10];
     public byte[] Decode()
     {
-        if (Repository is not ("bangumi-data/bangumi-data" or "wan0ge/bangumi-data") || Revision is not { Length: 40 }
-            || !Revision.All(char.IsAsciiHexDigit) || Version is not { Length: > 0 and <= 80 } || Sha256 is not { Length: 64 } || !Sha256.All(char.IsAsciiHexDigit)
-            || GzipJson is not { Length: > 0 and <= 4 * 1024 * 1024 }) throw new InvalidDataException("放送数据格式无效。");
+        ValidateHeader();
         using var source = new MemoryStream(GzipJson, false); using var gzip = new GZipStream(source, CompressionMode.Decompress); using var output = new MemoryStream();
         var buffer = new byte[64 * 1024]; int size;
         while ((size = gzip.Read(buffer)) > 0) { if (output.Length + size > 12 * 1024 * 1024) throw new InvalidDataException("放送数据超过大小限制。"); output.Write(buffer, 0, size); }
         var bytes = output.ToArray(); if (Convert.ToHexString(SHA256.HashData(bytes)) != Sha256.ToUpperInvariant()) throw new InvalidDataException("放送数据校验失败。"); return bytes;
+    }
+    internal BangumiWatchDataset WithBundledProvenance(BangumiWatchDataset? built)
+    {
+        if (built is null || Revision != built.Revision || Sha256 != built.Sha256) return this;
+        if (Repository != built.Repository) throw new InvalidDataException("放送数据来源不一致。");
+        // Validate the cached envelope before adopting the bundled provenance. With identical
+        // compressed bytes, parsing the selected dataset verifies both payloads in one pass.
+        ValidateHeader();
+        if (!GzipJson.AsSpan().SequenceEqual(built.GzipJson)) _ = Decode();
+        return built;
+    }
+    private void ValidateHeader()
+    {
+        if (Repository is not ("bangumi-data/bangumi-data" or "wan0ge/bangumi-data") || Revision is not { Length: 40 }
+            || !Revision.All(char.IsAsciiHexDigit) || Version is not { Length: > 0 and <= 80 } || Sha256 is not { Length: 64 } || !Sha256.All(char.IsAsciiHexDigit)
+            || GzipJson is not { Length: > 0 and <= 4 * 1024 * 1024 }) throw new InvalidDataException("放送数据格式无效。");
     }
     public static BangumiWatchDataset Create(string repository, string revision, DateTimeOffset updated, string version, byte[] json)
     {

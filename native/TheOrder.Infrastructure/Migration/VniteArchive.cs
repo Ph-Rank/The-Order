@@ -62,9 +62,14 @@ internal static class VniteArchive
         {
             token.ThrowIfCancellationRequested(); var file = member[(name.Length + 1)..];
             if (!Regex.IsMatch(file, @"^(CURRENT|MANIFEST-[0-9]{1,12}|[0-9]{1,12}\.(ldb|sst|log))$", RegexOptions.CultureInvariant)) continue;
-            var value = archive.Read(member, 64 * 1024 * 1024); bytes += value.Length;
-            if (bytes > 128L * 1024 * 1024) throw new InvalidDataException("LEVELDB_SNAPSHOT_LIMIT");
-            File.WriteAllBytes(Path.Combine(folder, file), value);
+            if (archive.Entries[member].Length > 128L * 1024 * 1024 - bytes)
+            {
+                // Preserve member-corruption errors before rejecting the aggregate, without growing the temp DB.
+                archive.CopyMember(member, Stream.Null, 64 * 1024 * 1024, token);
+                throw new InvalidDataException("LEVELDB_SNAPSHOT_LIMIT");
+            }
+            using var output = new FileStream(Path.Combine(folder, file), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            bytes += archive.CopyMember(member, output, 64 * 1024 * 1024, token);
         }
         using var options = new LevelDB.Options { CreateIfMissing = false, ParanoidChecks = true, MaxOpenFiles = 32, WriteBufferSize = 1024 * 1024 };
         using var db = new LevelDB.DB(options, folder);

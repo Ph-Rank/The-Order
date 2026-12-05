@@ -41,10 +41,11 @@ public sealed class RecognitionReviewTests
         public Task TestConnectionAsync(CancellationToken c) => Task.CompletedTask;
         public void ClearCache() { }
     }
-    private sealed class Factory(TransactionProfile profile, IPersistenceProbe? probe) : ITransactionalLibraryFactory
+    private sealed class Factory(TransactionProfile profile, IPersistenceProbe? probe, ILibraryCodec? libraryCodec) : ITransactionalLibraryFactory
     {
         public TransactionalLibrary Library = null!;
-        public Task<TransactionalLibrary> OpenAsync(CancellationToken cancellation) => Task.FromResult(Library = profile.Open(probe));
+        public Task<TransactionalLibrary> OpenAsync(CancellationToken cancellation) => Task.FromResult(Library = libraryCodec is null
+            ? profile.Open(probe) : TransactionalLibrary.Open(libraryCodec, new IsolatedLibraryPersistence(profile.Root, probe), () => Clock));
     }
     internal sealed class Lab : IAsyncDisposable
     {
@@ -56,9 +57,9 @@ public sealed class RecognitionReviewTests
         public TransactionalLibrary Library => factory.Library;
         public Lab(MemoryStore? store = null, LibraryEntry? entry = null, IRecognitionCatalog? catalog = null,
             IRecognitionEvidenceReader? reader = null, IRecognitionReviewCodec? codec = null, ITitleIndex? titleIndex = null, IPersistenceProbe? probe = null,
-            IRecognitionRanker? ranker = null, IRecognitionEngine? engine = null)
+            IRecognitionRanker? ranker = null, IRecognitionEngine? engine = null, ILibraryCodec? libraryCodec = null)
         {
-            Profile = new(new LegacyLibraryCodec().Encode([entry ?? Entry(folder: @"C:\synthetic\game")], Clock)); factory = new(Profile, probe);
+            Profile = new((libraryCodec ?? new LegacyLibraryCodec()).Encode([entry ?? Entry(folder: @"C:\synthetic\game")], Clock)); factory = new(Profile, probe, libraryCodec);
             Store = store ?? new(); Offline = new(factory, new LegacyClientTextRules());
             var secret = new OnlineTransportTests.Credential(); Credentials = new(secret, secret);
             var index = new TitleIndex(() => new MemoryStream(Gzip("{\"version\":1,\"records\":[]}")));

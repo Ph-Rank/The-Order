@@ -17,6 +17,73 @@ public sealed class P1LibraryExtrasTests
     { Description = description, Developers = ["源公司"], Tags = ["源标签"], CoverUrl = "https://example.com/cover.png", Ratings = [new(source, 8, 10, 1)], References = [new(source, id, source == "bangumi" ? "https://bgm.tv/subject/" + id : "https://vndb.org/" + id)] };
     private static TransactionalLibrary Open(SessionMemoryDisk disk) => TransactionalLibrary.Open(Codec, new SessionMemoryPersistence(disk));
     private static SessionMemoryDisk Disk(LibraryEntry e) => new() { Main = Codec.Encode([e], Clock) };
+
+    [Fact]
+    public async Task LinkingEqualTotalsKeepsTheDetailedRatingRegardlessOfWhichRowSurvives()
+    {
+        var scores = new RatingAspects(8, 9, 8, 8, 8, 8, 8, 8);
+        foreach (var detailedSource in new[] { true, false })
+        {
+            var source = Entry() with { PersonalRating = scores.Average, RatingAspects = detailedSource ? scores : null };
+            var target = Entry() with { Id = "b", Metadata = Work(), PersonalRating = scores.Average, RatingAspects = detailedSource ? null : scores };
+            var disk = new SessionMemoryDisk { Main = Codec.Encode([source, target], Clock) };
+            await using var library = Open(disk);
+            await library.LinkAsync(source.Id, Work());
+            var saved = Assert.Single(Codec.Decode(disk.Main!));
+            Assert.Equal(source.Id, saved.Id);
+            Assert.Equal(scores, saved.RatingAspects);
+            Assert.Equal(8.125, saved.PersonalRating);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LinkingConflictingPersonalRatingsKeepsBothOriginalRows(bool sameAverage)
+    {
+        var scores = new RatingAspects(8, 9, 8, 8, 8, 8, 8, 8);
+        var source = Entry() with { PersonalRating = scores.Average, RatingAspects = scores };
+        var target = Entry() with { Id = "b", Metadata = Work(), PersonalRating = sameAverage ? scores.Average : 0,
+            RatingAspects = sameAverage ? scores with { Art = 9, Story = 8 } : null };
+        var disk = new SessionMemoryDisk { Main = Codec.Encode([source, target], Clock) };
+        var original = disk.Main;
+        await using var library = Open(disk);
+        await Assert.ThrowsAsync<InvalidDataException>(() => library.LinkAsync(source.Id, Work()));
+        Assert.Equal(0, disk.Writes);
+        Assert.Equal(original, disk.Main);
+        Assert.Equal(2, library.Snapshot.Entries.Length);
+    }
+
+    [Theory]
+    [InlineData("\"art\":8,\"futureScore\":9", LibraryAccess.ValidReadOnly)]
+    [InlineData("\"art\":1,\"art\":8", LibraryAccess.InvalidInput)]
+    [InlineData("\"art\":0", LibraryAccess.InvalidInput)]
+    [InlineData("\"art\":9", LibraryAccess.InvalidInput)]
+    public void RatingExtensionsPreserveUnknownDimensionsAndRejectAmbiguousInput(string replacement, LibraryAccess expected)
+    {
+        var scores = new RatingAspects(8, 9, 8, 8, 8, 8, 8, 8);
+        var raw = System.Text.Encoding.UTF8.GetString(Codec.Encode([Entry() with { PersonalRating = scores.Average, RatingAspects = scores }], Clock));
+        const string art = "\"art\":8";
+        Assert.Contains(art, raw);
+        var result = Codec.Inspect(System.Text.Encoding.UTF8.GetBytes(raw.Replace(art, replacement)), Clock);
+        Assert.Equal(expected, result.Access);
+        Assert.Null(result.WritableBytes);
+    }
+
+    [Fact]
+    public async Task UnknownRatingFieldOpensTheMainLibraryReadOnlyEvenWithAnOlderWritableBackup()
+    {
+        var scores = new RatingAspects(8, 9, 8, 8, 8, 8, 8, 8);
+        var raw = System.Text.Encoding.UTF8.GetString(Codec.Encode([Entry() with { Name = "Current", PersonalRating = scores.Average, RatingAspects = scores }], Clock));
+        var bytes = System.Text.Encoding.UTF8.GetBytes(raw.Replace("\"replayValue\":8", "\"replayValue\":8,\"futureScore\":9"));
+        var disk = new SessionMemoryDisk { Main = bytes, Backup = Codec.Encode([Entry("Earlier")], Clock) };
+        await using var library = Open(disk);
+        Assert.Equal(LibraryAccess.ValidReadOnly, library.Snapshot.Access);
+        Assert.Equal("Current", Assert.Single(library.Snapshot.Entries).Name);
+        await Assert.ThrowsAsync<LibraryReadOnlyException>(() => library.UpdateAsync("a", new() { Notes = "edit" }));
+        Assert.Equal(bytes, disk.Main);
+        Assert.Equal(0, disk.Writes);
+    }
     [Fact] public void AllExtrasRoundtripWithoutChangingNativeOrLegacyFacts()
     {
         var original = Entry(folder: @"C:\synthetic\game") with { TotalPlaySeconds = 3600, PlayCount = 1, Sessions = [Dated()], ManualPlaytime = [Manual(-600)], GuidePaths = [@"C:\guide.pdf"],
@@ -32,7 +99,7 @@ public sealed class P1LibraryExtrasTests
     [Fact] public void FutureExtensionIsReadOnlyAndCorruptExtensionsAreInvalid()
     {
         var json = JsonNode.Parse(Codec.Encode([Entry() with { ManualPlaytime = [Manual(60)] }], Clock))!;
-        json["games"]![0]!["nativeExtras"]!["version"] = 9; // Future extras stay read-only.
+        json["games"]![0]!["nativeExtras"]!["version"] = 10; // Future extras stay read-only.
         Assert.Equal(LibraryAccess.ValidReadOnly, Codec.Inspect(System.Text.Encoding.UTF8.GetBytes(json.ToJsonString()), Clock).Access);
         json["games"]![0]!["nativeExtras"]!["version"] = 1; json["games"]![0]!["nativeExtras"]!["manualPlaytime"]![0] = null;
         Assert.Equal(LibraryAccess.InvalidInput, Codec.Inspect(System.Text.Encoding.UTF8.GetBytes(json.ToJsonString()), Clock).Access);

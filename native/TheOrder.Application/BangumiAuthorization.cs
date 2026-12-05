@@ -53,6 +53,18 @@ public sealed class BangumiAccessSnapshot
     internal DateTimeOffset? Expiration => expires;
     public bool Authorized => token is not null && !Expired;
     [JsonIgnore] public CancellationToken Changed { get; }
+    public HttpRequestMessage CreateLibraryPage(string username, int offset)
+    {
+        Changed.ThrowIfCancellationRequested();
+        if (!Authorized) throw new CollectionSyncException(CollectionSyncFailure.Unauthorized);
+        if (offset < 0 || offset % SiteLibraryReadback.PageSize != 0 || string.IsNullOrWhiteSpace(username)
+            || username.Length > 200 || username is "." or ".." || username.Any(char.IsControl) || username.IndexOfAny(['/', '\\']) >= 0)
+            throw new CollectionSyncException(CollectionSyncFailure.InvalidResponse);
+        var request = new HttpRequestMessage(HttpMethod.Get, FormattableString.Invariant(
+            $"https://api.bgm.tv/v0/users/{Uri.EscapeDataString(username)}/collections?limit={SiteLibraryReadback.PageSize}&offset={offset}"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
     public void Authorize(HttpRequestMessage request)
     {
         Changed.ThrowIfCancellationRequested();
@@ -70,7 +82,7 @@ public sealed class BangumiAccessSnapshot
         Changed.ThrowIfCancellationRequested();
         if (!Authorized) throw new CollectionSyncException(CollectionSyncFailure.Unauthorized);
         var uri = request.RequestUri;
-        if (request.Method != HttpMethod.Post || uri is null || uri.Scheme != "https" || !uri.IsDefaultPort
+        if ((request.Method != HttpMethod.Post && request.Method != HttpMethod.Patch) || uri is null || uri.Scheme != "https" || !uri.IsDefaultPort
             || uri.IdnHost != "api.bgm.tv" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.Query.Length != 0
             || !Regex.IsMatch(uri.OriginalString, @"\Ahttps://api\.bgm\.tv/v0/users/-/collections/[1-9][0-9]{0,9}\z", RegexOptions.CultureInvariant)
             || request.Headers.Authorization is not null || request.Headers.Contains("Cookie"))
@@ -204,6 +216,9 @@ public sealed class BangumiAuthorization(IBangumiCredentialStore store, IBangumi
         finally { serial.Release(); }
     }
     public async Task<BangumiAccount> TestAsync(CancellationToken cancellation)
+        => (await VerifyLibraryAccessAsync(cancellation).ConfigureAwait(false)).Account;
+
+    internal async Task<(BangumiAccount Account, BangumiAccessSnapshot Access)> VerifyLibraryAccessAsync(CancellationToken cancellation)
     {
         await serial.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -215,7 +230,7 @@ public sealed class BangumiAuthorization(IBangumiCredentialStore store, IBangumi
             var account = await accounts.ValidateAsync(NormalizeToken(token), cancellation).ConfigureAwait(false);
             if (credential.IsOAuth && account.Id != credential.AccountId)
             { ReauthorizationRequired = true; access.Reject(access.Capture()); throw new BangumiAuthorizationException(BangumiAuthorizationFailure.InvalidResponse); }
-            cancellation.ThrowIfCancellationRequested(); saved = credential; Account = account; HasSavedToken = true; ReauthorizationRequired = false; access.Replace(token, credential.Expires, time); return account;
+            cancellation.ThrowIfCancellationRequested(); saved = credential; Account = account; HasSavedToken = true; ReauthorizationRequired = false; access.Replace(token, credential.Expires, time); return (account, access.Capture());
         }
         catch (BangumiAuthorizationException error) when (error.Failure == BangumiAuthorizationFailure.Unauthorized)
         { ReauthorizationRequired = true; access.Reject(access.Capture()); throw; }

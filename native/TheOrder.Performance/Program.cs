@@ -28,12 +28,19 @@ public static partial class Program
         string output = Path.GetFullPath(args[1]), covers = Path.GetFullPath(args[2]);
         if (!output.Contains(Path.DirectorySeparatorChar + ".artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Artifact root required");
         NativeProfilePaths.Validate(new(NativeProfileKind.Test, output));
-        Directory.CreateDirectory(output);
         if (Environment.GetEnvironmentVariable("THE_ORDER_PERF_SEED") is { } configuredSeed) seed = int.Parse(configuredSeed);
         if (args[0] != "soak" && args.Length > 3) libraryCounts = Counts(args[3], 10000);
         if (args.Length > 4) historyCounts = Counts(args[4], 50000);
         var binary = typeof(Program).Assembly;
-        Write(Path.Combine(output, "environment.json"), new { machine = Environment.MachineName, os = RuntimeInformation.OSDescription, framework = RuntimeInformation.FrameworkDescription, cpuCount = Environment.ProcessorCount, processArchitecture = RuntimeInformation.ProcessArchitecture.ToString(), source = new { binaryInformationalVersion = binary.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, mvid = binary.ManifestModule.ModuleVersionId, sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(binary.Location))), runtimeRepositoryHead = SourceIdentity() }, productionAccess = false, seed, libraryCounts, historyCounts });
+        try
+        {
+            Directory.CreateDirectory(output);
+            RequireEmptyDirectory(output);
+            // CreateNew gives simultaneous processes exactly one owner, including before the first sample.
+            using var receipt = new FileStream(Path.Combine(output, "environment.json"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            JsonSerializer.Serialize(receipt, new { machine = Environment.MachineName, os = RuntimeInformation.OSDescription, framework = RuntimeInformation.FrameworkDescription, cpuCount = Environment.ProcessorCount, processArchitecture = RuntimeInformation.ProcessArchitecture.ToString(), source = new { binaryInformationalVersion = binary.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, mvid = binary.ManifestModule.ModuleVersionId, sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(binary.Location))), runtimeRepositoryHead = SourceIdentity() }, productionAccess = false, seed, libraryCounts, historyCounts }, Json);
+        }
+        catch (IOException e) { Console.Error.WriteLine(e.Message); return 1; }
         try
         {
             if (args[0] == "soak") await Soak(output, covers, args.Length > 3 ? double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 120);
@@ -41,6 +48,7 @@ public static partial class Program
             else if (args[0] == "session-checkpoints") await SessionCheckpoints(output, covers);
             else if (args[0] == "session-appends") await SessionAppends(output, covers);
             else if (args[0] == "media") await Media(output, covers);
+            else if (args[0] == "codec-index") await CodecAndIndex.RunAsync(output, covers, libraryCounts);
             else await Benchmarks(output, covers);
             return 0;
         }
@@ -78,16 +86,34 @@ public static partial class Program
     }
     public static object Generate(string root, int count, int history, string covers)
     {
+        root = NativeProfilePaths.Validate(new(NativeProfileKind.Test, root));
+        RequireEmptyDirectory(root);
         var data = Dataset(count, history, seed); var bytes = Codec.Encode(data, Date);
-        using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec);
+        using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec, new FreshProfile(root));
         using (var library = TransactionalLibrary.Open(Codec, owner.CreateLibraryPersistence()))
         {
-            if (library.Snapshot.Entries.Length == 0) library.ImportAsync(bytes).GetAwaiter().GetResult();
-            Need(library.Snapshot.Entries.Length == count, "Existing fixture count mismatch");
+            library.ImportAsync(bytes).GetAwaiter().GetResult();
+            Need(library.Snapshot.Entries.Length == count, "Generated fixture count mismatch");
         }
         owner.CheckpointBackups();
         var identity = new { seed, count, history, payloadBytes = bytes.Length, sourcePayloadSha256 = Convert.ToHexString(SHA256.HashData(bytes)), initialEnvelopeSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(root, "library.json")))), root, owner.Manifest.ProfileId, owner.Manifest.StoreId, coverDataset = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(covers, "dataset.json")))) };
         Write(Path.Combine(root, "performance-dataset.json"), identity); return identity;
+    }
+    private static void RequireEmptyDirectory(string path)
+    {
+        if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
+            throw new IOException($"Performance fixtures require an empty directory: {path}");
+    }
+
+    private sealed class FreshProfile(string root) : IBootstrapProbe
+    {
+        public void Reach(BootstrapPoint point)
+        {
+            // A different writer may have created this profile while the dataset was being encoded.
+            if (point == BootstrapPoint.DirectoryCreated &&
+                (File.Exists(Path.Combine(root, NativeProfileStore.ManifestName)) || File.Exists(Path.Combine(root, NativeProfileStore.BootstrapName))))
+                throw new IOException($"A performance profile already exists: {root}");
+        }
     }
     public static async Task Benchmarks(string output, string covers)
     {

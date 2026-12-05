@@ -12,6 +12,8 @@ using Microsoft.Web.WebView2.Core;
 using TheOrder.Application;
 using Windows.Storage.Streams;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 // Public PV only. No OAuth, game/profile bridge, remote HTML or video downloads.
@@ -181,5 +183,4 @@ internal sealed class AnimeAvailabilityView : StackPanel, IDisposable
     internal async Task PlayForFixtureAsync() { if (web?.CoreWebView2 is { } core && state is "ready" or "paused") await core.ExecuteScriptAsync("if(typeof player!=='undefined'&&player&&player.playVideo){player.mute();player.playVideo();}"); }
     internal async Task ProbeForFixtureAsync() { if (web?.CoreWebView2 is { } core) playerProbe = await core.ExecuteScriptAsync("({page:location.href,ready:document.readyState,api:typeof YT,apiPlayer:typeof YT==='undefined'?null:typeof YT.Player,callback:typeof window.onYouTubeIframeAPIReady,iframe:document.querySelector('iframe')?.src??null,player:typeof player!=='undefined'&&player&&player.getPlayerState?({state:player.getPlayerState(),seconds:player.getCurrentTime(),duration:player.getDuration()}):null})"); }
     public void Dispose() { if (disposed) return; Stop(); disposed = true; trailer = null; }
-    private static TextBlock Text(double size, string value = "") => new() { FontSize = size, Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 }

@@ -14,7 +14,7 @@ public sealed partial class TransactionalLibrary
 {
     public Task<InstallationDetails> InstallationsAsync(string id, CancellationToken cancellation = default) => Enqueue(() =>
     {
-        var entry = Find(current.Entries, id);
+        var entry = Find(id);
         return Task.FromResult(new InstallationDetails(new(epoch, id, lifecycles[id].Generation, entry.Installations, entry.PreferredInstallationId), entry.Installations, entry.PreferredInstallationId));
     }, cancellation);
     private void AssertInstallations(InstallationEditToken token, LibraryEntry entry)
@@ -28,14 +28,14 @@ public sealed partial class TransactionalLibrary
         bool makePreferred, InstallationPreflightService preflight, CancellationToken cancellation = default)
         => Mutate(games =>
         {
-            var entry = Find(games, token.GameId); AssertInstallations(token, entry);
+            var entry = Find(token.GameId); AssertInstallations(token, entry);
             var duplicate = preflight.Check(prepared.Value.Folder, Existing(games, prepared.Value.Id, token.GameId), cancellation);
             if (!duplicate.CanAttach) throw new InvalidDataException(duplicate.Path.Message);
             var old = entry.Installations.FirstOrDefault(i => i.Id == prepared.Value.Id);
             var items = old is null ? entry.Installations.Add(prepared.Value) : entry.Installations.Replace(old, prepared.Value);
             var preferred = makePreferred || !items.Any(i => i.Id == entry.PreferredInstallationId && i.Executable is not null) ? prepared.Value.Id : entry.PreferredInstallationId;
             var changed = entry with { Installations = items, PreferredInstallationId = preferred };
-            return (games.Replace(entry, changed), changed);
+            return (games.SetItem(EntryIndex(entry.Id), changed), changed);
         }, cancellation, precommit: () =>
         {
             Revalidate(prepared, preflight);
@@ -43,19 +43,19 @@ public sealed partial class TransactionalLibrary
             if (!check.CanAttach) throw new InvalidDataException(check.Path.Message);
         });
     public Task<CommitResult<LibraryEntry>> RemoveInstallationAsync(InstallationEditToken token, string installationId, CancellationToken cancellation = default)
-        => Mutate(games =>
+        => MutateEntry(token.GameId, entry =>
         {
-            var entry = Find(games, token.GameId); AssertInstallations(token, entry);
+            AssertInstallations(token, entry);
             var old = entry.Installations.FirstOrDefault(i => i.Id == installationId) ?? throw new InvalidDataException(UiText.Get("安装不存在。"));
             var changed = entry with { Installations = entry.Installations.Remove(old), PreferredInstallationId = entry.PreferredInstallationId == installationId ? null : entry.PreferredInstallationId };
-            return (games.Replace(entry, changed), changed);
+            return changed;
         }, cancellation);
     public Task<CommitResult<LibraryEntry>> PreferInstallationAsync(InstallationEditToken token, string installationId, CancellationToken cancellation = default)
-        => Mutate(games =>
+        => MutateEntry(token.GameId, entry =>
         {
-            var entry = Find(games, token.GameId); AssertInstallations(token, entry);
+            AssertInstallations(token, entry);
             if (!entry.Installations.Any(i => i.Id == installationId)) throw new InvalidDataException(UiText.Get("安装不存在。"));
-            var changed = entry with { PreferredInstallationId = installationId }; return (games.Replace(entry, changed), changed);
+            return entry with { PreferredInstallationId = installationId };
         }, cancellation);
     public Task<CommitResult<ImportCount>> ImportLocalAsync(ImmutableArray<LocalImportItem> items, InstallationPreflightService preflight, CancellationToken cancellation = default)
     {

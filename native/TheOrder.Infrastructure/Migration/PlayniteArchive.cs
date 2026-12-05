@@ -62,7 +62,7 @@ internal static class PlayniteArchive
     private static JsonElement[] Raw(InterchangeArchive a, string file, string collection, InterchangeTemp temp, CancellationToken token)
     {
         var name = "library/" + file + ".db"; if (!a.Has(name)) return [];
-        var path = temp.Write(a.Read(name, 64 * 1024 * 1024), file + ".db");
+        var path = temp.Extract(a, name, file + ".db", token);
         try
         {
             // LiteDB v4 has no read-only mode. It is opened only on our disposable

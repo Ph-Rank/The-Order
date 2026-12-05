@@ -90,9 +90,8 @@ internal static class MusicDetailFormatting
                 {
                     try
                     {
-                        if (navigate is not null) { await navigate(reference); return; }
-                        if (!MusicBrainzReference.TryParse(reference.Url, out _) || !await Windows.System.Launcher.LaunchUriAsync(new Uri(reference.Url)))
-                            throw new InvalidOperationException();
+                        if (navigate is null) await ExternalLinkButton.OpenMusicBrainzAsync(reference.Url);
+                        else await navigate(reference);
                     }
                     catch { label.Text = credit.Name + "（未能打开，可重试）"; }
                 };

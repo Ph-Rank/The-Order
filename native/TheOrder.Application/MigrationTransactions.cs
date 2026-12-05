@@ -63,12 +63,17 @@ public sealed partial class TransactionalLibrary
             foreach (var op in plan.Operations)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (op.TargetId is null) { result.Add(MigrationProjection.Apply(op, plan.Dataset, null, now())); created++; }
+                if (op.TargetId is null)
+                {
+                    result.Add(MigrationProjection.Apply(op, plan.Dataset, null, now()));
+                    created++;
+                }
                 else
                 {
-                    var index = -1; for (var i = 0; i < result.Count; i++) if (result[i].Id == op.TargetId) { index = i; break; }
-                    if (index < 0) throw new StaleLibraryRequestException();
-                    result[index] = MigrationProjection.Apply(op, plan.Dataset, result[index], now()); filled++;
+                    // The resolver binds fills to the consented snapshot. New entries are appended.
+                    if (!lifecycles.TryGetValue(op.TargetId, out var existing)) throw new StaleLibraryRequestException();
+                    result[existing.Index] = MigrationProjection.Apply(op, plan.Dataset, result[existing.Index], now());
+                    filled++;
                 }
             }
             return (result.ToImmutable(), new MigrationCommit(created, filled, plan.Rows.Length - created - filled, plan.Id));

@@ -25,7 +25,7 @@ public sealed class FilesystemDifferentialTests
     {
         using var oracle = Oracle(); var vector = oracle.RootElement.GetProperty("covers")[index];
         var dto = JsonSerializer.Deserialize<LegacyGameDto>(vector.GetProperty("game"), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
-        var game = LegacyMapping.Map(dto, false);
+        var game = dto.ToEntry(false);
         Assert.Equal(vector.GetProperty("selected").GetString(), CoverSources.Selected(game, vector.GetProperty("includeExplicit").GetBoolean()));
     }
     [Theory][InlineData("depth")][InlineData("directories")][InlineData("entries")][InlineData("candidates")]

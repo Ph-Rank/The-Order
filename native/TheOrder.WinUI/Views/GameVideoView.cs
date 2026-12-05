@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml.Controls;
 using TheOrder.Application;
 using TheOrder.Presentation;
 
+using static TheOrder.WinUI.Views.MediaDetailControls;
+
 namespace TheOrder.WinUI.Views;
 
 public sealed class GameVideoView : StackPanel, IDisposable
@@ -147,5 +149,4 @@ public sealed class GameVideoView : StackPanel, IDisposable
     internal Task ProbeForFixtureAsync() => player.ProbeForFixtureAsync();
     internal object Evidence => new { expanded = section.IsExpanded, source = model?.Source, game = model?.Game?.Id, model?.Busy, model?.Message,
         candidates = model?.Candidates.Select(x => x.Id), videos = model?.Videos, defaultVideo = model?.DefaultVideo, playing, playback = player.Evidence };
-    private static TextBlock Text(double size, string text = "") => new() { FontSize = size, Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 }

@@ -139,8 +139,15 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
         ValidateAccess();
         foreach (var name in Components)
         {
-            EnsureBackupCompatible(name);
-            try { var bytes = ReadCore(name, false); ValidatePayload(name, bytes); }
+            var backup = EnsureBackupCompatible(name);
+            try
+            {
+                var bytes = ReadCore(name, false);
+                // Both envelopes were independently checked. A byte-identical payload
+                // has already passed this open's complete library validation.
+                if (name != "library.json" || backup is null || !bytes.AsSpan().SequenceEqual(backup))
+                    ValidatePayload(name, bytes);
+            }
             catch (Exception e) when (e is IOException or InvalidDataException)
             {
                 // Recovery is explicit; missing/corrupt main must have a valid same-store backup.
@@ -174,7 +181,9 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
     }
     private static void SameIdentity(NativeProfileManifest a, NativeProfileManifest b)
     {
-        if (!Serialize(a with { State = b.State }).AsSpan().SequenceEqual(Serialize(b))) throw new NativeProfileException("ProfileIdentityMismatch");
+        if (a with { State = b.State, RequiredCapabilities = b.RequiredCapabilities } != b
+            || !a.RequiredCapabilities.AsSpan().SequenceEqual(b.RequiredCapabilities))
+            throw new NativeProfileException("ProfileIdentityMismatch");
     }
     public void ValidateAccess()
     {
@@ -186,8 +195,9 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
             SameIdentity(Manifest, current);
         }
     }
-    private byte[] Wrap(string name, ReadOnlyMemory<byte> bytes, bool restored = false) => Serialize(new Component(1, Manifest.ProfileId, Manifest.StoreId, name, restored, bytes.ToArray()));
-    private byte[] Unwrap(string name, byte[] bytes)
+    private byte[] Wrap(string name, byte[] bytes, bool restored = false) => Serialize(new Component(1, Manifest.ProfileId, Manifest.StoreId, name, restored, bytes));
+    private byte[] Unwrap(string name, byte[] bytes) => ReadEnvelope(name, bytes).Data;
+    private Component ReadEnvelope(string name, byte[] bytes)
     {
         Component value;
         try { value = Deserialize<Component>(bytes); }
@@ -200,7 +210,8 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
         }
         if (value.Version != 1 || value.ProfileId != Manifest.ProfileId || value.StoreId != Manifest.StoreId || value.Name != name)
             throw new NativeProfileException("ComponentIdentityOrVersionMismatch");
-        return value.Data ?? throw new InvalidDataException("Missing component payload");
+        if (value.Data is null) throw new InvalidDataException("Missing component payload");
+        return value;
     }
     private byte[] ReadCore(string name, bool backup)
     {
@@ -215,8 +226,8 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
             {
                 using var json = JsonDocument.Parse(bytes);
                 if (json.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid library object");
-                if (json.RootElement.TryGetProperty("format", out var format) && format.GetString() != "kun-gal-manager"
-                    || json.RootElement.TryGetProperty("version", out var version) && (!version.TryGetInt32(out var number) || number != 1))
+                if (json.RootElement.TryGetProperty("format", out var format) && (format.ValueKind != JsonValueKind.String || format.GetString() != "kun-gal-manager")
+                    || json.RootElement.TryGetProperty("version", out var version) && (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1))
                     throw new NativeProfileException("UnsupportedLibraryFormat");
             }
             catch (JsonException e) { throw new InvalidDataException("Corrupt library payload", e); }
@@ -245,11 +256,26 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
         {
             if (a.ValueKind == JsonValueKind.Object && b.ValueKind == JsonValueKind.Object)
             {
-                var names = new HashSet<string>(StringComparer.Ordinal);
+                // Our writer emits unique fields in canonical order. Compare that common
+                // path in one pass; imported objects can omit fields or use a different order.
+                var expected = b.EnumerateObject();
+                HashSet<string>? names = null;
+                int matched = 0;
                 foreach (var p in a.EnumerateObject())
                 {
-                    if (!names.Add(p.Name)) throw new NativeProfileException("DuplicateLibraryField");
-                    if (!b.TryGetProperty(p.Name, out var q)) throw new NativeProfileException("UnknownLibraryField");
+                    string name = p.Name;
+                    JsonElement q;
+                    if (names is null && expected.MoveNext() && expected.Current.NameEquals(name))
+                    {
+                        matched++;
+                        q = expected.Current.Value;
+                    }
+                    else
+                    {
+                        names ??= b.EnumerateObject().Take(matched).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+                        if (!names.Add(name)) throw new NativeProfileException("DuplicateLibraryField");
+                        if (!b.TryGetProperty(name, out q)) throw new NativeProfileException("UnknownLibraryField");
+                    }
                     Compare(p.Value, q);
                 }
             }
@@ -274,9 +300,13 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
         {
             ValidateName(name); ValidateAccess();
             if (name == "library.json") throw new NativeProfileException("LibraryRequiresTransaction");
-            ValidatePayload(name, bytes.ToArray());
+            var candidate = bytes.ToArray();
+            ValidatePayload(name, candidate);
             var previous = ReadCore(name, false); ValidatePayload(name, previous);
-            SaveCore(name, previous, bytes);
+            // Forgetting a key must also retire the recoverable encrypted copy.
+            // Clear the backup first: if the main write fails, the original still works.
+            var backup = name == "native-online-key.dpapi" && candidate.Length == 0 ? candidate : previous;
+            SaveCore(name, backup, Wrap(name, candidate));
         }
     }
     public void Restore(string name)
@@ -322,38 +352,64 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
                 ValidatePayload("library.json", ReadCore("library.json", true));
                 throw new NativeProfileException("LibraryRecoveryRequired");
             }
-            try { ValidatePayload("library.json", Unwrap("library.json", baseline ?? throw new FileNotFoundException())); }
+            bool fromBackup;
+            try
+            {
+                var component = ReadEnvelope("library.json", baseline ?? throw new FileNotFoundException());
+                ValidatePayload("library.json", component.Data);
+                fromBackup = component.RestoredFromBackup;
+            }
             catch (Exception e) when (e is FileNotFoundException or InvalidDataException)
             {
                 // Only proven invalid/absent input authorizes recovery, never an access failure.
                 // Complete native recovery BEFORE handing a writable generation to Phase 2.
                 var recovered = ReadCore("library.json", true); ValidatePayload("library.json", recovered);
+                // A truncated main can contain newer, individually recoverable entries than
+                // the last-good generation. Keep its exact envelope before automatic replacement.
+                if (baseline is not null) PreserveDamagedLibrary(baseline);
                 if (!SameBytes(baseline, ReadFile("library.json"))) throw new NativeProfileException("LibraryChangedOutsideWriter");
                 var restored = Wrap("library.json", recovered, true);
                 WriteFile("library.json", restored, stage => Reach(PersistenceTarget.Main, stage));
                 baseline = ReadFile("library.json");
                 if (!SameBytes(restored, baseline)) throw new NativeProfileException("LibraryChangedOutsideWriter");
                 ValidatePayload("library.json", Unwrap("library.json", baseline!));
+                fromBackup = true;
             }
-            var borrower = new LibraryPersistence(this, baseline!); // validated envelope is both source and comparison token; no constructor I/O
+            var borrower = new LibraryPersistence(this, baseline!, fromBackup);
             libraryOwned = true; // sole transfer point, under the same gate as restore/dispose/borrow
             return borrower;
         }
     }
+    private void PreserveDamagedLibrary(byte[] original)
+    {
+        var name = "library.json.damaged-" + Convert.ToHexString(SHA256.HashData(original));
+        var saved = ReadFile(name);
+        if (saved is null)
+        {
+            WriteFile(name, original);
+            saved = ReadFile(name);
+        }
+        if (!SameBytes(original, saved)) throw new IOException("无法保留损坏的书架原件，恢复已停止。");
+    }
     private static bool SameBytes(byte[]? a, byte[]? b) => a is null ? b is null : b is not null && a.AsSpan().SequenceEqual(b);
-    private PersistenceReceipt SaveCore(string name, ReadOnlyMemory<byte> previous, ReadOnlyMemory<byte> candidate, bool restored = false)
+    private PersistenceReceipt SaveCore(string name, byte[] previous, byte[] candidateEnvelope)
     {
         EnsureBackupCompatible(name);
         Reach(PersistenceTarget.Backup, PersistenceStage.BeforeBackup).GetAwaiter().GetResult();
         var backup = WriteFile(name + ".bak", Wrap(name, previous), stage => Reach(PersistenceTarget.Backup, stage));
-        var main = WriteFile(name, Wrap(name, candidate, restored), stage => Reach(PersistenceTarget.Main, stage));
+        var main = WriteFile(name, candidateEnvelope, stage => Reach(PersistenceTarget.Main, stage));
         return new(main.Warning ?? backup.Warning);
     }
-    private void EnsureBackupCompatible(string name)
+    private byte[]? EnsureBackupCompatible(string name)
     {
-        if (ReadFile(name + ".bak") is not { } bytes) return;
-        try { ValidatePayload(name, Unwrap(name, bytes)); }
-        catch (InvalidDataException) { } // A valid main can replace a corrupt last-good copy.
+        if (ReadFile(name + ".bak") is not { } bytes) return null;
+        try
+        {
+            var payload = Unwrap(name, bytes);
+            ValidatePayload(name, payload);
+            return payload;
+        }
+        catch (InvalidDataException) { return null; } // A valid main can replace a corrupt last-good copy.
         // Unknown versions/fields and foreign identities deliberately escape this catch.
     }
     private Task Reach(PersistenceTarget target, PersistenceStage stage) => persistenceProbe?.ReachAsync(target, stage) ?? Task.CompletedTask;
@@ -385,11 +441,10 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
             else if (e.ValueKind == JsonValueKind.Array) foreach (var item in e.EnumerateArray()) Unique(item);
         }
     }
-    private sealed class LibraryPersistence(NativeProfileStore owner, byte[] baseline) : ILibraryPersistence, ILibraryRecoveryProvenance
+    private sealed class LibraryPersistence(NativeProfileStore owner, byte[] baseline, bool fromBackup) : ILibraryPersistence, ILibraryRecoveryProvenance
     {
         private bool closed;
         private byte[] expectedMain = baseline;
-        private bool fromBackup = Deserialize<Component>(baseline).RestoredFromBackup;
         public LibraryRecovery MainRecovery => fromBackup ? LibraryRecovery.Backup : LibraryRecovery.Main;
         public byte[]? ReadMain()
         {
@@ -423,13 +478,16 @@ public sealed class NativeProfileStore : INativeProfileStore, IDisposable
         {
             lock (owner.gate)
             {
-                ObjectDisposedException.ThrowIf(closed, this); owner.ValidateAccess(); owner.ValidatePayload("library.json", candidate.ToArray());
+                ObjectDisposedException.ThrowIf(closed, this); owner.ValidateAccess();
+                var payload = candidate.ToArray();
+                owner.ValidatePayload("library.json", payload);
                 var actualMain = owner.ReadFile("library.json");
                 if (!SameBytes(actualMain, expectedMain))
                     throw new NativeProfileException("LibraryChangedOutsideWriter");
-                var retainProvenance = fromBackup && owner.codec.Decode(candidate).Any(e => e.Sessions.Any(s => s.Native is { IsTerminal: false }));
-                var receipt = owner.SaveCore("library.json", previous, candidate, retainProvenance);
-                expectedMain = owner.Wrap("library.json", candidate, retainProvenance);
+                var retainProvenance = fromBackup && owner.codec.Decode(payload).Any(e => e.Sessions.Any(s => s.Native is { IsTerminal: false }));
+                var envelope = owner.Wrap("library.json", payload, retainProvenance);
+                var receipt = owner.SaveCore("library.json", previous.ToArray(), envelope);
+                expectedMain = envelope;
                 fromBackup = retainProvenance;
                 return Task.FromResult(receipt);
             }

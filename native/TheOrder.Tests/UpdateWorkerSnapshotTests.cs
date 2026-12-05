@@ -8,7 +8,7 @@ namespace TheOrder.Tests;
 [Collection("Native profile resource")]
 public sealed class UpdateWorkerSnapshotTests
 {
-    [Theory] [InlineData("ready")] [InlineData("locked")] [InlineData("junction")]
+    [Theory] [InlineData("ready")] [InlineData("locked")] [InlineData("junction")] [InlineData("legacy-media")]
     public async Task BackupCopiesUserCompanionsAndNeverPublishesIncompleteSnapshot(string scenario)
     {
         using var fixture = new ProfileFixture();
@@ -38,6 +38,15 @@ $null=[IO.Directory]::CreateDirectory((Join-Path $Root 'native-media-identities-
 [IO.File]::WriteAllBytes((Join-Path $Root 'synthetic-credential.dpapi'),[byte[]]@(1,2,3,4))
 $null=[IO.Directory]::CreateDirectory((Join-Path $Root 'native-anilist-v1'))
 [IO.File]::WriteAllText((Join-Path $Root 'native-anilist-v1\remote.json'),'discardable remote data')
+$legacyMedia = @()
+if($Scenario -eq 'legacy-media'){
+ foreach($store in @('native-anilist-v1','native-musicbrainz-v1')){
+  $null=[IO.Directory]::CreateDirectory((Join-Path $Root $store))
+  $name=Join-Path $store (('A'*64)+'.json')
+  [IO.File]::WriteAllText((Join-Path $Root $name),'opaque v1 envelope')
+  $legacyMedia += $name
+ }
+}
 $held=$null
 if($Scenario -eq 'locked'){$held=[IO.File]::Open((Join-Path $Root 'library.json'),'Open','ReadWrite','None')}
 if($Scenario -eq 'junction'){
@@ -45,9 +54,9 @@ if($Scenario -eq 'junction'){
  $null=New-Item -ItemType Junction -Path (Join-Path $Root 'escape') -Target $outside
 }
 $success=$false;$snapshot=$null
-try{$snapshot=SnapshotProfile $job;$success=$true}catch{if($Scenario -eq 'ready'){throw}}finally{if($held){$held.Dispose()}}
+try{$snapshot=SnapshotProfile $job;$success=$true}catch{if($Scenario -in @('ready','legacy-media')){throw}}finally{if($held){$held.Dispose()}}
 $path=Join-Path (Join-Path (Join-Path $Root 'channel-backups') $job.id) 'snapshot.json'
-if($Scenario -eq 'ready'){
+if($Scenario -in @('ready','legacy-media')){
  if(!$success){throw 'MissingBackup'}
  $value=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
  if($value.state -ne 'Ready'){throw 'NotCommitted'}
@@ -58,7 +67,8 @@ if($Scenario -eq 'ready'){
  foreach($name in @('library.json','native-profile.json','native-bootstrap.json','native-online-key.dpapi','synthetic-credential.dpapi','native-media-identities-v1\decisions.json','native-global-launch-v1.json','native-book-publications-v1.json','native-content-language-v1.json')){
   if($name -notin @($value.files|ForEach-Object{$_.path})){throw 'MissingUserData'}
  }
- if(@($value.files|Where-Object {$_.path -like 'native-anilist-v1*' -or $_.path -like 'updates*' -or $_.path -like 'channel-backups*' -or $_.path -eq '.the-order-writer.lock'}).Count -ne 0){throw 'IncludedRemoteCache'}
+ foreach($name in $legacyMedia){if($name -notin $value.files.path){throw 'MissingLegacyMediaBinding'}}
+ if(@($value.files|Where-Object {($_.path -like 'native-anilist-v1*' -and $_.path -notin $legacyMedia) -or $_.path -like 'updates*' -or $_.path -like 'channel-backups*' -or $_.path -eq '.the-order-writer.lock'}).Count -ne 0){throw 'IncludedRemoteCache'}
 }else{if($success -or (Test-Path -LiteralPath $path)){throw 'IncompleteSnapshotPublished'}}
 if(!(CanApply (ReleaseVersion '1.2.0-beta.2') (ReleaseVersion '1.1.1') 1)){throw 'RollbackRejected'}
 if(CanApply (ReleaseVersion '1.2.0-beta.2') (ReleaseVersion '1.1.1') 0){throw 'UnverifiedRollback'}

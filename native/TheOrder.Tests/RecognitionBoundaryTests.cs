@@ -18,6 +18,25 @@ public sealed class RecognitionBoundaryTests
         folder is null ? [] : [new("i", folder, Path.Combine(folder, "Game.exe"), [])], folder is null ? null : "i", "planned", null, false, [], [], "", 0, 0, [], Clock, null, null, null, new(false, null));
     internal static WorkMetadata Work(string id = "200", string title = "星空の航路") => new(id, title, title, [], null, null, null, null, "", null, null, [], [], [], [], [], null, null, Clock);
     internal static RecognitionEvidence Evidence(params LocalTitleEvidence[] titles) => new([.. titles], [], [], [], [], false, []);
+    [Fact] public async Task ReadmeSubstringSearchPreservesAliasOrderAndAmbiguity()
+    {
+        string[] names = ["AlphaBetaGamma", "AlphaBeta", "BetaGamma", "AlphaBetaGamma", "alpha-BETA-gamma", "OmegaZeta"];
+        var bytes = Gzip(JsonSerializer.Serialize(new { version = 1, records = names.Select(n => new { names = new[] { n }, references = Array.Empty<string>() }) }));
+        var index = new TitleIndex(() => new MemoryStream(bytes));
+        // The longest identity contains both shorter titles. Display spelling comes from
+        // the last alias with that key. With equally long matches, index encounter order wins.
+        Assert.Equal(new[] { "alpha-BETA-gamma" }, await index.FindReadmeTitlesAsync(["AlphaBetaGamma"], default));
+        // Omega occurs first in the heading but last in the same-length index group.
+        // The original top-three cutoff excludes it before deciding ambiguity.
+        Assert.Equal(new[] { "alpha-BETA-gamma" }, await index.FindReadmeTitlesAsync(["OmegaZeta + AlphaBetaGamma"], default));
+        Assert.Empty(await index.FindReadmeTitlesAsync(["AlphaBeta + OmegaZeta"], default));
+        Assert.Equal(3, (await index.FindAsync(["AlphaBetaGamma"], default)).Length);
+        Assert.Equal(names.Length, index.TitleCount);
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => index.FindAsync([], stopped.Token));
+    }
+
     internal static byte[] Gzip(string json) { using var output = new MemoryStream(); using (var zip = new GZipStream(output, CompressionLevel.Fastest, true)) zip.Write(Encoding.UTF8.GetBytes(json)); return output.ToArray(); }
     [Fact] public async Task DistributedIndexLoadsLazilyAndRemainsBounded()
     {

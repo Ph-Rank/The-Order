@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using TheOrder.Application;
 
 namespace TheOrder.Platform.Windows;
@@ -10,7 +9,7 @@ namespace TheOrder.Platform.Windows;
 // Public bibliographic data is disposable. Confirmed publication mappings are
 // user choices in a different directory and never participate in cache eviction.
 public sealed class IsolatedBookBibliographyStore(NativeConfiguration configuration,
-    Func<PersistenceStage, Task>? persistenceProbe = null) : IBookBibliographyCache, IBookPublicationBindings
+    Func<PersistenceStage, Task>? persistenceProbe = null) : IMediaMetadataCache<BookCacheValue>, IBookPublicationBindings
 {
     public const string CacheDirectoryName = "native-book-bibliography-v1";
     public const string BindingsDirectoryName = "native-book-publications-v1";
@@ -20,9 +19,7 @@ public sealed class IsolatedBookBibliographyStore(NativeConfiguration configurat
     private static readonly ConditionalWeakTable<NativeProfileStore, SemaphoreSlim> Gates = new();
     private readonly SemaphoreSlim serial = configuration.Profile is NativeProfileStore store
         ? Gates.GetValue(store, _ => new(1, 1)) : new(1, 1);
-    private static readonly JsonSerializerOptions Options = new()
-    { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true, MaxDepth = 32 };
-    private sealed record Envelope(int Version, string Kind, Guid ProfileId, Guid StoreId, string Key, string Hash, byte[] Payload);
+
     private sealed record BindingDocument(BookIdentity Source, BookPublicationBinding[] Bindings);
     private static string FileKey(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))) + ".json";
     private static string BindingKey(BookIdentity source) => "source:" + source.Key;
@@ -54,7 +51,7 @@ public sealed class IsolatedBookBibliographyStore(NativeConfiguration configurat
     {
         cancellation.ThrowIfCancellationRequested();
         if (!CacheValid(value)) throw new InvalidDataException("书目缓存格式或编号无效。");
-        var payload = JsonSerializer.SerializeToUtf8Bytes(value, Options);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(value, ProfileDataEnvelope.Options);
         if (payload.Length > MaximumFileBytes || !CacheValid(Decode<BookCacheValue>(payload))) throw new IOException("书目缓存超过限制或内容无效。");
         await Run(CacheDirectoryName, true, false, async (root, profile) =>
         {
@@ -65,17 +62,10 @@ public sealed class IsolatedBookBibliographyStore(NativeConfiguration configurat
                 throw new IOException("书目缓存数量或路径不符合限制，原文件保留。");
             if (Exists(target) && ReadCache(target, profile, value.Key) is null) throw new IOException("原书目缓存不可验证，未覆盖。");
             var prior = files.SingleOrDefault(f => f.FullName.Equals(target, StringComparison.OrdinalIgnoreCase));
-            long total = files.Sum(f => f.Length) - (prior?.Length ?? 0) + bytes.Length;
-            int count = files.Length + (prior is null ? 1 : 0);
-            var remove = new List<string>();
-            foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
-            {
-                if (total <= MaximumBytes && count <= MaximumFiles) break;
-                if (file.FullName.Equals(target, StringComparison.OrdinalIgnoreCase) || ReadCache(file.FullName, profile) is null) continue;
-                remove.Add(file.FullName); total -= file.Length; count--;
-            }
-            if (total > MaximumBytes || count > MaximumFiles) throw new IOException("书目缓存空间不足，未删除未知文件。");
-            await WriteAtomic(target, bytes, () =>
+            var remove = ProfileMetadataCache.PlanEvictions(files, prior, bytes.Length, MaximumFiles, MaximumBytes,
+                path => ReadCache(path, profile) is not null);
+            if (remove is null) throw new IOException("书目缓存空间不足，未删除未知文件。");
+            await ProfileDataEnvelope.WriteAsync(target, bytes, persistenceProbe, () =>
             {
                 if (Exists(target) && ReadCache(target, profile, value.Key) is null) throw new IOException("书目缓存身份已改变，原文件保留。");
                 foreach (var path in remove)
@@ -102,7 +92,7 @@ public sealed class IsolatedBookBibliographyStore(NativeConfiguration configurat
         if (!BindingsValid(source, bindings)) throw new InvalidDataException("出版关联身份、数量或编号无效。");
         // Serialize the supplied choices before awaiting; no caller-owned mutable
         // array can change which mappings are committed during the write.
-        var payload = JsonSerializer.SerializeToUtf8Bytes(new BindingDocument(source, bindings), Options);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new BindingDocument(source, bindings), ProfileDataEnvelope.Options);
         var document = Decode<BindingDocument>(payload);
         if (document is null || !BindingsValid(source, document.Bindings)) throw new InvalidDataException("出版关联内容无效。");
         await Run(BindingsDirectoryName, true, false, async (root, profile) =>
@@ -110,29 +100,15 @@ public sealed class IsolatedBookBibliographyStore(NativeConfiguration configurat
             var key = BindingKey(source); var target = Path.Combine(root, FileKey(key));
             _ = ReadBindings(target, profile, source);
             var bytes = Encode(profile, BindingKind, key, payload);
-            await WriteAtomic(target, bytes, () => { _ = ReadBindings(target, profile, source); }, cancellation).ConfigureAwait(false);
+            await ProfileDataEnvelope.WriteAsync(target, bytes, persistenceProbe, () => { _ = ReadBindings(target, profile, source); }, cancellation).ConfigureAwait(false);
             return true;
         }, cancellation).ConfigureAwait(false);
-    }
-
-    private async Task WriteAtomic(string target, byte[] bytes, Action recheck, CancellationToken cancellation)
-    {
-        cancellation.ThrowIfCancellationRequested();
-        await WindowsAtomicFile.WriteAsync(target, bytes, async stage =>
-        {
-            if (persistenceProbe is not null) await persistenceProbe(stage).ConfigureAwait(false);
-            if (stage is PersistenceStage.BeforeTempWrite or PersistenceStage.BeforeReplace) cancellation.ThrowIfCancellationRequested();
-            if (stage == PersistenceStage.BeforeReplace) recheck();
-            // After entering replacement, commit the complete file even if cancellation
-            // arrives. Callers must not report the persisted confirmation as rolled back.
-        }).ConfigureAwait(false);
     }
 
     private static byte[] Encode(NativeProfileStore profile, string kind, string key, byte[] payload)
     {
         if (payload.Length > MaximumFileBytes) throw new IOException("书目文件超过大小限制。");
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, kind, profile.Manifest.ProfileId,
-            profile.Manifest.StoreId, key, Convert.ToHexString(SHA256.HashData(payload)), payload), Options);
+        var bytes = ProfileDataEnvelope.Encode(profile, kind, key, payload);
         if (bytes.Length > MaximumFileBytes) throw new IOException("书目文件超过大小限制。");
         return bytes;
     }
@@ -156,79 +132,42 @@ public sealed class IsolatedBookBibliographyStore(NativeConfiguration configurat
             throw new IOException("出版关联内容不可验证，原文件保留。");
         return document.Bindings;
     }
-    private static Envelope? ReadEnvelope(string path, NativeProfileStore profile, string kind, string? expected)
+    private static ProfileDataEnvelope? ReadEnvelope(string path, NativeProfileStore profile, string kind, string? expected)
     {
         try
         {
             using var file = IsolatedLibrarySource.OpenChecked(path);
             if (file.Length is < 1 or > MaximumFileBytes) throw new IOException("书目文件大小无效，原文件保留。");
             var bytes = new byte[checked((int)file.Length)]; file.ReadExactly(bytes);
-            var value = Decode<Envelope>(bytes);
-            if (value is null || value.Version != 1 || value.Kind != kind || value.ProfileId != profile.Manifest.ProfileId
-                || value.StoreId != profile.Manifest.StoreId || value.Key is not { Length: > 0 and <= 100 }
+            var value = Decode<ProfileDataEnvelope>(bytes);
+            if (value is null || !value.Matches(profile, kind) || value.Key is not { Length: > 0 and <= 100 }
                 || expected is not null && value.Key != expected || Path.GetFileName(path) != FileKey(value.Key)
-                || value.Payload is not { Length: > 0 and <= MaximumFileBytes }
-                || value.Hash != Convert.ToHexString(SHA256.HashData(value.Payload)))
+                || !value.ValidPayload(MaximumFileBytes))
                 throw new IOException("书目文件身份或校验无效，原文件保留。");
             return value;
         }
         catch (FileNotFoundException) { return null; }
     }
-    private static T? Decode<T>(byte[] bytes)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32 });
-            CheckUniqueProperties(document.RootElement);
-            return document.RootElement.Deserialize<T>(Options);
-        }
-        catch (JsonException e) { throw new IOException("书目文件格式不可读取，原文件保留。", e); }
-    }
-    private static void CheckUniqueProperties(JsonElement value)
-    {
-        if (value.ValueKind == JsonValueKind.Object)
-        {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in value.EnumerateObject())
-            { if (!names.Add(property.Name)) throw new JsonException("Duplicate property."); CheckUniqueProperties(property.Value); }
-        }
-        else if (value.ValueKind == JsonValueKind.Array)
-            foreach (var element in value.EnumerateArray()) CheckUniqueProperties(element);
-    }
+    private static T? Decode<T>(byte[] bytes) => ProfileDataEnvelope.Decode<T>(bytes, "书目文件格式不可读取，原文件保留。");
     private static bool Exists(string path)
     {
         try { _ = File.GetAttributes(path); return true; }
         catch (FileNotFoundException) { return false; }
     }
-    private async Task<T> Run<T>(string directory, bool create, T missing, Func<string, NativeProfileStore, Task<T>> action, CancellationToken cancellation)
-    {
-        if (configuration.Profile is not NativeProfileStore profile) throw new IOException("缺少书目资料身份，不能保存出版确认。");
-        await serial.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(async () =>
+    private Task<T> Run<T>(string directory, bool create, T missing, Func<string, NativeProfileStore, Task<T>> action, CancellationToken cancellation) =>
+        NativeProfileAccess.RunUserDataAsync(configuration, serial, "缺少书目资料身份，不能保存出版确认。", "书目资料路径或文件不可用，原内容保留。",
+            async (parent, profile) =>
             {
-                var parent = NativeProfileAccess.Validate(configuration); var held = IsolatedLibraryPersistence.PinDirectoryChain(parent);
-                try
-                {
-                    profile.ValidateAccess(); var root = Path.Combine(parent, directory); NativeProfilePaths.CheckChain(root);
-                    if (!create && !Directory.Exists(root)) return missing;
-                    if (create) Directory.CreateDirectory(root);
-                    var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                    try
-                    {
-                        NativeProfilePaths.CheckChain(root); profile.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
-                        return await action(root, profile).ConfigureAwait(false);
-                    }
-                    finally { foreach (var handle in pinned) handle.Dispose(); }
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
-            }, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is NativeProfileException or DataIsolationException or JsonException or ArgumentException)
-        { throw new IOException("书目资料路径或文件不可用，原内容保留。", e); }
-        finally { serial.Release(); }
-    }
+                var root = Path.Combine(parent, directory);
+                NativeProfilePaths.CheckChain(root);
+                if (!create && !Directory.Exists(root)) return missing;
+                if (create) Directory.CreateDirectory(root);
+                using var pinned = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                NativeProfilePaths.CheckChain(root);
+                profile.ValidateAccess();
+                cancellation.ThrowIfCancellationRequested();
+                return await action(root, profile).ConfigureAwait(false);
+            }, cancellation);
     private static bool StorageFailure(Exception e) => e is IOException or UnauthorizedAccessException or JsonException
         or InvalidDataException or NativeProfileException or DataIsolationException or ArgumentException;
 }

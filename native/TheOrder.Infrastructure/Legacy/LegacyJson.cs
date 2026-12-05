@@ -11,8 +11,24 @@ internal static class LegacyJson
 {
     public static string String(JsonElement value)
     {
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            try { return value.GetString()!; }
+            catch (InvalidOperationException) { /* Escaped lone surrogates are valid JS code units. */ }
+        }
         var raw = value.GetRawText();
         return Decode(raw.AsSpan(1, raw.Length - 2));
+    }
+
+    internal static string String(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            try { return reader.GetString()!; }
+            catch (InvalidOperationException) { /* Decode the original escape spelling below. */ }
+        }
+        using var value = JsonDocument.ParseValue(ref reader);
+        return String(value.RootElement);
     }
 
     private static string Decode(ReadOnlySpan<char> raw)
@@ -36,21 +52,43 @@ internal static class LegacyJson
         return result.ToString();
     }
 
+    internal static readonly JsonConverter<string> Utf16 = new StringConverter();
+
     public static JsonSerializerOptions Options { get; } = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new StringConverter(), new IntegerConverter<int>(), new IntegerConverter<long>() }
+        Converters = { Utf16, new IntegerConverter<int>(), new IntegerConverter<long>() }
     };
 
     private sealed class StringConverter : JsonConverter<string>
     {
         public override string Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-        {
-            using var value = JsonDocument.ParseValue(ref reader);
-            return String(value.RootElement);
-        }
+            => String(ref reader);
         public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
-            => throw new NotSupportedException("Legacy compatibility converters are read-only.");
+        {
+            // Match JSON.stringify: retain valid pairs as UTF-8; escape only lone surrogates.
+            // Common short titles, field values and timestamps need only surrounding quotes.
+            var text = value.AsSpan();
+            if (text.Length <= 256 && !text.ContainsAnyExceptInRange(' ', '\ud7ff') && !text.ContainsAny('"', '\\'))
+            {
+                Span<char> quoted = stackalloc char[text.Length + 2];
+                quoted[0] = quoted[^1] = '"';
+                text.CopyTo(quoted[1..]);
+                writer.WriteRawValue(quoted, skipInputValidation: true);
+                return;
+            }
+            var b = new StringBuilder("\"");
+            for (var i = 0; i < value.Length; i++)
+            {
+                var c = value[i];
+                if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1])) { b.Append(c).Append(value[++i]); continue; }
+                var escape = c switch { '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", '\b' => "\\b", '\f' => "\\f", '"' => "\\\"", '\\' => "\\\\", _ => null };
+                if (escape is not null) b.Append(escape);
+                else if (c < 32 || char.IsSurrogate(c)) b.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                else b.Append(c);
+            }
+            writer.WriteRawValue(b.Append('"').ToString(), skipInputValidation: true);
+        }
     }
 
     // JavaScript parses all JSON numbers as doubles before checking integer constraints.

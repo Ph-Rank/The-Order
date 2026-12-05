@@ -55,7 +55,7 @@ public sealed class SelectedFirstComboBox : ContentControl
     private readonly TextBlock caption = new() { TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ListView list;
     private readonly Flyout flyout;
-    private readonly ObservableCollection<DropDownOption> rows = [];
+    private ObservableCollection<DropDownOption> rows = [];
     private List<object> master = [];
     private INotifyCollectionChanged? observedSource;
     private object? lastOption;
@@ -183,11 +183,13 @@ public sealed class SelectedFirstComboBox : ContentControl
 
     private void PopulateRows()
     {
-        rows.Clear();
+        var next = new ObservableCollection<DropDownOption>();
         int selected = SelectedOption is null ? -1 : OptionIndex;
-        if (selected >= 0) rows.Add(CreateRow(selected));
+        if (selected >= 0) next.Add(CreateRow(selected));
         for (int index = 0; index < master.Count; index++)
-            if (index != selected) rows.Add(CreateRow(index));
+            if (index != selected) next.Add(CreateRow(index));
+        // Publish the full menu once. Live appends still notify the existing open flyout.
+        list.ItemsSource = rows = next;
         list.SelectedIndex = selected >= 0 ? 0 : -1;
     }
 

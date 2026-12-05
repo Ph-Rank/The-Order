@@ -23,10 +23,13 @@ internal static class LunaArchive
         var tags = Table("game_tags").ToLookup(s => Get(s, "game_id"));
         var reviews = Table("game_reviews").ToDictionary(s => Get(s, "game_id"));
         var progress = Table("game_progress").ToLookup(s => Get(s, "game_id"));
-        var rows = games.Select(g => ImportJson.Parse(JsonSerializer.Serialize(g)));
-        return ImportRecord.Dataset("lunabox", digest, rows, o =>
+        return ImportRecord.Dataset("lunabox", digest, games.Select(CheckedGameRow), row =>
         {
-            string Field(string key) => o.At(key).Str(key is "aliases" ? 20000 : 2048);
+            string Field(string key)
+            {
+                var value = Get(row, key);
+                return value.Length <= (key == "aliases" ? 20000 : 2048) ? value : throw new InvalidDataException("SOURCE_FIELD_TOO_LARGE");
+            }
             var id = Field("id");
             var g = new ImportRecord("lunabox", id, Field("name")) { Status = Field("status") switch
             { "" or "not_started" => "planned", "want_to_play" => "wish", "playing" => "playing", "completed" => "completed", "on_hold" => "paused", "dropped" => "dropped", _ => throw new InvalidDataException("UNKNOWN_PROGRESS") } };
@@ -59,6 +62,17 @@ internal static class LunaArchive
             if (g.Last is null && g.Sessions.Count > 0) g.Last = g.Sessions.Max(s => s.Start);
             return g.Finish();
         }, token);
+    }
+    // CSV already bounds row size and header names. Keep the two remaining document
+    // checks outside per-game recovery, including for fields this version does not use.
+    private static Dictionary<string, string> CheckedGameRow(Dictionary<string, string> row)
+    {
+        foreach (var (name, value) in row)
+        {
+            if (name == "_type") throw new InvalidDataException("DUPLICATE_OR_TYPED_JSON_PROPERTY");
+            if (value.Length > 100000) throw new InvalidDataException("SOURCE_FIELD_TOO_LARGE");
+        }
+        return row;
     }
     private static string Get(Dictionary<string, string> row, string key) => row.GetValueOrDefault(key) ?? "";
     private static long Number(string value) => value.Length == 0 ? 0 : long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 1_000_000_000_000 ? n : throw new InvalidDataException("INVALID_CSV_NUMBER");

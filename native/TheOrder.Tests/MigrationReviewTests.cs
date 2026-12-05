@@ -20,6 +20,14 @@ public sealed class MigrationReviewTests
         [new("source-install", @"Q:\MigrationReview\game", @"Q:\MigrationReview\game\game.exe")],
         ["来源分类"], ["来源标签"], "playing", 8, true, "source notes", 7200, null, [], [], null, null, null, null, null, []);
     private static ImportDataset Data(ImportGame? game = null) => new("potatovn", "potatovn-export-json-v1", ImportHash.Text("synthetic archive"), 1, [game ?? Game()], []);
+    [Fact]
+    public void DuplicateSourceStillValidatesTheBoundedReviewTitles()
+    {
+        var invalid = Game() with { Name = "bad\uFFFEtitle" };
+        var data = Data(invalid) with { RawCount = 2, Games = [invalid, Game()] };
+        Assert.Throws<ArgumentException>(() => MigrationResolver.Preview(data, [], Codec));
+    }
+
     private static LibraryEntry Target(ImportGame? game = null)
     {
         var g = game ?? Game();

@@ -5,6 +5,12 @@ namespace TheOrder.Platform.Windows;
 
 internal static class WindowsDataProtection
 {
+    internal static byte[] EncryptAndClear(byte[] plaintext)
+    {
+        try { return Protect(plaintext, true); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
     internal static byte[] Protect(byte[] bytes, bool encrypt)
     {
         var input = new Blob { Length = bytes.Length, Data = Marshal.AllocHGlobal(bytes.Length) }; Blob output = default;
@@ -18,11 +24,15 @@ internal static class WindowsDataProtection
         }
         finally
         {
-            for (int i = 0; i < input.Length; i++) Marshal.WriteByte(input.Data, i, 0);
+            Clear(input);
             Marshal.FreeHGlobal(input.Data);
-            if (output.Data != IntPtr.Zero) { for (int i = 0; i < output.Length; i++) Marshal.WriteByte(output.Data, i, 0); LocalFree(output.Data); }
+            if (output.Data != IntPtr.Zero) { Clear(output); LocalFree(output.Data); }
         }
     }
+    // The native allocation remains owned until after this non-elidable wipe.
+    private static unsafe void Clear(Blob buffer) =>
+        CryptographicOperations.ZeroMemory(new Span<byte>(buffer.Data.ToPointer(), buffer.Length));
+
     [StructLayout(LayoutKind.Sequential)] private struct Blob { public int Length; public IntPtr Data; }
     [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CryptProtectData(ref Blob input, string? description, IntPtr entropy, IntPtr reserved, IntPtr prompt, uint flags, out Blob output);
     [DllImport("crypt32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CryptUnprotectData(ref Blob input, IntPtr description, IntPtr entropy, IntPtr reserved, IntPtr prompt, uint flags, out Blob output);

@@ -51,10 +51,13 @@ internal static class LegacyValidation
         if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0) Fail(n);
     }
     private static string Id(JsonElement p, string n) => S(p, n, 300, false).Trim(LegacyLibraryCodec.Whitespace);
-    private static void Unique(IEnumerable<string> values, string n, IEqualityComparer<string>? comparer = null)
+    private static void UniqueIds(JsonElement.ArrayEnumerator rows, string field)
     {
-        var seen = new HashSet<string>(comparer);
-        foreach (var s in values) if (!seen.Add(s)) Fail(n);
+        if (!rows.MoveNext()) return;
+        var first = Id(rows.Current, "id");
+        if (!rows.MoveNext()) return;
+        var seen = new HashSet<string>(StringComparer.Ordinal) { first };
+        do { if (!seen.Add(Id(rows.Current, "id"))) Fail(field); } while (rows.MoveNext());
     }
     private static string PathValue(JsonElement p, string n)
     {
@@ -66,9 +69,10 @@ internal static class LegacyValidation
     {
         if (S(root, "format") != "kun-gal-manager") Fail("format");
         if (N(root, "version") != 1) Fail("version");
-        var games = Array(root, "games", 10000).ToArray();
-        var paths = new List<string>();
-        Unique(games.Select(g => Id(g, "id")), "games.id");
+        var games = Array(root, "games", 10000);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        var duplicatePath = false;
+        UniqueIds(games, "games.id");
         foreach (var g in games)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -80,11 +84,12 @@ internal static class LegacyValidation
             Strings(g, "categories"); Strings(g, "customTags"); S(g, "notes", 200000);
             var total = Math.Floor(N(g, "totalPlaySeconds")); N(g, "playCount", 1e8);
             Date(g, "addedAt"); if (Field(g, "lastPlayedAt").ValueKind != JsonValueKind.Null) Date(g, "lastPlayedAt");
-            var installs = Array(g, "installations", 100).ToArray();
-            Unique(installs.Select(i => Id(i, "id")), "installations.id");
+            var installs = Array(g, "installations", 100);
+            UniqueIds(installs, "installations.id");
             foreach (var i in installs)
             {
-                var folder = PathValue(i, "folderPath"); paths.Add(folder);
+                var folder = PathValue(i, "folderPath");
+                if (!paths.Add(folder)) duplicatePath = true;
                 if (Field(i, "executablePath").ValueKind != JsonValueKind.Null)
                 {
                     var exe = PathValue(i, "executablePath");
@@ -95,8 +100,8 @@ internal static class LegacyValidation
                     if (!LegacyPathIdentity.Contains(folder, PathValue(i, "workingDirectory"))) Fail("workingDirectory");
             }
             if (Field(g, "preferredInstallationId").ValueKind != JsonValueKind.Null && !installs.Any(i => Id(i, "id") == Id(g, "preferredInstallationId"))) Fail("preferredInstallationId");
-            var sessions = Array(g, "sessions", 100000).ToArray();
-            Unique(sessions.Select(s => Id(s, "id")), "sessions.id");
+            var sessions = Array(g, "sessions", 100000);
+            UniqueIds(sessions, "sessions.id");
             double sum = 0;
             foreach (var s in sessions)
             {
@@ -116,7 +121,7 @@ internal static class LegacyValidation
             if (g.TryGetProperty("localCover", out var local)) ValidateLocalCover(local);
             if (g.TryGetProperty("nonPortraitCoverDisplay", out var mode) && mode.ValueKind != JsonValueKind.Null && Text(mode, "nonPortraitCoverDisplay") is not ("blur" or "plain" or "crop")) Fail("nonPortraitCoverDisplay");
         }
-        Unique(paths, "installations.folderPath", StringComparer.Ordinal);
+        if (duplicatePath) Fail("installations.folderPath");
     }
 
     private static void Metadata(JsonElement m)

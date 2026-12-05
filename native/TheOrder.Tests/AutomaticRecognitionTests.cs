@@ -211,6 +211,52 @@ public sealed class AutomaticRecognitionTests
         lab.Catalog.Detail = (_, _) => Task.FromResult(Work("201"));
         Assert.False((await lab.Reviews.ApplyAutomaticAsync(id, default)).IsCommitted); Assert.Null(lab.Library.Snapshot.Entries[0].Metadata);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AutomaticAssociationRespectsManualWebsiteIdentityEvenWhenDetailsChange(bool changesDuringRefresh)
+    {
+        var entry = Entry(folder: @"C:\synthetic\game") with { CollectionBindings = new(Vndb: "v123") };
+        var conflicting = Work() with { References = [new("vndb", "v456", null)] };
+        var first = changesDuringRefresh ? Work() with { References = [new("vndb", "v123", null)] } : conflicting;
+        var engine = new Engine { Candidates = [Candidate("200", .99) with { Work = first }] };
+        await using var lab = new Lab(entry: entry, engine: engine, ranker: new Ranker(), libraryCodec: new NativeLibraryCodec());
+        await lab.Init();
+        var id = await Recognize(lab);
+        lab.Catalog.Detail = (_, _) => Task.FromResult(conflicting);
+        Assert.False((await lab.Reviews.ApplyAutomaticAsync(id, default)).IsCommitted);
+        var saved = Assert.Single(lab.Library.Snapshot.Entries);
+        Assert.Equal("v123", saved.CollectionBindings!.Vndb);
+        Assert.Null(saved.Metadata);
+        Assert.Single(lab.Reviews.Snapshot);
+    }
+
+    [Fact]
+    public async Task ManualSiteBindingSavedDuringAutomaticDetailReadRetiresTheOldDecision()
+    {
+        await using var lab = new Lab(engine: new Engine(), ranker: new Ranker(), libraryCodec: new NativeLibraryCodec());
+        await lab.Init();
+        var review = await Recognize(lab);
+        using var http = new HttpClient(new OnlineTransportTests.Handler((_, _) => throw new InvalidOperationException("Unexpected external source")));
+        var binder = new CollectionBindingClient(lab.Offline, new Catalog(), new(lab.Offline,
+            new TheOrder.Infrastructure.Online.DirectMetadataSources(http)));
+        var preview = await binder.ReadAsync("a", CollectionSite.NextMoe, "500", false, default);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lab.Catalog.Detail = async (_, _) => { reading.SetResult(); await finish.Task; return Work("200"); };
+        var applying = lab.Reviews.ApplyAutomaticAsync(review, default);
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True((await binder.BindAsync(preview, default)).IsCommitted);
+        }
+        finally { finish.TrySetResult(); }
+        Assert.False((await applying).IsCommitted);
+        var saved = Assert.Single(lab.Library.Snapshot.Entries);
+        Assert.Null(saved.Metadata);
+        Assert.Equal("500", saved.CollectionBindings!.NextMoe);
+    }
     [Fact]
     public async Task RefetchedVersionConflictPreventsAutomaticCommit()
     {

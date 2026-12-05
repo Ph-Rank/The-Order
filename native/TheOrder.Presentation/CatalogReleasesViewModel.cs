@@ -39,7 +39,7 @@ public sealed class CatalogReleasesViewModel(ICatalogReleaseReader reader, Func<
         workId = CatalogReleaseFacts.Id(workId) ? workId : null;
         if (WorkId == workId && sourceAuth == Auth) return;
         Stop(); WorkId = workId; sourceAuth = Auth; Expanded = false; Reset();
-        State = workId is null ? CatalogReleasesState.Idle : CatalogReleasesState.Ready; Notify();
+        State = workId is null ? CatalogReleasesState.Idle : CatalogReleasesState.Ready; NotifyAll();
     }
     // These filters describe only the pages already loaded. They never change remote
     // queries, recognition evidence or local installation identities.
@@ -50,7 +50,7 @@ public sealed class CatalogReleasesViewModel(ICatalogReleaseReader reader, Func<
         language = Languages.Contains(language, StringComparer.Ordinal) ? language : null;
         platform = Platforms.Contains(platform, StringComparer.Ordinal) ? platform : null;
         if (KindFilter == kind && LanguageFilter == language && PlatformFilter == platform) return;
-        KindFilter = kind; LanguageFilter = language; PlatformFilter = platform; ApplyFilters(); Notify();
+        KindFilter = kind; LanguageFilter = language; PlatformFilter = platform; ApplyFilters(); NotifyAll();
     }
     public void ClearFilters() => SetFilters(null, null, null);
     private void ApplyFilters()
@@ -66,7 +66,7 @@ public sealed class CatalogReleasesViewModel(ICatalogReleaseReader reader, Func<
     public Task ExpandAsync()
     {
         if (disposed || WorkId is null) return Task.CompletedTask;
-        CheckAuth(); Expanded = true; Notify();
+        CheckAuth(); Expanded = true; NotifyAll();
         return Loaded || IsBusy ? Task.CompletedTask : LoadAsync(null, false, false);
     }
     public void Collapse()
@@ -79,14 +79,14 @@ public sealed class CatalogReleasesViewModel(ICatalogReleaseReader reader, Func<
     private void CheckAuth()
     {
         if (sourceAuth == Auth) return;
-        Stop(); sourceAuth = Auth; Reset(); State = CatalogReleasesState.Ready; Notify();
+        Stop(); sourceAuth = Auth; Reset(); State = CatalogReleasesState.Ready; NotifyAll();
     }
     private async Task LoadAsync(string? cursor, bool append, bool refresh)
     {
         if (!CanLoad || WorkId is not { } id) return;
         var stop = new CancellationTokenSource(); request = stop; var current = ++version; var auth = Auth;
         bool Current() => !disposed && Expanded && WorkId == id && version == current && auth == Auth && !stop.IsCancellationRequested;
-        State = CatalogReleasesState.Loading; Message = append ? "读取下一页发行资料…" : "读取发行资料…"; Notify();
+        State = CatalogReleasesState.Loading; Message = append ? "读取下一页发行资料…" : "读取发行资料…"; NotifyAll();
         try
         {
             var page = await reader.LoadReleasesAsync(id, cursor, refresh, stop.Token);
@@ -135,7 +135,7 @@ public sealed class CatalogReleasesViewModel(ICatalogReleaseReader reader, Func<
             {
                 request = null;
                 if (auth != Auth) { sourceAuth = Auth; Reset(); State = CatalogReleasesState.Cancelled; Message = "目录身份已变化，请重新读取。"; }
-                Notify();
+                NotifyAll();
             }
             stop.Dispose();
         }
@@ -143,11 +143,10 @@ public sealed class CatalogReleasesViewModel(ICatalogReleaseReader reader, Func<
     public void Cancel()
     {
         if (request is not null) { Stop(); State = CatalogReleasesState.Cancelled; Message = "读取已取消，可重新读取。"; }
-        Notify();
+        NotifyAll();
     }
-    public void Deactivate() { Stop(); WorkId = null; Expanded = false; Reset(); State = CatalogReleasesState.Idle; Notify(); }
+    public void Deactivate() { Stop(); WorkId = null; Expanded = false; Reset(); State = CatalogReleasesState.Idle; NotifyAll(); }
     private void Reset() { Items = []; VisibleItems = []; KindFilter = LanguageFilter = PlatformFilter = null; NextCursor = null; FetchedAtUtc = null; Loaded = false; Message = ""; seenCursors.Clear(); }
     private void Stop() { version++; var prior = request; request = null; prior?.Cancel(); }
-    private void Notify() => Changed(string.Empty);
     public void Dispose() { if (disposed) return; Deactivate(); disposed = true; }
 }

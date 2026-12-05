@@ -339,7 +339,7 @@ internal sealed partial class NativePlaygroundProvider
             if (data.Length + read > 2 * 1024 * 1024) throw Invalid("服务商返回内容超过本次安全上限。");
             data.Write(buffer, 0, read);
         }
-        return JsonNode.Parse(data.ToArray(), documentOptions: new() { MaxDepth = 48 }) ?? throw Invalid();
+        return JsonNode.Parse(data.GetBuffer().AsSpan(0, (int)data.Length), documentOptions: new() { MaxDepth = 48 }) ?? throw Invalid();
     }
     private static string String(JsonNode? value, string fallback = "") => value is JsonValue v && v.TryGetValue<string>(out var text) ? text : fallback;
     private static bool Boolean(JsonNode? value) => value is JsonValue v && v.TryGetValue<bool>(out bool answer) && answer;

@@ -36,14 +36,10 @@ public sealed class WindowsLocalResources(IFilesystemIdentity identity)
     {
         var value = Require(path, directory);
         if (!directory && !LocalDocuments.Extensions.Contains(Path.GetExtension(path).ToLowerInvariant())) throw new InvalidDataException("不支持此文档类型。");
-        var held = IsolatedLibraryPersistence.PinDirectoryChain(directory ? path : Path.GetDirectoryName(path)!);
-        try
-        {
-            using var file = directory ? null : IsolatedLibrarySource.OpenChecked(path);
-            new InstallationPreflightService(identity).Revalidate(value);
-            using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = "open" });
-        }
-        finally { foreach (var lease in held) lease.Dispose(); }
+        using var held = IsolatedLibraryPersistence.PinDirectoryChain(directory ? path : Path.GetDirectoryName(path)!);
+        using var file = directory ? null : IsolatedLibrarySource.OpenChecked(path);
+        new InstallationPreflightService(identity).Revalidate(value);
+        using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = "open" });
     });
     private PathObservation Require(string path, bool directory)
     {

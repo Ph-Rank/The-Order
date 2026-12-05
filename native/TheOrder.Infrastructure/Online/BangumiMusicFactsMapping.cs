@@ -16,9 +16,11 @@ internal static class BangumiMusicFactsMapping
             {
                 if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("key", out var k) || k.ValueKind != JsonValueKind.String
                     || !row.TryGetProperty("value", out var v)) continue;
-                var key = k.GetString(); var values = Values(v).Where(x => MusicBrainzValidation.Text(x, 2000, false)).ToArray();
-                foreach (var value in values)
+                var key = k.GetString();
+                foreach (var (_, text) in BangumiInfobox.Values(v, includeArrayStrings: false))
                 {
+                    var value = text.Trim();
+                    if (!MusicBrainzValidation.Text(value, 2000, false)) continue;
                     switch (key)
                     {
                         case "别名": case "Alias": case "Aliases": aliases.Add(value); break;
@@ -40,13 +42,5 @@ internal static class BangumiMusicFactsMapping
         }
         return new(catalogues.Distinct().Take(32).ToArray(), artists.Distinct().Take(64).ToArray(), labels.Distinct().Take(32).ToArray(),
             barcode, discs, references.Distinct().Take(16).ToArray()) { TitleAliases = aliases.Distinct().Take(16).ToArray() };
-    }
-    private static IEnumerable<string> Values(JsonElement value)
-    {
-        if (value.ValueKind == JsonValueKind.String) { yield return value.GetString()!.Trim(); yield break; }
-        if (value.ValueKind != JsonValueKind.Array) yield break;
-        foreach (var row in value.EnumerateArray().Take(64))
-            if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("v", out var v) && v.ValueKind == JsonValueKind.String)
-                yield return v.GetString()!.Trim();
     }
 }

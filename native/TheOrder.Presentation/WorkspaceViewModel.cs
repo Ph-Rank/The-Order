@@ -16,7 +16,7 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
 {
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? searchCancellation, detailsCancellation;
-    private long searchGeneration, detailsGeneration, draftRevision;
+    private long searchGeneration, publishedSearchGeneration, detailsGeneration, draftRevision;
     private CancellationTokenSource? operationCancellation;
     private NativeTheme? pendingTheme;
     private string? pendingLayout, pendingSort;
@@ -32,26 +32,39 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
         if (disposed) return;
         if (preparedCovers.Count >= 128 && !preparedCovers.ContainsKey(workId)) preparedCovers.Remove(preparedCovers.Keys.First());
         preparedCovers[workId] = key;
-        var next = items.Select(PreparedCover).ToImmutableArray();
-        if (items.SequenceEqual(next)) return;
+        var next = ApplyCoverKeys(items, null);
+        if (next == items) return;
         items = next; itemView = items; Changed(nameof(Items));
     }
-    private GameSummary PreparedCover(GameSummary item) => item.AutomaticCover && item.CatalogWorkId is { } id && preparedCovers.TryGetValue(id, out var key) ? item with { CoverKey = key } : item;
-    private async Task<ImmutableArray<GameSummary>> RestorePreparedCoversAsync(ImmutableArray<GameSummary> rows, CancellationToken cancellation)
+
+    private ImmutableArray<GameSummary> ApplyCoverKeys(ImmutableArray<GameSummary> rows,
+        Dictionary<string, CachedCoverRecommendation>? saved)
     {
-        if (cachedCovers is null) return rows;
-        var saved = new Dictionary<string, CachedCoverRecommendation>(StringComparer.Ordinal);
-        foreach (var id in rows.Where(item => item.AutomaticCover && item.CatalogWorkId is not null)
-            .Select(item => item.CatalogWorkId!).Distinct(StringComparer.Ordinal))
+        ImmutableArray<GameSummary>.Builder? changed = null;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            if (!row.AutomaticCover || row.CatalogWorkId is not { } id) continue;
+            // A prepared event can arrive during any disk read. Recheck the latest value at publication.
+            if (!preparedCovers.TryGetValue(id, out var key))
+            {
+                if (saved is null || !saved.TryGetValue(id, out var cached)) continue;
+                key = cached.Key;
+            }
+            if (key != row.CoverKey) (changed ??= rows.ToBuilder())[i] = row with { CoverKey = key };
+        }
+        return changed?.MoveToImmutable() ?? rows;
+    }
+    private async Task<Dictionary<string, CachedCoverRecommendation>?> ReadSavedCoversAsync(ImmutableArray<GameSummary> rows, CancellationToken cancellation)
+    {
+        if (cachedCovers is null) return null;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
         {
             cancellation.ThrowIfCancellationRequested();
-            // Already prepared in this process takes precedence over an older disk read.
-            if (preparedCovers.ContainsKey(id)) continue;
-            if (await cachedCovers.ReadCoverAsync(id, cancellation) is { } cover) saved[id] = cover;
+            if (row.AutomaticCover && row.CatalogWorkId is { } id && !preparedCovers.ContainsKey(id)) ids.Add(id);
         }
-        cancellation.ThrowIfCancellationRequested();
-        return rows.Select(item => item.AutomaticCover && item.CatalogWorkId is { } id && saved.TryGetValue(id, out var cover)
-            ? item with { CoverKey = cover.Key } : item).ToImmutableArray();
+        return ids.Count == 0 ? null : await cachedCovers.ReadCoversAsync(ids.ToArray(), cancellation);
     }
     private ImmutableArray<string> categories = [], tags = [];
     private PersonalDraft? draft;
@@ -94,9 +107,13 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
     public bool IsReadOnly => client.Capability.Loaded && !client.Capability.CanEdit;
     public string CapabilityMessage => client.Capability.Message;
     public bool IsLoaded => client.Capability.Loaded;
-    public bool IsEmpty => IsLoaded && !loading && !searching && items.IsEmpty;
+    public bool IsEmpty => IsLoaded && !loading && !searching && publishedSearchGeneration != 0
+        && publishedSearchGeneration == searchGeneration && items.IsEmpty;
     public string EmptyText => total == 0 ? UiText.Get("书架还没有作品。选择“导入目录”添加本地游戏。") : UiText.Get("没有符合当前条件的作品。试试清除筛选。");
-    public string CountText => IsLoaded ? UiText.Format($"{items.Length:N0} / {total:N0} 部作品") : UiText.Get("尚未加载书架");
+    public string CountText => !IsLoaded ? UiText.Get("尚未加载书架")
+        : publishedSearchGeneration == 0 ? UiText.Get("尚无书架查询结果")
+        : !loading && !searching && publishedSearchGeneration != searchGeneration ? UiText.Format($"上次结果 {items.Length:N0} / {total:N0} 部作品")
+        : UiText.Format($"{items.Length:N0} / {total:N0} 部作品");
     public ClientResult Notice => notice;
     public bool HasNotice => notice.Message.Length != 0;
     public string DataDirectory => configuration.DataDirectory ?? UiText.Get("未指定；不会访问正式书架");
@@ -104,10 +121,12 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
     public event Action? ThemeChanged;
     public event Action<ImmutableArray<CollectionEdit>>? CollectionEdited;
 
-    private void StateChanged()
-    {
-        foreach (var name in new[] { nameof(CanEdit), nameof(CanEditDetails), nameof(CanSave), nameof(CanReload), nameof(CanManageFilters), nameof(IsReadOnly), nameof(IsLoaded), nameof(CapabilityMessage), nameof(IsEmpty), nameof(EmptyText), nameof(CountText), nameof(IsDirty) }) Changed(name);
-    }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] StateProperties = NotificationGroup(
+        nameof(CanEdit), nameof(CanEditDetails), nameof(CanSave), nameof(CanReload), nameof(CanManageFilters),
+        nameof(IsReadOnly), nameof(IsLoaded), nameof(CapabilityMessage), nameof(IsEmpty), nameof(EmptyText),
+        nameof(CountText), nameof(IsDirty));
+
+    private void StateChanged() => NotifyGroup(StateProperties);
     private void Report(ClientResult result) { notice = result; Changed(nameof(Notice)); Changed(nameof(HasNotice)); }
     public void ReportUnexpected() => Report(new(ClientOutcome.LoadFailure, UiText.Get("操作未能完成。当前草稿已保留，请检查开发日志或重新读取。")));
     // Selection intentionally clears on any query, layout, reload or projection replacement.
@@ -136,7 +155,8 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
     {
         if (PreferenceState != PreferenceInitialization.Uninitialized) return;
         PreferenceState = PreferenceInitialization.Loading; AppearanceChanged();
-        await ReloadAsync();
+        var firstQuerySucceeded = await ReloadAsync();
+        var firstGeneration = publishedSearchGeneration;
         if (disposed) return;
         try
         {
@@ -151,10 +171,9 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
         }
         catch (OperationCanceledException) { return; }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or DataIsolationException or ArgumentException)
-        { PreferenceState = PreferenceInitialization.LoadFailed; Report(new(ClientOutcome.ValidationFailure, UiText.Get("界面偏好无法读取，旧文件未覆盖。外观更改仅本次有效；本次运行不再写入偏好。"))); }
+        { PreferenceState = PreferenceInitialization.LoadFailed; Report(new(ClientOutcome.ValidationFailure, UiText.Get("界面偏好无法读取，旧文件未覆盖。外观更改仅本次有效；本次运行不再写入偏好。"))); AppearanceChanged(); }
         if (disposed) return;
-        AppearanceChanged();
-        await SetQueryAsync(query with { Sort = preferences.Sort });
+        if (!firstQuerySucceeded || firstGeneration != searchGeneration || query.Sort != preferences.Sort) await SetQueryAsync(query with { Sort = preferences.Sort });
     }
     public async Task<bool> ReloadAsync()
     {
@@ -168,7 +187,7 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
             var result = await client.LoadAsync(lifetime.Token);
             if (disposed) return false;
             Report(result); SetDraft(null);
-            if (!client.Capability.Loaded) { items = []; itemView = Array.Empty<GameSummary>(); Changed(nameof(Items)); total = 0; return false; }
+            if (!client.Capability.Loaded) { items = []; itemView = Array.Empty<GameSummary>(); total = 0; publishedSearchGeneration = 0; Changed(nameof(Items)); return false; }
             queryReadyDuringReload = true;
             return await SearchCoreAsync(reportFailure: true) == RefreshOutcome.Success;
         }
@@ -178,6 +197,10 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
     public async Task SetQueryAsync(LibraryQuery value)
     {
         if (disposed) return;
+        // Coalesce typing. A completed choice (sort, favorite, clear) has no further keystroke to wait for.
+        var debounce = value.Text.Length != 0 && value.Text != query.Text
+            || value.Category.Length != 0 && value.Category != query.Category
+            || value.Tag.Length != 0 && value.Tag != query.Tag;
         ClearSelection();
         query = value; Changed(nameof(Query));
         if (preferences.Sort != value.Sort)
@@ -186,9 +209,9 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
             if (PreferenceState != PreferenceInitialization.Ready) pendingSort = value.Sort;
             _ = QueuePreferencesSave();
         }
-        if (!loading || queryReadyDuringReload) await SearchAsync(); // While opening, defer; once opened, latest query may supersede Reload's query.
+        if (!loading || queryReadyDuringReload) await SearchCoreAsync(reportFailure: true, debounce: debounce);
     }
-    public async Task SearchAsync() => await SearchCoreAsync(reportFailure: true);
+    public async Task SearchAsync() => await SearchCoreAsync(reportFailure: true, debounce: true);
     // Refresh the committed in-memory projection, never reload the application-owned writer
     // or replace a Details draft. The existing shell tick supplies the latest snapshot:
     // one query may be in flight; busy/superseded updates are retried on a later tick.
@@ -204,25 +227,28 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
         if (await SearchCoreAsync(reportFailure: false, preserveSelection: true) == RefreshOutcome.Success)
             displayedSessionLibrary = snapshot;
     }
-    private async Task<RefreshOutcome> SearchCoreAsync(bool reportFailure, bool preserveSelection = false)
+    private async Task<RefreshOutcome> SearchCoreAsync(bool reportFailure, bool preserveSelection = false, bool debounce = false)
     {
         if (!client.Capability.Loaded || disposed) return RefreshOutcome.Superseded;
         searchCancellation?.Cancel(); searchCancellation?.Dispose();
         searchCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var cancellation = searchCancellation.Token; var generation = ++searchGeneration; var requested = query;
-        searching = true; Changed(nameof(IsSearching)); StateChanged();
+        searching = true; Changed(nameof(IsSearching)); Changed(nameof(IsEmpty)); Changed(nameof(CountText));
         try
         {
-            await Task.Delay(120, cancellation);
+            if (debounce) await Task.Delay(120, cancellation);
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var result = await client.QueryAsync(requested, cancellation);
             if (disposed || generation != searchGeneration || cancellation.IsCancellationRequested) return RefreshOutcome.Superseded;
-            var restored = await RestorePreparedCoversAsync(result.Items, cancellation);
+            var saved = await ReadSavedCoversAsync(result.Items, cancellation);
             if (disposed || generation != searchGeneration || cancellation.IsCancellationRequested) return RefreshOutcome.Superseded;
             LastQueryMilliseconds = timer.Elapsed.TotalMilliseconds;
-            items = restored.Select(PreparedCover).ToImmutableArray(); itemView = items; total = result.Total; categories = result.Categories; tags = result.Tags;
+            items = preparedCovers.Count == 0 && saved is not { Count: > 0 } ? result.Items : ApplyCoverKeys(result.Items, saved);
+            itemView = items; total = result.Total; categories = result.Categories; tags = result.Tags;
+            publishedSearchGeneration = generation;
             if (!preserveSelection) ClearSelection();
             Changed(nameof(Items)); Changed(nameof(Categories)); Changed(nameof(Tags)); Changed(nameof(LastQueryMilliseconds));
+            Changed(nameof(EmptyText));
             return RefreshOutcome.Success;
         }
         catch (OperationCanceledException) { return RefreshOutcome.Superseded; }
@@ -232,7 +258,7 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
             if (reportFailure) ReportUnexpected();
             return RefreshOutcome.Failed;
         }
-        finally { if (generation == searchGeneration) { searching = false; Changed(nameof(IsSearching)); StateChanged(); } }
+        finally { if (generation == searchGeneration) { searching = false; Changed(nameof(IsSearching)); Changed(nameof(IsEmpty)); Changed(nameof(CountText)); } }
     }
     public async Task<bool> ResolveUnsavedAsync(Func<Task<UnsavedChoice>> choose)
     {
@@ -372,15 +398,15 @@ public sealed class WorkspaceViewModel(IOfflineLibraryClient client, IUiPreferen
         return saving = RunMutationAsync(mutation);
     }
     public Task<ClientResult> BatchAsync(ImmutableArray<string> ids, BulkPersonalPatch patch) => StartBatchAsync(token => client.BatchAsync(ids, patch, token));
-    public Task<ClientResult> ApplyBatchAsync(ImmutableArray<string> ids, string status, string favorite, string categoriesText, string tagsText, bool remove, string ratingText = "") => StartBatchAsync(async token =>
+    public Task<ClientResult> ApplyBatchAsync(ImmutableArray<string> ids, string status, string favorite, string categoriesText, string tagsText, bool remove, string ratingText = "", Change<ImmutableArray<string>> aspectScores = default) => StartBatchAsync(async token =>
     {
         var inputs = await Task.Run(() => (Categories: textRules.SplitLabels(categoriesText), Tags: textRules.SplitLabels(tagsText),
-            Rating: PersonalValues.ParseRating(ratingText.Trim())), token);
+            Rating: PersonalValues.ParseRating(ratingText.Trim()), Aspects: PersonalValues.ParseAspectChange(aspectScores)), token);
         token.ThrowIfCancellationRequested();
         return await client.BatchAsync(ids, new()
         {
             Status = new(status != "all", status), Favorite = new(favorite != "keep", favorite == "yes"),
-            Rating = new(inputs.Rating.HasValue, inputs.Rating),
+            Rating = new(inputs.Rating.HasValue, inputs.Rating), AspectScores = inputs.Aspects,
             AddCategories = remove ? [] : inputs.Categories, RemoveCategories = remove ? inputs.Categories : [],
             AddTags = remove ? [] : inputs.Tags, RemoveTags = remove ? inputs.Tags : []
         }, token);

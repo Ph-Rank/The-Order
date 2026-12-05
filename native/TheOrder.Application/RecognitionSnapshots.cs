@@ -24,8 +24,8 @@ public sealed partial class TransactionalLibrary : IRecognitionLibrarySource
 
     private RecognitionEntrySnapshot CaptureRecognition(string id)
     {
-        var entry = Find(current.Entries, id);
-        var life = lifecycles[id];
+        var life = CurrentLifecycle(id);
+        var entry = current.Entries[life.Index];
         return new(entry, new(epoch, life.Generation, life.Revision, life.Request));
     }
     private bool RecognitionCurrent(RecognitionEntrySnapshot snapshot) => snapshot.Lifecycle.Epoch == epoch
@@ -42,16 +42,6 @@ public sealed partial class TransactionalLibrary : IRecognitionLibrarySource
         => Enqueue(() =>
         {
             if (!RecognitionCurrent(snapshot)) throw new StaleLibraryRequestException();
-            var id = snapshot.Entry.Id; var life = lifecycles[id];
-            UnregisterRequest(life.Request);
-            life = life with { Request = ++request, Revision = ++revision, Pending = true };
-            lifecycles[id] = life;
-            var token = new RequestToken(epoch, id, life.Generation, life.Request, life.Revision);
-            if (cancellation.CanBeCanceled)
-                requestCancellations[token.Request] = cancellation.Register(() =>
-                {
-                    lock (admission) { if (!closing) _ = FinishRequestAsync(token); }
-                });
-            return Task.FromResult(token);
+            return Task.FromResult(IssueRequest(snapshot.Entry.Id, cancellation));
         }, cancellation);
 }

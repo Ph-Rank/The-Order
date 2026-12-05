@@ -40,43 +40,39 @@ public sealed class WindowsIsolatedMigrationSource : ILibraryMigrationSource
         if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("MANAGER_BACKUP_ZIP_REQUIRED");
         var parent = Path.GetDirectoryName(path) ?? throw new InvalidDataException("SOURCE_DIRECTORY_REQUIRED");
         NativeProfilePaths.Validate(new(NativeProfileKind.Test, parent));
-        var held = IsolatedLibraryPersistence.PinDirectoryChain(parent);
+        using var held = IsolatedLibraryPersistence.PinDirectoryChain(parent);
+        await using var source = IsolatedLibrarySource.OpenChecked(path);
+        if (source.Length > 512L * 1024 * 1024) throw new InvalidDataException("SOURCE_TOO_LARGE");
+        var digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(source, cancellation));
+        var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException())
+        { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(Marker); start.ArgumentList.Add(path);
+        start.Environment.Remove("THE_ORDER_NATIVE_DATA_DIR"); start.Environment.Remove("THE_ORDER_NATIVE_PROFILE_KIND");
+        start.Environment.Remove("THE_ORDER_NATIVE_FIXTURE_PROFILE");
+        using var job = MigrationParserJob.Create();
+        using var process = Process.Start(start) ?? throw new InvalidDataException("SOURCE_READER_START_FAILED");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation); timeout.CancelAfter(TimeSpan.FromSeconds(90));
         try
         {
-            await using var source = IsolatedLibrarySource.OpenChecked(path);
-            if (source.Length > 512L * 1024 * 1024) throw new InvalidDataException("SOURCE_TOO_LARGE");
-            var digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(source, cancellation));
-            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException())
-            { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add(Marker); start.ArgumentList.Add(path);
-            start.Environment.Remove("THE_ORDER_NATIVE_DATA_DIR"); start.Environment.Remove("THE_ORDER_NATIVE_PROFILE_KIND");
-            start.Environment.Remove("THE_ORDER_NATIVE_FIXTURE_PROFILE");
-            using var job = MigrationParserJob.Create();
-            using var process = Process.Start(start) ?? throw new InvalidDataException("SOURCE_READER_START_FAILED");
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation); timeout.CancelAfter(TimeSpan.FromSeconds(90));
-            try
-            {
-                job.Assign(process);
-                await process.StandardInput.WriteLineAsync("read-v1".AsMemory(), timeout.Token); process.StandardInput.Close();
-                var output = ReadBounded(process.StandardOutput.BaseStream, MaximumReply, timeout.Token);
-                var error = ReadBounded(process.StandardError.BaseStream, 4096, timeout.Token);
-                await Task.WhenAll(output, error, process.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
-                if (process.ExitCode != 0) throw new InvalidDataException("SOURCE_READER_REJECTED_BACKUP");
-                var data = JsonSerializer.Deserialize<ImportDataset>(await output, Json) ?? throw new InvalidDataException("SOURCE_READER_INVALID_REPLY");
-                ImportModel.Validate(data);
-                if (data.DocumentDigest != digest) throw new InvalidDataException("SOURCE_CHANGED_DURING_PREVIEW");
-                return data;
-            }
-            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
-            { throw new InvalidDataException("SOURCE_READER_TIME_LIMIT"); }
-            finally
-            {
-                // Only our exact child process generation; never a name/PID search.
-                if (!process.HasExited) { process.Kill(); await process.WaitForExitAsync(CancellationToken.None); }
-            }
+            job.Assign(process);
+            await process.StandardInput.WriteLineAsync("read-v1".AsMemory(), timeout.Token); process.StandardInput.Close();
+            var output = ReadBounded(process.StandardOutput.BaseStream, MaximumReply, timeout.Token);
+            var error = ReadBounded(process.StandardError.BaseStream, 4096, timeout.Token);
+            await Task.WhenAll(output, error, process.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
+            if (process.ExitCode != 0) throw new InvalidDataException("SOURCE_READER_REJECTED_BACKUP");
+            var data = JsonSerializer.Deserialize<ImportDataset>(await output, Json) ?? throw new InvalidDataException("SOURCE_READER_INVALID_REPLY");
+            ImportModel.Validate(data);
+            if (data.DocumentDigest != digest) throw new InvalidDataException("SOURCE_CHANGED_DURING_PREVIEW");
+            return data;
         }
-        finally { foreach (var handle in held) handle.Dispose(); }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        { throw new InvalidDataException("SOURCE_READER_TIME_LIMIT"); }
+        finally
+        {
+            // Only our exact child process generation; never a name/PID search.
+            if (!process.HasExited) { process.Kill(); await process.WaitForExitAsync(CancellationToken.None); }
+        }
     }
 
     internal static async Task<byte[]> ReadBounded(Stream stream, int maximum, CancellationToken token)

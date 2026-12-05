@@ -73,22 +73,22 @@
    <Grid x:Name="SettingsOverviewColumn" Padding="24,0,24,32" MaxWidth="696" RowDefinitions="Auto,Auto"
          RowSpacing="20" HorizontalAlignment="Center" VerticalAlignment="Top">
     <Grid x:Name="SettingsHeading" ColumnSpacing="12" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto">
-     <TextBlock Style="{StaticResource PageTitleStyle}" AutomationProperties.HeadingLevel="Level1" l:Localize.Text="设置" />
+     <TextBlock Style="{StaticResource PageTitleStyle}" AutomationProperties.HeadingLevel="Level1" Text="{l:Localized Key='设置'}" />
      <TextBlock x:Name="SettingsVersion" Grid.Column="1" Style="{StaticResource MetadataTextStyle}" Text="{x:Bind AppVersion}" VerticalAlignment="Center" AutomationProperties.AutomationId="AppVersion" IsTextSelectionEnabled="True" />
     </Grid>
     <StackPanel x:Name="SettingsCategories" Grid.Row="1" Spacing="22">
      <StackPanel Spacing="7">
-      <TextBlock Style="{StaticResource SettingsGroupHeadingStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="日常使用" />
+      <TextBlock Style="{StaticResource SettingsGroupHeadingStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='日常使用'}" />
       <Border Style="{StaticResource SettingsGroupSurfaceStyle}">
        <StackPanel>
         <Button x:Name="AppearanceCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="SettingsAppearanceGroup" l:Localize.Name="常规">
+                AutomationProperties.AutomationId="SettingsAppearanceGroup" AutomationProperties.Name="{l:Localized Key='常规'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <FontIcon Style="{StaticResource SettingsCategoryIconStyle}" Glyph="&#xE790;" />
           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" l:Localize.Text="常规" />
-           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" l:Localize.Text="主题、语言、窗口" />
+           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" Text="{l:Localized Key='常规'}" />
+           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" Text="{l:Localized Key='主题、语言、窗口'}" />
           </StackPanel>
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
@@ -96,12 +96,12 @@
         <Border Style="{StaticResource SettingsCategoryDividerStyle}" />
         <Button x:Name="LaunchCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="SettingsLaunchGroup" l:Localize.Name="游玩">
+                AutomationProperties.AutomationId="SettingsLaunchGroup" AutomationProperties.Name="{l:Localized Key='游玩'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <FontIcon Style="{StaticResource SettingsCategoryIconStyle}" Glyph="&#xE7FC;" />
           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" l:Localize.Text="游玩" />
-           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" l:Localize.Text="转区、静音、攻略快捷键" />
+           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" Text="{l:Localized Key='游玩'}" />
+           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" Text="{l:Localized Key='转区、静音、攻略快捷键'}" />
           </StackPanel>
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
@@ -109,7 +109,7 @@
         <Border Style="{StaticResource SettingsCategoryDividerStyle}" />
         <Button x:Name="LibraryCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="SettingsLibraryGroup" l:Localize.Name="书架与识别">
+                AutomationProperties.AutomationId="SettingsLibraryGroup" AutomationProperties.Name="{l:Localized Key='书架与识别'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
            <Canvas Width="24" Height="24">
@@ -120,8 +120,8 @@
            </Canvas>
           </Viewbox>
           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" l:Localize.Text="书架与识别" />
-           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" l:Localize.Text="导入、补全、识别" />
+           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" Text="{l:Localized Key='书架与识别'}" />
+           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" Text="{l:Localized Key='导入、补全、识别'}" />
           </StackPanel>
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
@@ -130,12 +130,12 @@
       </Border>
      </StackPanel>
      <StackPanel Spacing="7">
-      <TextBlock Style="{StaticResource SettingsGroupHeadingStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="资料与维护" />
+      <TextBlock Style="{StaticResource SettingsGroupHeadingStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='资料与维护'}" />
       <Border Style="{StaticResource SettingsGroupSurfaceStyle}">
        <StackPanel>
         <Button x:Name="SourcesCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="SettingsSourcesGroup" l:Localize.Name="资料与账号">
+                AutomationProperties.AutomationId="SettingsSourcesGroup" AutomationProperties.Name="{l:Localized Key='资料与账号'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
            <Canvas Width="24" Height="24">
@@ -146,8 +146,8 @@
            </Canvas>
           </Viewbox>
           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" l:Localize.Text="资料与账号" />
-           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" l:Localize.Text="目录、账号、同步" />
+           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" Text="{l:Localized Key='资料与账号'}" />
+           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" Text="{l:Localized Key='目录、账号、同步'}" />
           </StackPanel>
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
@@ -155,12 +155,12 @@
         <Border Style="{StaticResource SettingsCategoryDividerStyle}" />
         <Button x:Name="BackupCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="SettingsBackupGroup" l:Localize.Name="备份与存储">
+                AutomationProperties.AutomationId="SettingsBackupGroup" AutomationProperties.Name="{l:Localized Key='备份与存储'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <FontIcon Style="{StaticResource SettingsCategoryIconStyle}" Glyph="&#xE8B7;" />
           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" l:Localize.Text="备份与存储" />
-           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" l:Localize.Text="备份、迁移、缓存" />
+           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" Text="{l:Localized Key='备份与存储'}" />
+           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" Text="{l:Localized Key='备份、迁移、缓存'}" />
           </StackPanel>
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
@@ -168,12 +168,12 @@
         <Border Style="{StaticResource SettingsCategoryDividerStyle}" />
         <Button x:Name="UpdatesCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="SettingsUpdatesGroup" l:Localize.Name="更新与反馈">
+                AutomationProperties.AutomationId="SettingsUpdatesGroup" AutomationProperties.Name="{l:Localized Key='更新与反馈'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <FontIcon Style="{StaticResource SettingsCategoryIconStyle}" Glyph="&#xE895;" />
           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" l:Localize.Text="更新与反馈" />
-           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" l:Localize.Text="版本、通道、问题反馈" />
+           <TextBlock Style="{StaticResource SettingsCategoryTitleStyle}" Text="{l:Localized Key='更新与反馈'}" />
+           <TextBlock Style="{StaticResource SettingsCategorySubtitleStyle}" Text="{l:Localized Key='版本、通道、问题反馈'}" />
           </StackPanel>
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
@@ -181,11 +181,11 @@
         <Border Style="{StaticResource SettingsCategoryDividerStyle}" />
         <Button x:Name="HelpCategory"
                 Style="{StaticResource SettingsCategoryStyle}" Click="OnCategoryClick"
-                AutomationProperties.AutomationId="OpenUserGuide" l:Localize.Name="使用帮助">
+                AutomationProperties.AutomationId="OpenUserGuide" AutomationProperties.Name="{l:Localized Key='使用帮助'}">
          <Grid ColumnDefinitions="28,*,14" Style="{StaticResource SettingsCategoryContentStyle}">
           <FontIcon Style="{StaticResource SettingsCategoryIconStyle}" Glyph="&#xE897;" />
           <TextBlock Grid.Column="1" Style="{StaticResource SettingsCategoryTitleStyle}"
-                     VerticalAlignment="Center" l:Localize.Text="使用帮助" />
+                     VerticalAlignment="Center" Text="{l:Localized Key='使用帮助'}" />
           <FontIcon Grid.Column="2" Style="{StaticResource SettingsCategoryChevronStyle}" />
          </Grid>
         </Button>
@@ -199,10 +199,10 @@
   <Grid x:Name="SettingsDetail" RowDefinitions="Auto,*" Visibility="Collapsed">
    <StackPanel x:Name="SettingsDetailHeading" Padding="24,0,24,12" Spacing="8" HorizontalAlignment="Center">
     <Button x:Name="SettingsBack" Style="{StaticResource SubtleButtonStyle}" Padding="8,4" Margin="-8,0,0,0"
-            HorizontalAlignment="Left" Click="OnSettingsBack" AutomationProperties.AutomationId="SettingsBack" l:Localize.Name="返回">
+            HorizontalAlignment="Left" Click="OnSettingsBack" AutomationProperties.AutomationId="SettingsBack" AutomationProperties.Name="{l:Localized Key='返回'}">
      <StackPanel Orientation="Horizontal" Spacing="8">
       <FontIcon FontSize="14" Glyph="&#xE72B;" AutomationProperties.AccessibilityView="Raw" />
-      <TextBlock l:Localize.Text="设置" />
+      <TextBlock Text="{l:Localized Key='设置'}" />
      </StackPanel>
     </Button>
     <TextBlock x:Name="SettingsCategoryTitle" Style="{StaticResource PageTitleStyle}"
@@ -213,36 +213,36 @@
     <StackPanel x:Name="SettingsColumn" Padding="24,8,24,32" MaxWidth="756" HorizontalAlignment="Center" VerticalAlignment="Top">
      <StackPanel x:Name="AppearancePanel" Spacing="24" Visibility="Collapsed">
       <StackPanel Spacing="10">
-       <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="外观" />
+       <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='外观'}" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="外观主题" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="ThemeChoice" OptionChanged="OnAppearance" AutomationProperties.AutomationId="ThemeChoice" l:Localize.Name="外观主题"><ComboBoxItem l:Localize.Content="跟随系统" /><ComboBoxItem l:Localize.Content="浅色" /><ComboBoxItem l:Localize.Content="深色" /></views:SelectedFirstComboBox>
+          <TextBlock Text="{l:Localized Key='外观主题'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="ThemeChoice" OptionChanged="OnAppearance" AutomationProperties.AutomationId="ThemeChoice" AutomationProperties.Name="{l:Localized Key='外观主题'}"><ComboBoxItem Content="{l:Localized Key='跟随系统'}" /><ComboBoxItem Content="{l:Localized Key='浅色'}" /><ComboBoxItem Content="{l:Localized Key='深色'}" /></views:SelectedFirstComboBox>
          </Grid>
         </Border>
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="材质效果" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="MaterialChoice" OptionChanged="OnMaterialMode" AutomationProperties.AutomationId="MaterialChoice" l:Localize.Name="材质效果"><ComboBoxItem l:Localize.Content="自动" /><ComboBoxItem l:Localize.Content="日常玻璃" /><ComboBoxItem l:Localize.Content="标准" /></views:SelectedFirstComboBox>
+          <TextBlock Text="{l:Localized Key='材质效果'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="MaterialChoice" OptionChanged="OnMaterialMode" AutomationProperties.AutomationId="MaterialChoice" AutomationProperties.Name="{l:Localized Key='材质效果'}"><ComboBoxItem Content="{l:Localized Key='自动'}" /><ComboBoxItem Content="{l:Localized Key='日常玻璃'}" /><ComboBoxItem Content="{l:Localized Key='标准'}" /></views:SelectedFirstComboBox>
          </Grid>
         </Border>
         <TextBlock x:Name="MaterialError" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource WarningTextBrush}" AutomationProperties.LiveSetting="Polite" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="显示对话入口" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <TextBlock Text="{l:Localized Key='显示对话入口'}" VerticalAlignment="Center" TextWrapping="Wrap" />
           <CheckBox Grid.Column="1" x:Name="PlaygroundEntryChoice" MinWidth="0" IsChecked="True" Click="OnPlaygroundEntry"
-                    l:Localize.Name="显示对话入口" AutomationProperties.AutomationId="ShowPlaygroundNavigation" />
+                    AutomationProperties.Name="{l:Localized Key='显示对话入口'}" AutomationProperties.AutomationId="ShowPlaygroundNavigation" />
          </Grid>
         </Border>
         <TextBlock x:Name="PlaygroundEntryNotice" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
       </StackPanel>
       <StackPanel Spacing="10">
-       <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="语言" />
+       <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='语言'}" />
         <StackPanel x:Name="LanguageOptions" Spacing="10" Visibility="Collapsed">
          <Border Style="{StaticResource SettingsOptionRowStyle}">
           <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-           <TextBlock l:Localize.Text="界面语言" VerticalAlignment="Center" TextWrapping="Wrap" />
-           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="LanguageChoice" OptionChanged="OnLanguage" AutomationProperties.AutomationId="LanguageChoice" l:Localize.Name="界面语言"><ComboBoxItem l:Localize.Content="跟随系统" /><ComboBoxItem l:Localize.Content="简体中文" /><ComboBoxItem l:Localize.Content="繁體中文" /><ComboBoxItem l:Localize.Content="日本語" /><ComboBoxItem Content="English" /></views:SelectedFirstComboBox>
+           <TextBlock Text="{l:Localized Key='界面语言'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="LanguageChoice" OptionChanged="OnLanguage" AutomationProperties.AutomationId="LanguageChoice" AutomationProperties.Name="{l:Localized Key='界面语言'}"><ComboBoxItem Content="{l:Localized Key='跟随系统'}" /><ComboBoxItem Content="{l:Localized Key='简体中文'}" /><ComboBoxItem Content="{l:Localized Key='繁體中文'}" /><ComboBoxItem Content="{l:Localized Key='日本語'}" /><ComboBoxItem Content="English" /></views:SelectedFirstComboBox>
           </Grid>
          </Border>
          <TextBlock Text="{x:Bind Languages.Message, Mode=OneWay}" Visibility="{x:Bind VisibleText(Languages.Message), Mode=OneWay}" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="LanguageState" AutomationProperties.LiveSetting="Polite" />
@@ -250,21 +250,21 @@
         <StackPanel Spacing="10">
          <Border Style="{StaticResource SettingsOptionRowStyle}">
           <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-           <TextBlock l:Localize.Text="资料首选语言" VerticalAlignment="Center" TextWrapping="Wrap" />
-           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="ContentLanguageChoice" OptionChanged="OnContentLanguage" IsEnabled="{x:Bind ContentLanguages.CanChange, Mode=OneWay}" AutomationProperties.AutomationId="ContentLanguageChoice" l:Localize.Name="资料首选语言"><ComboBoxItem Content="简体中文" /><ComboBoxItem Content="繁體中文" /><ComboBoxItem Content="日本語" /><ComboBoxItem Content="English" /><ComboBoxItem Content="原文" /></views:SelectedFirstComboBox>
+           <TextBlock Text="{l:Localized Key='资料首选语言'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="ContentLanguageChoice" OptionChanged="OnContentLanguage" IsEnabled="{x:Bind ContentLanguages.CanChange, Mode=OneWay}" AutomationProperties.AutomationId="ContentLanguageChoice" AutomationProperties.Name="{l:Localized Key='资料首选语言'}"><ComboBoxItem Content="简体中文" /><ComboBoxItem Content="繁體中文" /><ComboBoxItem Content="日本語" /><ComboBoxItem Content="English" /><ComboBoxItem Content="原文" /></views:SelectedFirstComboBox>
           </Grid>
          </Border>
          <Border Style="{StaticResource SettingsOptionRowStyle}">
           <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-           <TextBlock l:Localize.Text="缺少译文时优先使用" VerticalAlignment="Center" TextWrapping="Wrap" />
-           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="ContentFallbackChoice" OptionChanged="OnContentLanguage" IsEnabled="{x:Bind ContentLanguages.CanChange, Mode=OneWay}" AutomationProperties.AutomationId="ContentFallbackChoice" l:Localize.Name="缺少译文时优先使用"><ComboBoxItem Content="简体中文" /><ComboBoxItem Content="繁體中文" /><ComboBoxItem Content="日本語" /><ComboBoxItem Content="English" /><ComboBoxItem Content="原文" /></views:SelectedFirstComboBox>
+           <TextBlock Text="{l:Localized Key='缺少译文时优先使用'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="ContentFallbackChoice" OptionChanged="OnContentLanguage" IsEnabled="{x:Bind ContentLanguages.CanChange, Mode=OneWay}" AutomationProperties.AutomationId="ContentFallbackChoice" AutomationProperties.Name="{l:Localized Key='缺少译文时优先使用'}"><ComboBoxItem Content="简体中文" /><ComboBoxItem Content="繁體中文" /><ComboBoxItem Content="日本語" /><ComboBoxItem Content="English" /><ComboBoxItem Content="原文" /></views:SelectedFirstComboBox>
           </Grid>
          </Border>
          <TextBlock Text="{x:Bind ContentLanguages.Message, Mode=OneWay}" Visibility="{x:Bind VisibleText(ContentLanguages.Message), Mode=OneWay}" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="ContentLanguageState" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
       </StackPanel>
       <StackPanel x:Name="WindowAndTraySection" Spacing="10">
-       <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="窗口与托盘" />
+       <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='窗口与托盘'}" />
        <Border Style="{StaticResource SettingsOptionRowStyle}">
         <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
          <TextBlock Text="关闭窗口时" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -282,12 +282,12 @@
      </StackPanel>
      <StackPanel x:Name="LaunchPanel" Spacing="20" Visibility="Collapsed">
        <StackPanel x:Name="LaunchDefaultsSection" Spacing="16" AutomationProperties.AutomationId="GlobalLaunchSettings">
-        <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="启动" />
+        <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='启动'}" />
         <StackPanel Spacing="8">
          <Border Style="{StaticResource SettingsOptionRowStyle}">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-           <TextBlock l:Localize.Text="Locale Emulator · 日文转区" VerticalAlignment="Center" TextWrapping="Wrap" />
-           <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" l:Localize.Name="Locale Emulator · 日文转区" IsEnabled="{x:Bind LaunchDefaults.CanChange, Mode=OneWay}" IsOn="{x:Bind LaunchDefaults.LocaleEmulatorEnabled, Mode=TwoWay}" AutomationProperties.AutomationId="GlobalLocaleEnabled" />
+           <TextBlock Text="{l:Localized Key='Locale Emulator · 日文转区'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+           <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="{l:Localized Key='Locale Emulator · 日文转区'}" IsEnabled="{x:Bind LaunchDefaults.CanChange, Mode=OneWay}" IsOn="{x:Bind LaunchDefaults.LocaleEmulatorEnabled, Mode=TwoWay}" AutomationProperties.AutomationId="GlobalLocaleEnabled" />
           </Grid>
          </Border>
          <views:SmoothExpander x:Name="GlobalLocaleToolSection" Header="Locale Emulator 工具位置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="GlobalLocaleToolSection"><StackPanel Spacing="8">
@@ -298,8 +298,8 @@
         <StackPanel Spacing="8">
          <Border Style="{StaticResource SettingsOptionRowStyle}">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-           <TextBlock l:Localize.Text="Magpie · 窗口缩放" VerticalAlignment="Center" TextWrapping="Wrap" />
-           <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" l:Localize.Name="Magpie · 窗口缩放" IsEnabled="{x:Bind LaunchDefaults.CanChange, Mode=OneWay}" IsOn="{x:Bind LaunchDefaults.MagpieEnabled, Mode=TwoWay}" AutomationProperties.AutomationId="GlobalMagpieEnabled" />
+           <TextBlock Text="{l:Localized Key='Magpie · 窗口缩放'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+           <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="{l:Localized Key='Magpie · 窗口缩放'}" IsEnabled="{x:Bind LaunchDefaults.CanChange, Mode=OneWay}" IsOn="{x:Bind LaunchDefaults.MagpieEnabled, Mode=TwoWay}" AutomationProperties.AutomationId="GlobalMagpieEnabled" />
           </Grid>
          </Border>
          <views:SmoothExpander x:Name="GlobalMagpieToolSection" Header="Magpie 工具位置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="GlobalMagpieToolSection"><StackPanel Spacing="8">
@@ -307,7 +307,7 @@
          <Button IsEnabled="{x:Bind LaunchDefaults.CanChange, Mode=OneWay}" Content="选择 Magpie.exe" Click="OnChooseGlobalMagpie" HorizontalAlignment="Left" />
          </StackPanel></views:SmoothExpander>
         </StackPanel>
-        <TextBlock Margin="0,6,0,0" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="游戏中" />
+        <TextBlock Margin="0,6,0,0" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='游戏中'}" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
           <TextBlock Text="后台静音" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -338,11 +338,11 @@
      </StackPanel>
      <StackPanel x:Name="SourcesPanel" Spacing="20" Visibility="Collapsed">
        <StackPanel x:Name="NextMoeSection" Spacing="12">
-        <TextBlock FontSize="16" FontWeight="SemiBold" l:Localize.Text="在线目录 · NextMoe" />
+        <TextBlock FontSize="16" FontWeight="SemiBold" Text="{l:Localized Key='在线目录 · NextMoe'}" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="访问方式" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="NextMoeAccessChoice" OptionChanged="OnNextMoeAccess" IsEnabled="{x:Bind NextMoe.CanOperate, Mode=OneWay}" AutomationProperties.AutomationId="NextMoeAccessMode" l:Localize.Name="访问方式"><ComboBoxItem Content="匿名访问（默认）" /><ComboBoxItem Content="NextMoe 账号" /><ComboBoxItem Content="自定义 API Key" /></views:SelectedFirstComboBox>
+          <TextBlock Text="{l:Localized Key='访问方式'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="NextMoeAccessChoice" OptionChanged="OnNextMoeAccess" IsEnabled="{x:Bind NextMoe.CanOperate, Mode=OneWay}" AutomationProperties.AutomationId="NextMoeAccessMode" AutomationProperties.Name="{l:Localized Key='访问方式'}"><ComboBoxItem Content="匿名访问（默认）" /><ComboBoxItem Content="NextMoe 账号" /><ComboBoxItem Content="自定义 API Key" /></views:SelectedFirstComboBox>
          </Grid>
         </Border>
         <TextBlock x:Name="NextMoeAccountText" Text="{x:Bind NextMoe.AccountName, Mode=OneWay}" Visibility="{x:Bind VisibleText(NextMoe.AccountName), Mode=OneWay}" Style="{StaticResource BodyTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="NextMoeAccount" />
@@ -353,18 +353,18 @@
         <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,2" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="显示 NSFW 内容" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" l:Localize.Name="显示 NSFW 内容" x:Name="NsfwSwitch" Toggled="OnNsfw" AutomationProperties.AutomationId="CatalogNsfw" />
+          <TextBlock Text="{l:Localized Key='显示 NSFW 内容'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="{l:Localized Key='显示 NSFW 内容'}" x:Name="NsfwSwitch" Toggled="OnNsfw" AutomationProperties.AutomationId="CatalogNsfw" />
          </Grid>
         </Border>
         <TextBlock Text="{x:Bind OperationalMessage(Browsing.Message), Mode=OneWay}" Visibility="{x:Bind VisibleOperationalMessage(Browsing.Message), Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="CatalogBrowseState" AutomationProperties.LiveSetting="Polite" />
         <views:SmoothExpander x:Name="ApiKeyPanel" Header="高级 · 自定义 API Key" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Expanding="OnSettingsDisclosureExpanding" SizeChanged="OnSettingsSectionSizeChanged"><StackPanel Spacing="12">
          <views:ExternalLinkButton Content="获取 API Key" NavigateUri="https://developer.nextmoe.dev/" />
          <StackPanel x:Name="CredentialEditor" Spacing="12" Visibility="Collapsed" SizeChanged="OnSettingsSectionSizeChanged">
-          <PasswordBox x:Name="ApiCredential" PasswordRevealMode="Hidden" MaxLength="4096" MaxWidth="480" Width="480" HorizontalAlignment="Left" Loaded="OnSettingsControlLoaded" AutomationProperties.AutomationId="OnlineCredential" l:Localize.Header="当前资料的 API 密钥" l:Localize.Name="当前资料的在线目录 API 密钥" />
-          <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8"><Button Click="OnSaveCredential" Style="{StaticResource AccentButtonStyle}" l:Localize.Content="保存密钥" /><Button x:Name="CancelCredentialButton" Click="OnCancelCredential" l:Localize.Content="取消" /></views:TagFlowPanel>
+          <PasswordBox x:Name="ApiCredential" PasswordRevealMode="Hidden" MaxLength="4096" MaxWidth="480" Width="480" HorizontalAlignment="Left" Loaded="OnSettingsControlLoaded" AutomationProperties.AutomationId="OnlineCredential" Header="{l:Localized Key='当前资料的 API 密钥'}" AutomationProperties.Name="{l:Localized Key='当前资料的在线目录 API 密钥'}" />
+          <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8"><Button Click="OnSaveCredential" Style="{StaticResource AccentButtonStyle}" Content="{l:Localized Key='保存密钥'}" /><Button x:Name="CancelCredentialButton" Click="OnCancelCredential" Content="{l:Localized Key='取消'}" /></views:TagFlowPanel>
          </StackPanel>
-         <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8"><Button x:Name="ChangeCredentialButton" Click="OnChangeCredential" Visibility="Collapsed" l:Localize.Content="更换密钥" /><Button x:Name="RemoveCredentialButton" Click="OnClearCredential" Visibility="Collapsed" l:Localize.Content="移除密钥" /></views:TagFlowPanel>
+         <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8"><Button x:Name="ChangeCredentialButton" Click="OnChangeCredential" Visibility="Collapsed" Content="{l:Localized Key='更换密钥'}" /><Button x:Name="RemoveCredentialButton" Click="OnClearCredential" Visibility="Collapsed" Content="{l:Localized Key='移除密钥'}" /></views:TagFlowPanel>
          <TextBlock Text="{x:Bind Online.CredentialMessage, Mode=OneWay}" Visibility="{x:Bind VisibleText(Online.CredentialMessage), Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         </StackPanel></views:SmoothExpander>
        </StackPanel>
@@ -376,6 +376,7 @@
          <Button Content="{x:Bind Bangumi.ConnectionAction, Mode=OneWay}" Click="OnBangumiQuickLogin" IsEnabled="{x:Bind Bangumi.CanQuickLogin, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="BangumiQuickLogin" />
          <Button Content="手动令牌授权" Click="OnBangumiAuthorize" IsEnabled="{x:Bind Bangumi.CanOperate, Mode=OneWay}" AutomationProperties.AutomationId="BangumiAuthorize" />
          <Button Content="验证授权" Click="OnBangumiTest" IsEnabled="{x:Bind Bangumi.CanTest, Mode=OneWay}" Visibility="{x:Bind Visible(Bangumi.HasAuthorization), Mode=OneWay}" AutomationProperties.AutomationId="BangumiTestAuthorization" />
+         <Button Content="预览个人库" Click="OnReadBangumiLibrary" IsEnabled="{x:Bind Bangumi.CanTest, Mode=OneWay}" Visibility="{x:Bind Visible(Bangumi.HasAuthorization), Mode=OneWay}" AutomationProperties.AutomationId="ReadBangumiLibrary" />
          <Button Content="断开连接" Click="OnBangumiRemove" IsEnabled="{x:Bind Bangumi.CanOperate, Mode=OneWay}" Visibility="{x:Bind Visible(Bangumi.HasAuthorization), Mode=OneWay}" AutomationProperties.AutomationId="BangumiRemoveAuthorization" />
          <Button Content="取消" Click="OnBangumiCancel" Visibility="{x:Bind Visible(Bangumi.Busy), Mode=OneWay}" AutomationProperties.AutomationId="BangumiCancelAuthorization" />
         </views:TagFlowPanel>
@@ -395,10 +396,11 @@
         <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8">
          <Button Content="用令牌连接 VNDB" Click="OnVndbAuthorize" IsEnabled="{x:Bind Vndb.CanOperate, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="VndbAuthorize" />
          <Button Content="验证授权" Click="OnVndbTest" IsEnabled="{x:Bind Vndb.CanTest, Mode=OneWay}" Visibility="{x:Bind Visible(Vndb.Connected), Mode=OneWay}" AutomationProperties.AutomationId="VndbTestAuthorization" />
+         <Button Content="预览个人库" Click="OnReadVndbLibrary" IsEnabled="{x:Bind Vndb.CanTest, Mode=OneWay}" Visibility="{x:Bind Visible(Vndb.Connected), Mode=OneWay}" AutomationProperties.AutomationId="ReadVndbLibrary" />
          <Button Content="断开连接" Click="OnVndbRemove" IsEnabled="{x:Bind Vndb.CanOperate, Mode=OneWay}" Visibility="{x:Bind Visible(Vndb.Connected), Mode=OneWay}" AutomationProperties.AutomationId="VndbRemoveAuthorization" />
         </views:TagFlowPanel>
         <StackPanel x:Name="VndbEditor" Spacing="10" Visibility="Collapsed" SizeChanged="OnSettingsSectionSizeChanged">
-         <TextBlock Text="在 VNDB 创建令牌，勾选列表写入权限（listwrite），再粘贴到这里。" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" />
+         <TextBlock Text="预览个人库需要列表读取权限（listread）。向 VNDB 同步状态或评分另需列表写入权限（listwrite）。" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" />
          <views:ExternalLinkButton Content="在 VNDB 创建令牌" NavigateUri="https://vndb.org/u/tokens" AutomationProperties.AutomationId="VndbTokenPage" />
          <PasswordBox x:Name="VndbToken" Header="VNDB 访问令牌" PasswordRevealMode="Hidden" MaxLength="72" MaxWidth="480" Width="480" HorizontalAlignment="Left" Loaded="OnSettingsControlLoaded" IsEnabled="{x:Bind Vndb.CanOperate, Mode=OneWay}" AutomationProperties.AutomationId="VndbAccessToken" />
          <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8">
@@ -416,14 +418,14 @@
         <Button Content="自动发现游戏（文件夹 / Steam）" Click="OnLibrarySources" HorizontalAlignment="Left" AutomationProperties.AutomationId="ManageLibrarySources" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="在线补充" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" l:Localize.Name="在线补充" IsOn="{x:Bind Recognition.UseOnline, Mode=TwoWay}" AutomationProperties.AutomationId="RecognitionOnline" />
+          <TextBlock Text="{l:Localized Key='在线补充'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="{l:Localized Key='在线补充'}" IsOn="{x:Bind Recognition.UseOnline, Mode=TwoWay}" AutomationProperties.AutomationId="RecognitionOnline" />
          </Grid>
         </Border>
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="程序版本线索" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" l:Localize.Name="程序版本线索" IsOn="{x:Bind Recognition.IncludePe, Mode=TwoWay}" AutomationProperties.AutomationId="RecognitionPe" />
+          <TextBlock Text="{l:Localized Key='程序版本线索'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="{l:Localized Key='程序版本线索'}" IsOn="{x:Bind Recognition.IncludePe, Mode=TwoWay}" AutomationProperties.AutomationId="RecognitionPe" />
          </Grid>
         </Border>
         <StackPanel Spacing="8" Visibility="{x:Bind Visible(Recognition.HasRecognitionWork), Mode=OneWay}" AutomationProperties.AutomationId="RecognitionActivity">
@@ -431,7 +433,7 @@
          <TextBlock Text="{x:Bind Recognition.Message, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind VisibleText(Recognition.Message), Mode=OneWay}" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
         <TextBlock Text="{x:Bind Recognition.PersistenceError, Mode=OneWay}" Visibility="{x:Bind VisibleText(Recognition.PersistenceError), Mode=OneWay}" TextWrapping="Wrap" Foreground="{ThemeResource WarningTextBrush}" />
-        <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8"><Button Click="OnMissing" AutomationProperties.AutomationId="RecognizeMissing" l:Localize.Content="补全缺失资料" /><Button Click="OnCancelRecognition" Visibility="{x:Bind Visible(Recognition.HasRecognitionWork), Mode=OneWay}" AutomationProperties.AutomationId="RecognitionCancel" l:Localize.Content="取消本轮识别" /></views:TagFlowPanel>
+        <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8"><Button Click="OnMissing" AutomationProperties.AutomationId="RecognizeMissing" Content="{l:Localized Key='补全缺失资料'}" /><Button Click="OnCancelRecognition" Visibility="{x:Bind Visible(Recognition.HasRecognitionWork), Mode=OneWay}" AutomationProperties.AutomationId="RecognitionCancel" Content="{l:Localized Key='取消本轮识别'}" /></views:TagFlowPanel>
        </StackPanel>
      </StackPanel>
      <StackPanel x:Name="BackupPanel" Spacing="20" Visibility="Collapsed">
@@ -486,13 +488,13 @@
         <TextBlock x:Name="ManagerExportMessage" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ManagerExportMessage" />
         <Border Style="{StaticResource SettingsOptionRowStyle}">
          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <TextBlock l:Localize.Text="自动备份" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" l:Localize.Name="自动备份" x:Name="AutomaticBackup" Toggled="OnAutomaticBackup" IsEnabled="{x:Bind Backups.CanChangeAutomatic, Mode=OneWay}" AutomationProperties.AutomationId="AutomaticLibraryBackup" />
+          <TextBlock Text="{l:Localized Key='自动备份'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+          <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="{l:Localized Key='自动备份'}" x:Name="AutomaticBackup" Toggled="OnAutomaticBackup" IsEnabled="{x:Bind Backups.CanChangeAutomatic, Mode=OneWay}" AutomationProperties.AutomationId="AutomaticLibraryBackup" />
          </Grid>
         </Border>
         <TextBlock Text="{x:Bind Backups.LastBackup, Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
         <TextBlock Text="{x:Bind Backups.Message, Mode=OneWay}" Visibility="{x:Bind VisibleText(Backups.Message), Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="LibraryBackupMessage" />
-        <views:SmoothExpander HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" l:Localize.Header="资料存储"><TextBlock Text="{x:Bind ViewModel.DataDirectory}" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="DataDirectory" /></views:SmoothExpander>
+        <views:SmoothExpander HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Header="{l:Localized Key='资料存储'}"><TextBlock Text="{x:Bind ViewModel.DataDirectory}" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="DataDirectory" /></views:SmoothExpander>
        </StackPanel>
         <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,4" />
        <StackPanel Spacing="12" AutomationProperties.AutomationId="LibraryMigrationSection">
@@ -510,8 +512,8 @@
        <StackPanel x:Name="UpdateSection" Spacing="12" AutomationProperties.AutomationId="AppUpdates">
          <Border Style="{StaticResource SettingsOptionRowStyle}">
           <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
-           <TextBlock l:Localize.Text="更新通道" VerticalAlignment="Center" TextWrapping="Wrap" />
-           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="UpdateChannelChoice" HorizontalContentAlignment="Left" OptionChanged="OnUpdateChannel" IsEnabled="{x:Bind Updates.CanChangeChannel, Mode=OneWay}" AutomationProperties.AutomationId="UpdateChannelChoice" l:Localize.Name="更新通道">
+           <TextBlock Text="{l:Localized Key='更新通道'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+           <views:SelectedFirstComboBox Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" x:Name="UpdateChannelChoice" HorizontalContentAlignment="Left" OptionChanged="OnUpdateChannel" IsEnabled="{x:Bind Updates.CanChangeChannel, Mode=OneWay}" AutomationProperties.AutomationId="UpdateChannelChoice" AutomationProperties.Name="{l:Localized Key='更新通道'}">
           <ComboBoxItem Content="正式版（推荐）" /><ComboBoxItem Content="Beta 公开测试" />
          </views:SelectedFirstComboBox>
           </Grid>
@@ -523,17 +525,17 @@
         <views:SmoothExpander x:Name="UpdateNotes" Header="完整更新说明" HorizontalAlignment="Stretch" Visibility="Collapsed"><TextBlock Text="{x:Bind Updates.Notes, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource SecondaryTextStyle}" /></views:SmoothExpander>
         <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8">
          <Button Click="OnCheckUpdate" Content="检查更新" IsEnabled="{x:Bind Updates.CanCheck, Mode=OneWay}" AutomationProperties.AutomationId="CheckAppUpdate" />
-         <views:ExternalLinkButton l:Localize.Content="发布说明" NavigateUri="https://github.com/Ph-Rank/The-Order/releases" AutomationProperties.AutomationId="PublicReleasePage" />
+         <views:ExternalLinkButton Content="{l:Localized Key='发布说明'}" NavigateUri="https://github.com/Ph-Rank/The-Order/releases" AutomationProperties.AutomationId="PublicReleasePage" />
           <Button x:Name="InstallUpdateButton" Click="OnInstallUpdate" Content="{x:Bind Updates.InstallText, Mode=OneWay}" IsEnabled="{x:Bind Updates.CanInstall, Mode=OneWay}" Visibility="Collapsed" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="InstallAppUpdate" />
          <Button x:Name="CancelUpdateButton" Click="OnCancelUpdate" Content="取消" Visibility="Collapsed" IsEnabled="{x:Bind Updates.CanCancel, Mode=OneWay}" AutomationProperties.AutomationId="CancelAppUpdate" />
         </views:TagFlowPanel>
         <TextBlock x:Name="UpdateInstallNotice" Text="{x:Bind Updates.InstallAvailability}" TextWrapping="Wrap" Style="{StaticResource MetadataTextStyle}" Visibility="Collapsed" />
        </StackPanel>
        <StackPanel Spacing="12">
-        <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" l:Localize.Text="反馈" />
+        <TextBlock Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" Text="{l:Localized Key='反馈'}" />
         <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8">
-         <Button Click="OnOpenFeedback" l:Localize.Content="提交反馈" AutomationProperties.AutomationId="OpenFeedback" />
-         <views:ExternalLinkButton l:Localize.Content="查看反馈" NavigateUri="https://github.com/Ph-Rank/The-Order/issues" AutomationProperties.AutomationId="PublicFeedbackPage" />
+         <Button Click="OnOpenFeedback" Content="{l:Localized Key='提交反馈'}" AutomationProperties.AutomationId="OpenFeedback" />
+         <views:ExternalLinkButton Content="{l:Localized Key='查看反馈'}" NavigateUri="https://github.com/Ph-Rank/The-Order/issues" AutomationProperties.AutomationId="PublicFeedbackPage" />
         </views:TagFlowPanel>
        </StackPanel>
      </StackPanel>

@@ -167,6 +167,26 @@ public sealed class TransactionSafetyTests(ITestOutputHelper output)
         await library.CommitLinkAsync("a", Work(), token: fresh);
     }
     [Fact]
+    public async Task RemovingAnEarlierRowPreservesRequestsAndLaunchIdentityForTheShiftedGame()
+    {
+        using var profile = new TransactionProfile(Document(Entry("first"), Entry("second"), Entry("third")));
+        using var library = profile.Open();
+        var request = await library.BeginRequestAsync("second");
+        var recognition = await library.CaptureRecognitionAsync("second");
+        var launch = await library.CaptureLaunchAsync("second");
+
+        await library.DeleteAsync("first");
+        await library.UpdateAsync("second", new() { Notes = "belongs to second" });
+        Assert.True(await library.IsRecognitionCurrentAsync(recognition));
+        Assert.Equal(launch.Identity, (await library.CaptureLaunchAsync("second")).Identity);
+        await library.CommitLinkAsync("second", Work(), token: request);
+        Assert.False(await library.IsRecognitionCurrentAsync(recognition));
+        Assert.NotEqual(launch.Identity, (await library.CaptureLaunchAsync("second")).Identity);
+        Assert.Equal("belongs to second", library.Snapshot.Entries[0].Notes);
+        Assert.Equal("third", library.Snapshot.Entries[1].Id);
+        Assert.Null(library.Snapshot.Entries[1].Metadata);
+    }
+    [Fact]
     public async Task PersonalEditsCoexistButRenameInvalidatesEvidence()
     {
         using var p = new TransactionProfile(Document(Entry())); using var library = p.Open();

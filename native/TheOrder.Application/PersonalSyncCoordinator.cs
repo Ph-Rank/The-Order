@@ -12,8 +12,8 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
     private RemoteSnapshot? activeRemote;
     private AccountSyncState? activeState;
     private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
-    private sealed record RemoteSnapshot(ImmutableArray<CloudPlaytime> Times, ImmutableArray<CloudWorkState> States,
-        ImmutableArray<CloudRating> Ratings, ImmutableArray<CloudFolder> Folders, ImmutableDictionary<string, ImmutableArray<string>> Members,
+    private sealed record RemoteSnapshot(Dictionary<string, CloudPlaytime> Times, Dictionary<string, CloudWorkState> States,
+        Dictionary<string, CloudRating> Ratings, ImmutableArray<CloudFolder> Folders, ImmutableDictionary<string, HashSet<string>> Members,
         string? TimeCursor, string? StateCursor, string? RatingCursor, ImmutableDictionary<string, string?> FolderCursors);
     public async Task<AccountSyncState> CurrentAsync(CancellationToken cancellation)
     {
@@ -25,9 +25,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
         state ??= new(status.Account.Id, NextMoeOAuthIdentity.ClientId, AuthorizedSettings(status), [], [], [], []);
         return auth.AuthContext.Accept(fence, () => { stop.Token.ThrowIfCancellationRequested(); return state; });
     }
-    public Task<PersonalSyncPreview> PreviewAsync(PersonalSyncSettings settings, CancellationToken cancellation)
-        => PreviewCore(settings, false, cancellation);
-    private async Task<PersonalSyncPreview> PreviewCore(PersonalSyncSettings settings, bool incremental, CancellationToken cancellation)
+    public async Task<PersonalSyncPreview> PreviewAsync(PersonalSyncSettings settings, CancellationToken cancellation)
     {
         await serial.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -38,28 +36,31 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             var state = await CurrentAsync(stop.Token).ConfigureAwait(false);
             state = await FinishCatalogRedirectAsync(state, fence, stop.Token).ConfigureAwait(false);
             var local = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
-            var cloud = await ReadRemote(settings, state, stop.Token, incremental).ConfigureAwait(false);
+            var cloud = await ReadRemote(settings, state, fence, stop.Token).ConfigureAwait(false);
             var rows = ImmutableArray.CreateBuilder<PersonalSyncRow>();
-            var duplicates = local.Where(MetadataMixing.HasNextMoeIdentity).GroupBy(x => x.Metadata!.Id).Where(x => x.Count() > 1).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
-            foreach (var entry in local.Where(x => x.Metadata is not null))
+            var checkpoints = state.Works.ToLookup(x => (x.EntryId, x.WorkId));
+            var importedFacts = state.Imported.ToLookup(x => x.WorkId, StringComparer.Ordinal);
+            var linked = local.ToLookup(CollectionUpdate.NextMoeWorkId, StringComparer.Ordinal);
+            foreach (var entry in local)
             {
-                if (!MetadataMixing.HasNextMoeIdentity(entry))
+                if (CollectionUpdate.NextMoeWorkId(entry) is not { } work)
                 {
-                    if (settings.Playtime != PersonalSyncDirection.Off || settings.State != PersonalSyncDirection.Off || settings.ReadRatings || settings.Folders != PersonalSyncDirection.Off)
+                    if (entry.Metadata is not null && (settings.Playtime != PersonalSyncDirection.Off || settings.State != PersonalSyncDirection.Off || settings.ReadRatings || settings.Folders != PersonalSyncDirection.Off))
                         rows.Add(new("direct-source:" + entry.Id, PersonalSyncKind.State, entry.Metadata!.Id, entry.Id, entry.Name, "独立资料源", "未关联 NextMoe", true,
                             "先关联 NextMoe 目录中的同一作品，再同步个人记录；现有资料和记录保留。", null, null));
                     continue;
                 }
-                var work = entry.Metadata!.Id; var basis = state.Works.SingleOrDefault(x => x.EntryId == entry.Id && x.WorkId == work);
-                var imported = state.Imported.SingleOrDefault(x => x.WorkId == work);
-                if (duplicates.Contains(work))
+                stop.Token.ThrowIfCancellationRequested();
+                var basis = checkpoints[(entry.Id, work)].SingleOrDefault();
+                var imported = importedFacts[work].SingleOrDefault();
+                if (linked[work].Count() > 1)
                 { rows.Add(new("identity:" + entry.Id, PersonalSyncKind.State, work, entry.Id, entry.Name, "重复关联", "需要核对", true,
                     "本地有多个条目关联同一作品，请先合并或明确处理；不会自动上传。", null, null)); continue; }
                 if (settings.Playtime != PersonalSyncDirection.Off)
-                    rows.Add(PersonalSyncPlanning.Time(entry, cloud.Times.SingleOrDefault(x => x.WorkId == work)?.Minutes, basis?.AgreedMinutes is null ? null : basis, imported, settings.Playtime));
+                    rows.Add(PersonalSyncPlanning.Time(entry, cloud.Times.GetValueOrDefault(work)?.Minutes, basis?.AgreedMinutes is null ? null : basis, imported, settings.Playtime));
                 if (settings.State != PersonalSyncDirection.Off)
-                    rows.Add(PersonalSyncPlanning.State(entry, cloud.States.SingleOrDefault(x => x.WorkId == work), basis?.CloudState is null ? null : basis, settings.State));
-                if (settings.ReadRatings && cloud.Ratings.SingleOrDefault(x => x.WorkId == work) is { } rating)
+                    rows.Add(PersonalSyncPlanning.State(entry, cloud.States.GetValueOrDefault(work), basis?.CloudState is null ? null : basis, settings.State));
+                if (settings.ReadRatings && cloud.Ratings.GetValueOrDefault(work) is { } rating)
                     rows.Add(new("rating:" + entry.Id, PersonalSyncKind.Rating, work, entry.Id, entry.Name,
                         entry.PersonalRating?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "未评分", rating.Overall.ToString(), false,
                         "云端整数评分保存为独立来源；本地 0 分或小数评分保持原值，评分不会上传。", null,
@@ -67,19 +68,19 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             }
             if (settings.Folders != PersonalSyncDirection.Off)
             {
-                var linked = local.Where(x => MetadataMixing.HasNextMoeIdentity(x) && !duplicates.Contains(x.Metadata!.Id)).ToDictionary(x => x.Metadata!.Id, x => x, StringComparer.Ordinal);
                 foreach (var mapping in state.Folders)
                 {
                     if (!cloud.Members.TryGetValue(mapping.FolderId, out var members))
                     { rows.Add(new("missing-folder:" + mapping.FolderId, PersonalSyncKind.Folder, "0", null, mapping.Name, "已设置本地映射", "云端收藏夹不存在", true,
                         "原收藏夹已删除或不可访问，请重新选择收藏夹。不会删除本地成员。", null, null, FolderId: mapping.FolderId)); continue; }
-                    var localSet = mapping.Members.ToHashSet(StringComparer.Ordinal); var cloudSet = members.ToHashSet(StringComparer.Ordinal);
+                    var localSet = mapping.Members.ToHashSet(StringComparer.Ordinal); var cloudSet = members;
                     var baseline = mapping.CloudBaseline.ToHashSet(StringComparer.Ordinal);
                     foreach (var work in localSet.Union(cloudSet).Order(StringComparer.Ordinal))
                     {
                         bool localHas = localSet.Contains(work), cloudHas = cloudSet.Contains(work), existed = baseline.Contains(work);
                         if (localHas == cloudHas) continue;
-                        linked.TryGetValue(work, out var entry);
+                        var owners = linked[work];
+                        var entry = owners.Count() == 1 ? owners.First() : null;
                         bool deletion = existed && (!localHas || !cloudHas);
                         rows.Add(new("folder:" + mapping.FolderId + ":" + work, PersonalSyncKind.Folder, work, entry?.Id,
                             entry?.Name ?? "目录作品 " + work, localHas ? "在本地同步收藏列表中" : "不在本地同步收藏列表中",
@@ -92,49 +93,45 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                 }
             }
             var preview = new PersonalSyncPreview(Guid.NewGuid(), fence, state.AccountId, settings, local, rows.ToImmutable(), cloud.Folders,
-                local.Length, cloud.Times.Length + cloud.States.Length + cloud.Ratings.Length + cloud.Members.Values.Sum(x => x.Length), Now);
+                local.Length, cloud.Times.Count + cloud.States.Count + cloud.Ratings.Count + cloud.Members.Values.Sum(x => x.Count), Now);
             auth.AuthContext.Accept(fence, () => { active = preview; activeRemote = cloud; activeState = state; return true; });
             return preview;
         }
         finally { serial.Release(); }
     }
-    private async Task<RemoteSnapshot> ReadRemote(PersonalSyncSettings settings, AccountSyncState state, CancellationToken cancellation, bool incremental = false)
+    private async Task<RemoteSnapshot> ReadRemote(PersonalSyncSettings settings, AccountSyncState state, OnlineAuthSnapshot identity, CancellationToken cancellation)
     {
-        var cached = incremental && readCache is { } saved && saved.Account == state.AccountId && saved.Generation == auth.AuthContext.Generation
-            && saved.Settings == settings && Now - saved.FullRead < TimeSpan.FromMinutes(30) ? saved : null;
-        var times = settings.Playtime == PersonalSyncDirection.Off ? (Items: ImmutableArray<CloudPlaytime>.Empty, Cursor: (string?)null) : await All(remote.PlaytimesAsync, 20000, cancellation, cached?.Snapshot.TimeCursor).ConfigureAwait(false);
-        var states = settings.State == PersonalSyncDirection.Off ? (Items: ImmutableArray<CloudWorkState>.Empty, Cursor: (string?)null) : await All(remote.StatesAsync, 20000, cancellation, cached?.Snapshot.StateCursor).ConfigureAwait(false);
-        var ratings = !settings.ReadRatings ? (Items: ImmutableArray<CloudRating>.Empty, Cursor: (string?)null) : await All(remote.RatingsAsync, 20000, cancellation, cached?.Snapshot.RatingCursor).ConfigureAwait(false);
+        // These collections provide pagination cursors. A later poll can change any earlier page.
+        var times = settings.Playtime == PersonalSyncDirection.Off ? (Items: ImmutableArray<CloudPlaytime>.Empty, Cursor: (string?)null) : await All(remote.PlaytimesAsync, 20000, cancellation).ConfigureAwait(false);
+        var states = settings.State == PersonalSyncDirection.Off ? (Items: ImmutableArray<CloudWorkState>.Empty, Cursor: (string?)null) : await All(remote.StatesAsync, 20000, cancellation).ConfigureAwait(false);
+        var ratings = !settings.ReadRatings ? (Items: ImmutableArray<CloudRating>.Empty, Cursor: (string?)null) : await All(remote.RatingsAsync, 20000, cancellation).ConfigureAwait(false);
         var folders = settings.Folders == PersonalSyncDirection.Off ? (Items: ImmutableArray<CloudFolder>.Empty, Cursor: (string?)null) : await All(remote.FoldersAsync, 200, cancellation).ConfigureAwait(false);
         if (folders.Items.Any(x => x.OwnerId != state.AccountId)) throw new OnlineException(OnlineFailure.InvalidResponse);
-        var members = ImmutableDictionary.CreateBuilder<string, ImmutableArray<string>>(StringComparer.Ordinal);
+        var members = ImmutableDictionary.CreateBuilder<string, HashSet<string>>(StringComparer.Ordinal);
         var cursors = ImmutableDictionary.CreateBuilder<string, string?>(StringComparer.Ordinal);
         foreach (var mapping in state.Folders)
             if (folders.Items.Any(x => x.Id == mapping.FolderId))
             {
                 // Full snapshots are deliberate: deleted members have no incremental tombstone.
                 var read = await All((cursor, token) => remote.FolderItemsAsync(mapping.FolderId, cursor, token), 10000, cancellation).ConfigureAwait(false);
-                members.Add(mapping.FolderId, read.Items.Distinct(StringComparer.Ordinal).ToImmutableArray()); cursors.Add(mapping.FolderId, read.Cursor);
+                members.Add(mapping.FolderId, read.Items.ToHashSet(StringComparer.Ordinal)); cursors.Add(mapping.FolderId, read.Cursor);
             }
-        if (times.Items.GroupBy(x => x.WorkId).Any(x => x.Count() > 1) || states.Items.GroupBy(x => x.WorkId).Any(x => x.Count() > 1)
-            || ratings.Items.GroupBy(x => x.WorkId).Any(x => x.Count() > 1) || folders.Items.GroupBy(x => x.Id).Any(x => x.Count() > 1)) throw new OnlineException(OnlineFailure.InvalidResponse);
-        var snapshot = new RemoteSnapshot(cached?.Snapshot.TimeCursor is null ? times.Items : Merge(cached.Snapshot.Times, times.Items, x => x.WorkId),
-            cached?.Snapshot.StateCursor is null ? states.Items : Merge(cached.Snapshot.States, states.Items, x => x.WorkId),
-            cached?.Snapshot.RatingCursor is null ? ratings.Items : Merge(cached.Snapshot.Ratings, ratings.Items, x => x.WorkId),
-            folders.Items, members.ToImmutable(), times.Cursor ?? cached?.Snapshot.TimeCursor, states.Cursor ?? cached?.Snapshot.StateCursor,
-            ratings.Cursor ?? cached?.Snapshot.RatingCursor, cursors.ToImmutable());
-        readCache = new(state.AccountId, auth.AuthContext.Generation, settings, snapshot, cached?.FullRead ?? Now);
-        return snapshot;
+        if (folders.Items.DistinctBy(x => x.Id).Count() != folders.Items.Length) throw new OnlineException(OnlineFailure.InvalidResponse);
+        cancellation.ThrowIfCancellationRequested();
+        return auth.AuthContext.Accept(identity, () => new RemoteSnapshot(Index(times.Items, x => x.WorkId), Index(states.Items, x => x.WorkId),
+            Index(ratings.Items, x => x.WorkId), folders.Items, members.ToImmutable(), times.Cursor, states.Cursor, ratings.Cursor, cursors.ToImmutable()));
     }
-    private sealed record ReadCache(string Account, long Generation, PersonalSyncSettings Settings, RemoteSnapshot Snapshot, DateTimeOffset FullRead);
-    private ReadCache? readCache;
     private (long Generation, DateTimeOffset Time) nextAutomatic;
-    private static ImmutableArray<T> Merge<T>(ImmutableArray<T> old, ImmutableArray<T> incoming, Func<T, string> key)
-    { var values = old.ToDictionary(key, StringComparer.Ordinal); foreach (var item in incoming) values[key(item)] = item; return [.. values.Values]; }
-    internal static async Task<(ImmutableArray<T> Items, string? Cursor)> All<T>(Func<string?, CancellationToken, Task<CloudPage<T>>> read, int maximum, CancellationToken cancellation, string? startingCursor = null)
+    private static Dictionary<string, T> Index<T>(ImmutableArray<T> incoming, Func<T, string> key)
     {
-        var result = ImmutableArray.CreateBuilder<T>(); string? cursor = startingCursor, last = startingCursor; var seen = new HashSet<string>(StringComparer.Ordinal);
-        if (startingCursor is not null) seen.Add(startingCursor);
+        var indexed = new Dictionary<string, T>(incoming.Length, StringComparer.Ordinal);
+        foreach (var item in incoming)
+            if (!indexed.TryAdd(key(item), item)) throw new OnlineException(OnlineFailure.InvalidResponse);
+        return indexed;
+    }
+    internal static async Task<(ImmutableArray<T> Items, string? Cursor)> All<T>(Func<string?, CancellationToken, Task<CloudPage<T>>> read, int maximum, CancellationToken cancellation)
+    {
+        var result = ImmutableArray.CreateBuilder<T>(); string? cursor = null, last = null; var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int pages = 0; pages <= maximum / 100 + 1; pages++)
         {
             var page = await read(cursor, cancellation).ConfigureAwait(false);
@@ -159,7 +156,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             var local = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
             var existing = state.Folders.SingleOrDefault(x => x.FolderId == folder.Id);
             if (localWorkIds.Any(id => !MetadataMixing.IsNextMoeWorkId(id)
-                || local.Count(x => MetadataMixing.HasNextMoeIdentity(x) && x.Metadata?.Id == id) != 1 && existing?.Members.Contains(id, StringComparer.Ordinal) != true)) throw new OnlineException(OnlineFailure.InvalidRequest);
+                || local.Count(x => CollectionUpdate.NextMoeWorkId(x) == id) != 1 && existing?.Members.Contains(id, StringComparer.Ordinal) != true)) throw new OnlineException(OnlineFailure.InvalidRequest);
             var mapping = new SyncFolderMapping(folder.Id, existing?.LocalCollectionId ?? Guid.NewGuid().ToString("D"), folder.Name,
                 localWorkIds.Distinct(StringComparer.Ordinal).ToArray(), existing?.CloudBaseline ?? [], existing?.Cursor, existing?.UpdatedAt);
             var next = state with { Folders = [.. state.Folders.Where(x => x.FolderId != folder.Id), mapping] };
@@ -170,7 +167,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
     }
     public Task<PersonalSyncResult> ApplyAsync(PersonalSyncPreview preview, IReadOnlyDictionary<string, PersonalSyncChoice> choices,
         bool confirmCloudRemoval, IProgress<(int Completed, int Total)>? progress, CancellationToken cancellation)
-        => ApplyCoreAsync(preview, choices, confirmCloudRemoval, progress, cancellation, automatic: false);
+        => ApplyCoreAsync(preview, choices.ToImmutableDictionary(StringComparer.Ordinal), confirmCloudRemoval, progress, cancellation, automatic: false);
 
     private async Task<PersonalSyncResult> ApplyCoreAsync(PersonalSyncPreview preview, IReadOnlyDictionary<string, PersonalSyncChoice> choices,
         bool confirmCloudRemoval, IProgress<(int Completed, int Total)>? progress, CancellationToken cancellation, bool automatic,
@@ -191,11 +188,10 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                 || choices[row.Id] == PersonalSyncChoice.Upload && row.Upload is null && !row.DeleteCloud
                 || choices[row.Id] == PersonalSyncChoice.Import && row.Import is null)) throw new OnlineException(OnlineFailure.InvalidRequest);
             var freshLocal = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
-            var duplicateWorkIds = freshLocal.Where(MetadataMixing.HasNextMoeIdentity).GroupBy(x => x.Metadata!.Id, StringComparer.Ordinal)
-                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
             IEnumerable<(string WorkId, string Title)> syncTargets = selected.Select(row => (row.WorkId, row.Title));
             if (automatic)
-                syncTargets = syncTargets.Concat(freshLocal.Where(MetadataMixing.HasNextMoeIdentity).Select(entry => (entry.Metadata!.Id, entry.Name)));
+                syncTargets = syncTargets.Concat(from entry in freshLocal let work = CollectionUpdate.NextMoeWorkId(entry)
+                    where work is not null select (work, entry.Name));
             var workTargets = syncTargets.DistinctBy(target => target.WorkId, StringComparer.Ordinal).ToArray();
             var ids = workTargets.Select(target => target.WorkId).ToArray();
             var unavailable = new HashSet<string>(StringComparer.Ordinal);
@@ -243,24 +239,26 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
 
             if (automatic && selected.Length == 0) return new(0, 0, preview.Rows.Count(row => row.Conflict), "本轮没有可同步的项目。");
 
-            var freshRemote = await ReadRemote(preview.Settings, state, stop.Token).ConfigureAwait(false);
-            if (selected.Any(x => x.Kind == PersonalSyncKind.Rating && x.Import?.Rating != freshRemote.Ratings.SingleOrDefault(y => y.WorkId == x.WorkId)?.Overall))
+            var freshRemote = await ReadRemote(preview.Settings, state, preview.Auth, stop.Token).ConfigureAwait(false);
+            freshLocal = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
+            var currentOwners = freshLocal.ToLookup(CollectionUpdate.NextMoeWorkId, StringComparer.Ordinal);
+            var previewEntries = preview.LocalSnapshot.ToLookup(x => x.Id, StringComparer.Ordinal);
+            if (selected.Any(x => x.Kind == PersonalSyncKind.Rating && x.Import?.Rating != freshRemote.Ratings.GetValueOrDefault(x.WorkId)?.Overall))
                 throw new OnlineException(OnlineFailure.Conflict);
 
             foreach (var row in selected)
             {
-                var local = row.EntryId is null ? null : freshLocal.SingleOrDefault(x => x.Id == row.EntryId);
-                var expected = row.EntryId is null ? null : preview.LocalSnapshot.SingleOrDefault(x => x.Id == row.EntryId);
-                if (duplicateWorkIds.Contains(row.WorkId)
-                    || row.EntryId is not null && (local is null || expected is null || !MetadataMixing.HasNextMoeIdentity(local)
-                        || local.Metadata?.Id != row.WorkId || local.EffectivePlaySeconds != expected.EffectivePlaySeconds || local.Status != expected.Status))
+                stop.Token.ThrowIfCancellationRequested();
+                var owners = currentOwners[row.WorkId];
+                var local = owners.FirstOrDefault();
+                var expected = row.EntryId is null ? null : previewEntries[row.EntryId].SingleOrDefault();
+                if (owners.Count() > 1 || local?.Id != row.EntryId
+                    || local is not null && (expected is null || local.EffectivePlaySeconds != expected.EffectivePlaySeconds || local.Status != expected.Status))
                     throw new OnlineException(OnlineFailure.Conflict);
-                if (row.Kind == PersonalSyncKind.Playtime && !PersonalSyncPlanning.SameTime(activeRemote.Times.SingleOrDefault(x => x.WorkId == row.WorkId), freshRemote.Times.SingleOrDefault(x => x.WorkId == row.WorkId))
-                    || row.Kind == PersonalSyncKind.State && !PersonalSyncPlanning.SameState(activeRemote.States.SingleOrDefault(x => x.WorkId == row.WorkId), freshRemote.States.SingleOrDefault(x => x.WorkId == row.WorkId))
+                if (row.Kind == PersonalSyncKind.Playtime && !PersonalSyncPlanning.SameTime(activeRemote.Times.GetValueOrDefault(row.WorkId), freshRemote.Times.GetValueOrDefault(row.WorkId))
+                    || row.Kind == PersonalSyncKind.State && !PersonalSyncPlanning.SameState(activeRemote.States.GetValueOrDefault(row.WorkId), freshRemote.States.GetValueOrDefault(row.WorkId))
                     || row.Kind == PersonalSyncKind.Folder && (!freshRemote.Members.TryGetValue(row.FolderId!, out var members) || members.Contains(row.WorkId) != activeRemote.Members[row.FolderId!].Contains(row.WorkId)))
                     throw new OnlineException(OnlineFailure.Conflict);
-                if (choices[row.Id] == PersonalSyncChoice.Upload && row.Upload is null && !row.DeleteCloud
-                    || choices[row.Id] == PersonalSyncChoice.Import && row.Import is null) throw new OnlineException(OnlineFailure.InvalidRequest);
                 if (row.DeleteCloud && choices[row.Id] == PersonalSyncChoice.Upload && !confirmCloudRemoval) throw new OnlineException(OnlineFailure.Forbidden);
                 // A merged/redirected work must be explicitly relinked; never turn a suggestion into a write.
             }
@@ -290,7 +288,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                         row.Kind == PersonalSyncKind.Rating ? value.Rating : before?.Rating,
                         row.Kind == PersonalSyncKind.State ? value.State : before?.State, row.Kind == PersonalSyncKind.State ? value.Completion : before?.Completion, value.FetchedAt);
                     if (row.Kind == PersonalSyncKind.State && row.LocalStateToApply is { } localStatus)
-                        await library.ApplyStateAsync(preview.LocalSnapshot.Single(x => x.Id == row.EntryId), localStatus, stop.Token).ConfigureAwait(false);
+                        await library.ApplyStateAsync(previewEntries[row.EntryId!].Single(), localStatus, stop.Token).ConfigureAwait(false);
                 }
                 state = state with { Imported = imported.Values.ToArray(), Folders = mappings.Values.ToArray() };
                 await SaveFenced(state, preview.Auth, stop.Token).ConfigureAwait(false); successful.Add(row.Id); done++; progress?.Report((done, selected.Length));
@@ -298,18 +296,32 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             foreach (var group in selected.Where(x => choices[x.Id] == PersonalSyncChoice.Upload && !x.DeleteCloud).GroupBy(x => (x.Kind, x.FolderId)))
                 foreach (var batch in group.Chunk(100))
                 {
-                    var writes = batch.Select(x => x.Upload!).ToImmutableArray();
                     // Already matching values establish baselines without redundant POSTs.
-                    var needed = batch.Where(x => x.Kind switch { PersonalSyncKind.Playtime => freshRemote.Times.SingleOrDefault(y => y.WorkId == x.WorkId)?.Minutes != x.Upload!.Minutes,
-                        PersonalSyncKind.State => freshRemote.States.SingleOrDefault(y => y.WorkId == x.WorkId) is not { } cloud || cloud.State != x.Upload!.State || cloud.Completion != x.Upload.Completion,
+                    var needed = batch.Where(x => x.Kind switch { PersonalSyncKind.Playtime => freshRemote.Times.GetValueOrDefault(x.WorkId)?.Minutes != x.Upload!.Minutes,
+                        PersonalSyncKind.State => freshRemote.States.GetValueOrDefault(x.WorkId) is not { } cloud || cloud.State != x.Upload!.State || cloud.Completion != x.Upload.Completion,
                         _ => !freshRemote.Members[x.FolderId!].Contains(x.WorkId) }).ToArray();
                     if (needed.Length != 0)
                     {
-                        var before = needed.Select(x => x.Kind switch { PersonalSyncKind.Playtime => new PersonalWrite(x.WorkId, freshRemote.Times.SingleOrDefault(y => y.WorkId == x.WorkId)?.Minutes),
-                            PersonalSyncKind.State => new PersonalWrite(x.WorkId, State: freshRemote.States.SingleOrDefault(y => y.WorkId == x.WorkId)?.State, Completion: freshRemote.States.SingleOrDefault(y => y.WorkId == x.WorkId)?.Completion),
+                        var before = needed.Select(x => x.Kind switch { PersonalSyncKind.Playtime => new PersonalWrite(x.WorkId, freshRemote.Times.GetValueOrDefault(x.WorkId)?.Minutes),
+                            PersonalSyncKind.State => new PersonalWrite(x.WorkId, State: freshRemote.States.GetValueOrDefault(x.WorkId)?.State, Completion: freshRemote.States.GetValueOrDefault(x.WorkId)?.Completion),
                             _ => new PersonalWrite(x.WorkId, freshRemote.Members[x.FolderId!].Contains(x.WorkId) ? 1 : 0) }).ToArray();
-                        var intent = new PendingPersonalWrite(Guid.NewGuid().ToString("D"), group.Key.Kind, group.Key.FolderId, needed.Select(x => x.Upload!).ToArray(), Now.ToString("o"), before);
+                        var intent = new PendingPersonalWrite(Guid.NewGuid().ToString("D"), group.Key.Kind, group.Key.FolderId, needed.Select(x => x.Upload!).ToArray(), Now.ToString("o"), before)
+                        {
+                            Origins = needed.Select(row => new PendingWriteOrigin(row.EntryId,
+                                row.Kind == PersonalSyncKind.Playtime ? previewEntries[row.EntryId!].Single().EffectivePlaySeconds : 0)).ToArray()
+                        };
                         state = state with { Pending = [.. state.Pending, intent] }; await SaveFenced(state, preview.Auth, stop.Token).ConfigureAwait(false);
+                        var dispatchLocal = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
+                        if (dispatchLocal != freshLocal)
+                        {
+                            freshLocal = dispatchLocal;
+                            currentOwners = freshLocal.ToLookup(CollectionUpdate.NextMoeWorkId, StringComparer.Ordinal);
+                        }
+                        if (!HasCurrentOrigins(intent, currentOwners, state, replay: false))
+                        {
+                            await SaveFenced(state with { Pending = state.Pending.Where(x => x.Id != intent.Id).ToArray() }, preview.Auth, stop.Token).ConfigureAwait(false);
+                            throw new OnlineException(OnlineFailure.Conflict);
+                        }
                         var results = await remote.WriteAsync(intent.Kind, intent.FolderId, [.. intent.Items], intent.Id, stop.Token).ConfigureAwait(false);
                         foreach (var result in results)
                         { var row = needed.Single(x => x.WorkId == result.WorkId); if (result.Success) successful.Add(row.Id); else failed++; }
@@ -327,14 +339,16 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             }
             var after = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
             var checkpoints = state.Works.ToDictionary(x => x.EntryId, StringComparer.Ordinal);
-            foreach (var entry in after.Where(x => x.Metadata is not null))
+            var completedRows = selected.Where(row => successful.Contains(row.Id)).ToLookup(row => (row.EntryId, row.Kind));
+            foreach (var entry in after)
             {
-                var timeRow = selected.SingleOrDefault(x => x.EntryId == entry.Id && x.Kind == PersonalSyncKind.Playtime && successful.Contains(x.Id));
-                var stateRow = selected.SingleOrDefault(x => x.EntryId == entry.Id && x.Kind == PersonalSyncKind.State && successful.Contains(x.Id));
-                if (timeRow is null && stateRow is null) continue;
-                var captured = preview.LocalSnapshot.Single(x => x.Id == entry.Id);
+                var timeRow = completedRows[(entry.Id, PersonalSyncKind.Playtime)].SingleOrDefault();
+                var stateRow = completedRows[(entry.Id, PersonalSyncKind.State)].SingleOrDefault();
+                var acknowledgedWork = (timeRow ?? stateRow)?.WorkId;
+                if (acknowledgedWork is null || CollectionUpdate.NextMoeWorkId(entry) != acknowledgedWork) continue;
+                var captured = previewEntries[entry.Id].Single();
                 checkpoints.TryGetValue(entry.Id, out var before);
-                if (before?.WorkId != entry.Metadata!.Id) before = null;
+                if (before?.WorkId != acknowledgedWork) before = null;
                 var cloudTime = timeRow is null ? before?.CloudMinutes : choices[timeRow.Id] == PersonalSyncChoice.Upload ? timeRow.Upload!.Minutes : timeRow.Import!.Minutes;
                 var agreed = timeRow is null ? before?.AgreedMinutes : Math.Max(cloudTime ?? 0, captured.EffectivePlaySeconds / 60);
                 long carry = before?.CarriedSeconds ?? 0;
@@ -343,7 +357,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                 else if (timeRow is not null) carry = captured.EffectivePlaySeconds / 60 >= (cloudTime ?? 0) ? captured.EffectivePlaySeconds % 60 : 0;
                 var cloudState = stateRow is null ? before?.CloudState : choices[stateRow.Id] == PersonalSyncChoice.Upload ? stateRow.Upload!.State : stateRow.Import!.State;
                 var completion = stateRow is null ? before?.Completion : choices[stateRow.Id] == PersonalSyncChoice.Upload ? stateRow.Upload!.Completion : stateRow.Import!.Completion;
-                checkpoints[entry.Id] = new(entry.Id, entry.Metadata!.Id, timeRow is null ? before?.LocalSeconds ?? captured.EffectivePlaySeconds : captured.EffectivePlaySeconds,
+                checkpoints[entry.Id] = new(entry.Id, acknowledgedWork, timeRow is null ? before?.LocalSeconds ?? captured.EffectivePlaySeconds : captured.EffectivePlaySeconds,
                     cloudTime, agreed, stateRow is null ? before?.LocalState ?? captured.Status : choices[stateRow.Id] == PersonalSyncChoice.Import ? stateRow.LocalStateToApply! : captured.Status, cloudState, completion,
                     timeRow is null ? before?.SessionIds ?? [.. captured.Sessions.Select(x => x.Id)] : [.. captured.Sessions.Select(x => x.Id)],
                     timeRow is null ? before?.UpdatedAt ?? Now.ToString("o") : Now.ToString("o"), carry);
@@ -351,19 +365,12 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             foreach (var folder in mappings.Values.ToArray())
                 if (freshRemote.Members.TryGetValue(folder.FolderId, out var members))
                 {
-                    var baseline = members.ToHashSet(StringComparer.Ordinal);
+                    var baseline = folder.CloudBaseline.ToHashSet(StringComparer.Ordinal);
+                    var localMembers = folder.Members.ToHashSet(StringComparer.Ordinal);
+                    baseline.RemoveWhere(id => !unavailable.Contains(id) && !members.Contains(id) && !localMembers.Contains(id));
+                    baseline.UnionWith(members.Where(id => !unavailable.Contains(id) && localMembers.Contains(id)));
                     foreach (var row in selected.Where(x => x.Kind == PersonalSyncKind.Folder && x.FolderId == folder.FolderId && successful.Contains(x.Id)))
                     { if (row.DeleteCloud && choices[row.Id] == PersonalSyncChoice.Upload || row.DeleteLocalMembership && choices[row.Id] == PersonalSyncChoice.Import) baseline.Remove(row.WorkId); else baseline.Add(row.WorkId); }
-                    // Unavailable works retain their previous baseline so skipped additions can be retried.
-                    if (unavailable.Count > 0)
-                    {
-                        baseline.ExceptWith(unavailable);
-                        baseline.UnionWith(folder.CloudBaseline.Where(unavailable.Contains));
-                    }
-                    // A skipped removal retains its baseline so a later poll cannot treat it as a new addition.
-                    foreach (var row in preview.Rows.Where(x => x.FolderId == folder.FolderId
-                        && (x.DeleteCloud || x.DeleteLocalMembership) && !successful.Contains(x.Id)))
-                        baseline.Add(row.WorkId);
                     mappings[folder.FolderId] = folder with { CloudBaseline = [.. baseline], Cursor = freshRemote.FolderCursors.GetValueOrDefault(folder.FolderId), UpdatedAt = Now.ToString("o"), Authorized = failed == 0 };
                 }
             state = state with { Works = checkpoints.Values.ToArray(), Folders = mappings.Values.ToArray(), LastSuccess = failed == 0 ? Now.ToString("o") : state.LastSuccess,
@@ -393,7 +400,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             var state = await CurrentAsync(stop.Token).ConfigureAwait(false);
             if (state.FolderCreations?.Length > 0) throw new OnlineException(OnlineFailure.Conflict);
             var local = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
-            if (name.Length is < 1 or > 100 || localMembers.Length > 10000 || localMembers.Any(id => local.Count(x => MetadataMixing.HasNextMoeIdentity(x) && x.Metadata?.Id == id) != 1)) throw new OnlineException(OnlineFailure.InvalidRequest);
+            if (name.Length is < 1 or > 100 || localMembers.Length > 10000 || localMembers.Any(id => local.Count(x => CollectionUpdate.NextMoeWorkId(x) == id) != 1)) throw new OnlineException(OnlineFailure.InvalidRequest);
             var intent = new PendingFolderCreation(Guid.NewGuid().ToString("D"), name, localMembers.Distinct(StringComparer.Ordinal).ToArray(), Now.ToString("o"));
             state = state with { FolderCreations = [intent] }; await SaveFenced(state, fence, stop.Token).ConfigureAwait(false);
             var folder = await remote.CreateFolderAsync(intent.Name, intent.Id, stop.Token).ConfigureAwait(false);
@@ -421,7 +428,7 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                     Folders = [.. state.Folders.Where(x => x.FolderId != folder.Id), new(folder.Id, Guid.NewGuid().ToString("D"), folder.Name, creation.LocalMembers, [])] };
                 await SaveFenced(state, fence, stop.Token).ConfigureAwait(false); succeeded++;
             }
-            var fresh = await ReadRemote(state.Settings with { ReadRatings = false }, state, stop.Token).ConfigureAwait(false);
+            var fresh = await ReadRemote(PendingReadSettings(state), state, fence, stop.Token).ConfigureAwait(false);
             foreach (var intent in state.Pending)
             {
                 if (!DateTimeOffset.TryParse(intent.CreatedAt, out var at) || Now - at > TimeSpan.FromHours(23) || intent.Before?.Length != intent.Items.Length)
@@ -430,8 +437,8 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                 {
                     var before = intent.Before!.Single(x => x.WorkId == item.WorkId);
                     bool stable = intent.Kind switch {
-                        PersonalSyncKind.Playtime => fresh.Times.SingleOrDefault(x => x.WorkId == item.WorkId)?.Minutes is var minutes && (minutes == before.Minutes || minutes == item.Minutes),
-                        PersonalSyncKind.State => fresh.States.SingleOrDefault(x => x.WorkId == item.WorkId) is var status &&
+                        PersonalSyncKind.Playtime => fresh.Times.GetValueOrDefault(item.WorkId)?.Minutes is var minutes && (minutes == before.Minutes || minutes == item.Minutes),
+                        PersonalSyncKind.State => fresh.States.GetValueOrDefault(item.WorkId) is var status &&
                             (status?.State == before.State && status?.Completion == before.Completion || status?.State == item.State && status?.Completion == item.Completion),
                         PersonalSyncKind.Folder => fresh.Members.ContainsKey(intent.FolderId!), _ => false };
                     if (!stable) throw new OnlineException(OnlineFailure.Conflict);
@@ -443,6 +450,9 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
                 }
                 else foreach (var item in intent.Items)
                     if ((await catalog.DetailsAsync(item.WorkId, false, stop.Token).ConfigureAwait(false)).Id != item.WorkId) throw new OnlineException(OnlineFailure.Conflict);
+                // Old journals can still be reviewed against the remote service. Only replay when the original local owner is known.
+                var owners = (await library.SnapshotAsync(stop.Token).ConfigureAwait(false)).ToLookup(CollectionUpdate.NextMoeWorkId, StringComparer.Ordinal);
+                if (!HasCurrentOrigins(intent, owners, state, replay: true)) throw new OnlineException(OnlineFailure.Conflict);
                 var results = await remote.WriteAsync(intent.Kind, intent.FolderId, [.. intent.Items], intent.Id, stop.Token).ConfigureAwait(false);
                 succeeded += results.Count(x => x.Success); failed += results.Count(x => !x.Success);
                 state = state with { Pending = state.Pending.Where(x => x.Id != intent.Id).ToArray() };
@@ -453,6 +463,24 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
         }
         finally { serial.Release(); }
     }
+    private static bool HasCurrentOrigins(PendingPersonalWrite intent, ILookup<string?, LibraryEntry> owners, AccountSyncState state, bool replay)
+    {
+        if (intent.Origins is not { } origins || origins.Length != intent.Items.Length) return false;
+        var folder = intent.FolderId is null ? null : state.Folders.FirstOrDefault(mapping => mapping.FolderId == intent.FolderId);
+        for (var i = 0; i < intent.Items.Length; i++)
+        {
+            var item = intent.Items[i];
+            var entries = owners[item.WorkId];
+            var entry = entries.FirstOrDefault();
+            if (entries.Count() > 1 || entry?.Id != origins[i].EntryId) return false;
+            if (intent.Kind == PersonalSyncKind.Playtime && (entry is null ||
+                (replay ? entry.EffectivePlaySeconds < origins[i].LocalSeconds : entry.EffectivePlaySeconds != origins[i].LocalSeconds))) return false;
+            if (intent.Kind == PersonalSyncKind.State && (entry is null || PersonalSyncPlanning.CloudStatus(entry.Status) != item.State)) return false;
+            if (intent.Kind == PersonalSyncKind.Folder && folder?.Members.Contains(item.WorkId, StringComparer.Ordinal) != true) return false;
+        }
+        return true;
+    }
+
     public async Task<int> ImportRatingsAsync(CancellationToken cancellation)
     {
         await serial.WaitAsync(cancellation).ConfigureAwait(false);
@@ -462,18 +490,15 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation, fence.Changed);
             var state = await CurrentAsync(stop.Token).ConfigureAwait(false);
             var cloud = await All(remote.RatingsAsync, 20000, stop.Token).ConfigureAwait(false);
-            if (cloud.Items.GroupBy(rating => rating.WorkId, StringComparer.Ordinal).Any(group => group.Count() > 1))
-                throw new OnlineException(OnlineFailure.InvalidResponse);
+            var ratings = Index(cloud.Items, rating => rating.WorkId);
 
             var local = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
-            var ratings = cloud.Items.ToDictionary(rating => rating.WorkId, StringComparer.Ordinal);
             var imported = state.Imported.ToDictionary(facts => facts.WorkId, StringComparer.Ordinal);
             var count = 0;
             var changed = false;
-            foreach (var group in local.Where(MetadataMixing.HasNextMoeIdentity).GroupBy(entry => entry.Metadata!.Id, StringComparer.Ordinal))
+            foreach (var group in local.GroupBy(CollectionUpdate.NextMoeWorkId, StringComparer.Ordinal))
             {
-                if (group.Count() != 1) continue;
-                var id = group.Key;
+                if (group.Key is not { } id || group.Count() != 1) continue;
                 ratings.TryGetValue(id, out var rating);
                 if (rating is not null) count++;
                 imported.TryGetValue(id, out var previous);
@@ -512,17 +537,17 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             return new(0, 0, 0, "有未核对结果的 NextMoe 同步任务。");
         var local = await library.SnapshotAsync(stop.Token).ConfigureAwait(false);
         if (local.Any(x => x.Sessions.Any(s => s.Native is { IsTerminal: false }))) return null;
-        if (state.Folders.Length == 0 && !local.Any(MetadataMixing.HasNextMoeIdentity)) return null;
+        if (state.Folders.Length == 0 && !local.Any(entry => CollectionUpdate.NextMoeWorkId(entry) is not null)) return null;
 
         nextAutomatic = (fence.Generation, Now.AddMinutes(5));
-        var preview = await PreviewCore(AuthorizedSettings(status), true, stop.Token).ConfigureAwait(false);
+        var preview = await PreviewAsync(AuthorizedSettings(status), stop.Token).ConfigureAwait(false);
         state = await CurrentAsync(stop.Token).ConfigureAwait(false);
         var choices = AuthorizedChoices(preview, state);
         var result = await ApplyCoreAsync(preview, choices, false, null, stop.Token, automatic: true).ConfigureAwait(false);
         if (result.RepairedAssociations == 0)
             return !force && choices.Count == 0 && result.AssociationWarning is null ? null : result;
 
-        preview = await PreviewCore(preview.Settings, false, stop.Token).ConfigureAwait(false);
+        preview = await PreviewAsync(preview.Settings, stop.Token).ConfigureAwait(false);
         state = await CurrentAsync(stop.Token).ConfigureAwait(false);
         choices = AuthorizedChoices(preview, state);
         var retried = choices.Count == 0
@@ -579,17 +604,18 @@ public sealed partial class PersonalSyncCoordinator(INextMoeAccess auth, INextMo
             var fence = await auth.AuthContext.CaptureAsync(cancellation).ConfigureAwait(false);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation, fence.Changed);
             var state = await CurrentAsync(stop.Token).ConfigureAwait(false);
-            var settings = state.Settings with { Playtime = state.Pending.Any(x => x.Kind == PersonalSyncKind.Playtime) ? PersonalSyncDirection.Import : state.Settings.Playtime,
-                State = state.Pending.Any(x => x.Kind == PersonalSyncKind.State) ? PersonalSyncDirection.Import : state.Settings.State,
-                Folders = state.FolderCreations?.Length > 0 || state.Pending.Any(x => x.Kind == PersonalSyncKind.Folder) ? PersonalSyncDirection.Import : state.Settings.Folders,
-                ReadRatings = false };
-            await ReadRemote(settings, state, stop.Token).ConfigureAwait(false);
+            await ReadRemote(PendingReadSettings(state), state, fence, stop.Token).ConfigureAwait(false);
             await SaveFenced(state with { Pending = [], FolderCreations = [] }, fence, stop.Token).ConfigureAwait(false);
             active = null; activeRemote = null; activeState = null;
             return new(0, 0, 0, "已读取当前云端记录并结束旧任务，未重新发送写入。请重新预览，选择新的同步基线；若曾创建收藏夹，可从云端列表重新选择。" );
         }
         finally { serial.Release(); }
     }
+    private static PersonalSyncSettings PendingReadSettings(AccountSyncState state)
+        => new(state.Pending.Any(x => x.Kind == PersonalSyncKind.Playtime) ? PersonalSyncDirection.Import : PersonalSyncDirection.Off,
+            state.Pending.Any(x => x.Kind == PersonalSyncKind.State) ? PersonalSyncDirection.Import : PersonalSyncDirection.Off,
+            state.FolderCreations?.Length > 0 || state.Pending.Any(x => x.Kind == PersonalSyncKind.Folder) ? PersonalSyncDirection.Import : PersonalSyncDirection.Off);
+
     public static Dictionary<string, PersonalSyncChoice> DefaultChoices(PersonalSyncPreview preview)
         => preview.Rows.ToDictionary(x => x.Id, x => x.Conflict ? PersonalSyncChoice.Skip : x.Kind == PersonalSyncKind.Rating ? PersonalSyncChoice.Import :
             (x.Kind switch { PersonalSyncKind.Playtime => preview.Settings.Playtime, PersonalSyncKind.State => preview.Settings.State, _ => preview.Settings.Folders }) switch

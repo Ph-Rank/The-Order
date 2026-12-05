@@ -25,9 +25,9 @@ public sealed partial class MainWindow
     private IChatGptAccounts? playgroundChatGptAccounts;
     private bool playgroundNavigationVisible = true;
     private Task playgroundOpening = Task.CompletedTask;
-    private void RefreshPlaygroundPolicy()
+    private void RefreshPlaygroundPolicy(bool? highContrast = null)
     {
-        if (materialPolicy is not null) PlaygroundAppearance.SetHighContrast(materialPolicy.HighContrast);
+        if (materialPolicy is not null) PlaygroundAppearance.SetHighContrast(highContrast ?? materialPolicy.HighContrast);
         playgroundView?.FollowWindowTheme(Root.ActualTheme);
         // The framed workbench owns its inner canvas. Its outside margin shares
         // the original shell backdrop with the navigation rail in every theme.

@@ -66,19 +66,6 @@ public sealed class IsolatedUiPreferencesStore(NativeConfiguration configuration
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }, cancellation);
-    private async Task<T> RunAsync<T>(Func<string, T> action, CancellationToken cancellation)
-    {
-        await queue.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() =>
-            {
-                var root = NativeProfileAccess.Validate(configuration);
-                var handles = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try { NativeProfileAccess.Validate(configuration); return action(root); }
-                finally { foreach (var handle in handles) handle.Dispose(); }
-            }, cancellation).ConfigureAwait(false);
-        }
-        finally { queue.Release(); }
-    }
+    private Task<T> RunAsync<T>(Func<string, T> action, CancellationToken cancellation)
+        => NativeProfileAccess.WithPinnedProfileAsync(configuration, queue, action, cancellation);
 }

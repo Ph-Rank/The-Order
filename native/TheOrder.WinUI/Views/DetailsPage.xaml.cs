@@ -6,7 +6,6 @@ using TheOrder.Platform.Windows;
 
 namespace TheOrder.WinUI.Views;
 
-public sealed record DetailCharacterCard(string Name, string Role, string Voice, string? ImageKey);
 public sealed record DetailSourceLink(string Title, string Url);
 
 public sealed partial class DetailsPage : Page, IImageHost
@@ -19,6 +18,7 @@ public sealed partial class DetailsPage : Page, IImageHost
     private GameDetails? displayedDetail;
     private BannerChoice? heroArtwork;
     private readonly DetailsBannerPresentation heroPresentation;
+    private readonly RatingAspectsEditor ratingEditor;
     private bool synchronizingReview;
     public Func<Task>? ManageInstallations { get; set; }
     private int StatusOptionIndex(string status) => TheOrder.Domain.GameProgress.Ordered.IndexOf(status);
@@ -79,6 +79,8 @@ public sealed partial class DetailsPage : Page, IImageHost
     public DetailsPage(WorkspaceViewModel viewModel, IImagePipeline images, LaunchViewModel launch, RecognitionViewModel recognition, IsolatedHeroFrameCache heroFrames)
     {
         ViewModel = viewModel; Images = images; Launch = launch; Recognition = recognition; InitializeComponent();
+        ratingEditor = new RatingAspectsEditor();
+        RatingHost.Content = ratingEditor;
         RichCatalog.Sources = SourcesInfo;
         RichCatalog.BeforeTags = GameVideosHost;
         RichCatalog.SupplementalHost = CatalogSupplementalHost;
@@ -122,7 +124,7 @@ public sealed partial class DetailsPage : Page, IImageHost
     }
     private void OnState(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(WorkspaceViewModel.Draft) or nameof(WorkspaceViewModel.SelectedId) or nameof(WorkspaceViewModel.IsDetailsLoading)) SynchronizeHero();
+        if (e.PropertyName is nameof(WorkspaceViewModel.Draft) or nameof(WorkspaceViewModel.IsDetailsLoading)) SynchronizeHero();
         if (e.PropertyName == nameof(WorkspaceViewModel.SelectedId)) _ = SynchronizeLaunchAsync();
     }
     private async Task SynchronizeLaunchAsync()
@@ -140,6 +142,7 @@ public sealed partial class DetailsPage : Page, IImageHost
     private void SynchronizeHero()
     {
         var detail = ViewModel.Draft?.Source;
+        ratingEditor.Draft = ViewModel.Draft?.AspectScores;
         // Cancel as soon as navigation starts, before another local detail is ready.
         if (ViewModel.IsDetailsLoading) BangumiRelated.Deactivate();
         if (displayedGame != detail?.Id)
@@ -187,7 +190,6 @@ public sealed partial class DetailsPage : Page, IImageHost
         InteractionMotion.EnterPage(value ? EditorCard : ReadOnlyDetails);
     }
     private void OnEdit(object sender, RoutedEventArgs e) { SetEditing(true); NameEditor.Focus(FocusState.Programmatic); }
-    internal void BeginEditing() => SetEditing(true);
     private async void OnSourceLink(object sender, RoutedEventArgs e)
     {
         if (sender is not HyperlinkButton { Tag: string url } || !CandidateDetailLinks.Allowed(url)) return;
@@ -239,10 +241,8 @@ public sealed partial class DetailsPage : Page, IImageHost
         Grid.SetColumn(EditorHeaderActions, compactEditor ? 0 : 1);
         Grid.SetRow(EditorHeaderActions, compactEditor ? 1 : 0);
         EditorHeaderActions.ColumnDefinitions[0].Width = compactEditor ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-        PersonalFields.ColumnDefinitions[1].Width = compactEditor ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        PersonalFields.ColumnDefinitions[2].Width = compactEditor ? new GridLength(0) : GridLength.Auto;
-        Grid.SetColumn(RatingEditor, compactEditor ? 0 : 1); Grid.SetRow(RatingEditor, compactEditor ? 1 : 0);
-        Grid.SetColumn(FavoriteEditor, compactEditor ? 0 : 2); Grid.SetRow(FavoriteEditor, compactEditor ? 2 : 0);
+        PersonalFields.ColumnDefinitions[1].Width = compactEditor ? new GridLength(0) : GridLength.Auto;
+        Grid.SetColumn(FavoriteEditor, compactEditor ? 0 : 1); Grid.SetRow(FavoriteEditor, compactEditor ? 1 : 0);
     }
     private object HeroOverlayBounds => new { desiredHeight = HeroPlate.DesiredSize.Height,
         elements = new FrameworkElement[] { HeroTitle, HeroFacts, HeroStatusText, HeroRatingText, HeroPlayText, LastPlayedText }
@@ -290,15 +290,10 @@ public sealed partial class DetailsPage : Page, IImageHost
         BannerFrameLayout.Apply(HeroFrame, HeroStage, HeroLayout, HeroPlate, heroArtwork);
     }
     public string StatusLabel(string status) => UiText.Get("当前状态 · ") + StatusNames.Display(status);
-    public string AlternateTitle(string primary, string other) => string.Equals(primary?.Trim(), other?.Trim(), StringComparison.Ordinal) ? "" : other ?? "";
-    public Visibility AlternateTitleVisible(string primary, string other) => string.IsNullOrWhiteSpace(AlternateTitle(primary, other)) ? Visibility.Collapsed : Visibility.Visible;
     public Visibility HasInstallations(int count) => count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoInstallations(int count) => count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ActionVisible(bool enabled) => enabled ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility TextVisible(string? text) => !string.IsNullOrWhiteSpace(text) ? Visibility.Visible : Visibility.Collapsed;
     public string? LaunchHint(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
-    // The accent slot shows 启动游戏 unless the existing launch state asks for confirmation (then 确认启动位置).
-    public Visibility LaunchVisible(int installations, bool confirm) => installations > 0 && !confirm ? Visibility.Visible : Visibility.Collapsed;
     // Saved rating only; the editor's in-progress text never reaches the hero.
     public string RatingLabel(double? rating) => rating is null ? UiText.Get("未评分") : UiText.Format($"{rating:0.#} 分");
     public string DirtyText(bool dirty) => dirty ? UiText.Get("有尚未保存的修改") : UiText.Get("当前资料已保存");

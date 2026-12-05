@@ -87,11 +87,6 @@ public sealed partial class PlaygroundView
         await SaveGenerationSettingsAsync();
     }
     internal Task AttachmentsForFixtureAsync(ImmutableArray<PlaygroundAttachment> snapshots) => EnqueueAttachmentsAsync(selected, snapshots);
-    internal void PanelsForFixture(bool? left, bool? right)
-    {
-        if (left is { } sessionsOpen) SetPanelOpen(true, sessionsOpen);
-        if (right is { } runSettingsOpen) SetPanelOpen(false, runSettingsOpen);
-    }
     internal void SetPanelsForFixture(bool left, bool right) { SetPanelOpen(true, left); SetPanelOpen(false, right); }
     internal void SetReducedMotionForFixture(bool reduced) { fixtureReducedMotion = reduced; ArrangeWorkspace(); }
     internal Task SourceForFixtureAsync(string id)

@@ -26,12 +26,12 @@ public sealed partial class MainWindow
     private bool startupReady => startup.CanReveal;
     internal bool StartupHasFailed { get; private set; }
 
-    private void UpdateStartupTheme()
+    private void UpdateStartupTheme(bool? sampledHighContrast = null)
     {
         if (StartupSurface.Visibility != Visibility.Visible) return;
 
         var dark = Root.ActualTheme == ElementTheme.Dark;
-        var highContrast = materialPolicy?.HighContrast ?? ReadStartupHighContrast();
+        var highContrast = sampledHighContrast ?? materialPolicy?.HighContrast ?? ReadStartupHighContrast();
         if (highContrast && OpaqueCanvas.Background is SolidColorBrush background)
         {
             var color = background.Color;

@@ -142,7 +142,7 @@ public sealed partial class MainWindow
         if (action == "p1ContextInvoke")
         {
             var text = request.GetProperty("value").GetString();
-            if (text is not ("打开详情" or "选择" or "启动设置（LE / Magpie）")) throw new InvalidDataException();
+            if (text is not ("打开详情" or "编辑" or "选择" or "启动设置（LE / Magpie）")) throw new InvalidDataException();
             var item = libraryPage.ContextItemFixture(text); if (!item.IsEnabled) throw new InvalidOperationException();
             var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item) ?? new MenuFlyoutItemAutomationPeer(item);
             if (peer.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke) throw new InvalidOperationException();

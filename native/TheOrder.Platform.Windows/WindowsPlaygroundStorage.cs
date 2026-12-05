@@ -17,7 +17,7 @@ public sealed class WindowsPlaygroundStore : IPlaygroundStore
     public async Task<PlaygroundState?> LoadAsync(CancellationToken cancellation)
     {
         await serial.WaitAsync(cancellation).ConfigureAwait(false);
-        try { return await disk.WithDirectory(false, folder => Task.FromResult(folder is null ? null : Read(folder, "state-v1.dpapi")), cancellation).ConfigureAwait(false); }
+        try { return await disk.WithDirectory(false, folder => Task.FromResult(folder is null ? null : ReadCurrent(folder)), cancellation).ConfigureAwait(false); }
         finally { serial.Release(); }
     }
     public async Task SaveAsync(PlaygroundState state, long expectedRevision, CancellationToken cancellation)
@@ -27,15 +27,14 @@ public sealed class WindowsPlaygroundStore : IPlaygroundStore
         {
             await disk.WithDirectory(true, async folder =>
             {
-                var prior = Read(folder!, "state-v1.dpapi");
+                var prior = ReadCurrent(folder!);
                 if ((prior?.Revision ?? 0) != expectedRevision || state.Revision != expectedRevision + 1)
                     throw new InvalidOperationException("Playground 资料已变化，请重新读取后再保存。");
                 var clean = PersistentProjection(state); Validate(clean);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(clean, PlaygroundDisk.Json);
                 if (bytes.Length > PlaygroundDisk.MaximumBytes) throw new InvalidDataException("Playground 资料超过容量限制，请先整理对话。");
                 cancellation.ThrowIfCancellationRequested();
-                var protectedBytes = WindowsDataProtection.Protect(bytes, true);
-                CryptographicOperations.ZeroMemory(bytes);
+                var protectedBytes = WindowsDataProtection.EncryptAndClear(bytes);
                 try
                 {
                     // Cancellation before the atomic commit; once begun, finish consistently.
@@ -48,9 +47,7 @@ public sealed class WindowsPlaygroundStore : IPlaygroundStore
                         var recoveryPlain = JsonSerializer.SerializeToUtf8Bytes(recovery, PlaygroundDisk.Json);
                         if (recoveryPlain.Length > PlaygroundDisk.MaximumBytes)
                         { CryptographicOperations.ZeroMemory(recoveryPlain); throw new InvalidDataException("Playground 恢复资料超过容量限制，请先整理对话。"); }
-                        byte[] recoveryCipher;
-                        try { recoveryCipher = WindowsDataProtection.Protect(recoveryPlain, true); }
-                        finally { CryptographicOperations.ZeroMemory(recoveryPlain); }
+                        var recoveryCipher = WindowsDataProtection.EncryptAndClear(recoveryPlain);
                         try { await WindowsAtomicFile.WriteAsync(Path.Combine(folder!, "state-v1.lastgood.dpapi"), recoveryCipher).ConfigureAwait(false); }
                         finally { CryptographicOperations.ZeroMemory(recoveryCipher); }
                     }
@@ -70,10 +67,10 @@ public sealed class WindowsPlaygroundStore : IPlaygroundStore
             await disk.WithDirectory(false, async folder =>
             {
                 if (folder is null) throw new InvalidDataException("没有可恢复的 Playground 备份。");
-                var valid = Read(folder, "state-v1.lastgood.dpapi") ?? throw new InvalidDataException("没有可恢复的 Playground 备份。");
-                Validate(valid);
+                var backup = PlaygroundDisk.ReadBytes(Path.Combine(folder, "state-v1.lastgood.dpapi")) ?? throw new InvalidDataException("没有可恢复的 Playground 备份。");
+                Decode(backup);
                 // Never downgrade a readable future format. Unknown/corrupt bytes are preserved.
-                var current = PlaygroundDisk.ReadBytes(Path.Combine(folder, "state-v1.dpapi"));
+                var current = PlaygroundDisk.ReadBytes(Path.Combine(folder, "state-v1.dpapi"), allowEmpty: true);
                 if (current is not null)
                 {
                     try
@@ -95,15 +92,22 @@ public sealed class WindowsPlaygroundStore : IPlaygroundStore
                     await WindowsAtomicFile.WriteAsync(preserved, current).ConfigureAwait(false);
                 }
                 cancellation.ThrowIfCancellationRequested();
-                await WindowsAtomicFile.WriteAsync(Path.Combine(folder, "state-v1.dpapi"), PlaygroundDisk.ReadBytes(Path.Combine(folder, "state-v1.lastgood.dpapi"))!).ConfigureAwait(false);
+                await WindowsAtomicFile.WriteAsync(Path.Combine(folder, "state-v1.dpapi"), backup).ConfigureAwait(false);
                 return true;
             }, cancellation).ConfigureAwait(false);
         }
         finally { serial.Release(); }
     }
-    private PlaygroundState? Read(string folder, string name)
+    private PlaygroundState? ReadCurrent(string folder)
     {
-        var encrypted = PlaygroundDisk.ReadBytes(Path.Combine(folder, name)); if (encrypted is null) return null;
+        var encrypted = PlaygroundDisk.ReadBytes(Path.Combine(folder, "state-v1.dpapi"));
+        if (encrypted is not null) return Decode(encrypted);
+        try { using var backup = IsolatedLibrarySource.OpenChecked(Path.Combine(folder, "state-v1.lastgood.dpapi")); }
+        catch (FileNotFoundException) { return null; }
+        throw new InvalidDataException("对话主文件缺失，已保留上一次备份。请使用恢复功能。");
+    }
+    private PlaygroundState Decode(byte[] encrypted)
+    {
         byte[] plain;
         try { plain = WindowsDataProtection.Protect(encrypted, false); }
         catch (CryptographicException) { throw new InvalidDataException("Playground 资料无法在当前 Windows 用户下解密，原文件已保留。"); }
@@ -208,27 +212,20 @@ internal sealed class PlaygroundDisk
     private async Task<T> WithDirectoryCore<T>(bool create, Func<string?, Task<T>> action, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        var root = NativeProfileAccess.Validate(configuration); var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-        try
-        {
-            var folder = Path.Combine(root, "playground");
-            if (!Directory.Exists(folder))
-            {
-                if (!create) return await action(null).ConfigureAwait(false);
-                Directory.CreateDirectory(folder);
-            }
-            held.AddRange(IsolatedLibraryPersistence.PinDirectoryChain(folder));
-            configuration.Profile!.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
-            return await action(folder).ConfigureAwait(false);
-        }
-        finally { foreach (var item in held) item.Dispose(); }
+        var root = NativeProfileAccess.Validate(configuration);
+        using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+        var folder = Path.Combine(root, "playground");
+        using var pinned = IsolatedLibraryPersistence.PinProfileChild(folder, create);
+        if (pinned is null) return await action(null).ConfigureAwait(false);
+        configuration.Profile!.ValidateAccess(); cancellation.ThrowIfCancellationRequested();
+        return await action(folder).ConfigureAwait(false);
     }
-    internal static byte[]? ReadBytes(string path)
+    internal static byte[]? ReadBytes(string path, bool allowEmpty = false)
     {
         try
         {
             using var input = IsolatedLibrarySource.OpenChecked(path);
-            if (input.Length <= 0 || input.Length > MaximumBytes + 65536) throw new InvalidDataException("Playground 文件大小不符合约定。");
+            if ((!allowEmpty && input.Length == 0) || input.Length > MaximumBytes + 65536) throw new InvalidDataException("Playground 文件大小不符合约定。");
             var bytes = new byte[(int)input.Length]; input.ReadExactly(bytes); return bytes;
         }
         catch (FileNotFoundException) { return null; }

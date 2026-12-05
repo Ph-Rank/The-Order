@@ -8,6 +8,12 @@ public sealed partial class SettingsPage
 {
     internal Func<Task>? ImportNextMoeRatings { get; set; }
     internal Func<Task>? WriteCollections { get; set; }
+    internal Func<TheOrder.Application.CollectionSite, Task>? PreviewSiteLibrary { get; set; }
+
+    private async void OnReadBangumiLibrary(object sender, RoutedEventArgs e)
+    { if (PreviewSiteLibrary is { } read) await read(TheOrder.Application.CollectionSite.Bangumi); }
+    private async void OnReadVndbLibrary(object sender, RoutedEventArgs e)
+    { if (PreviewSiteLibrary is { } read) await read(TheOrder.Application.CollectionSite.Vndb); }
 
     private async void OnImportNextMoeRatings(object sender, RoutedEventArgs e)
     {
@@ -23,7 +29,7 @@ public sealed partial class SettingsPage
     }
     private void OnNextMoeState(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is not (nameof(NextMoe.AccessMode) or nameof(NextMoe.IsAccount) or nameof(NextMoe.CanRecover))) return;
+        if (e.PropertyName != nameof(NextMoe.AccessMode)) return;
         SynchronizeNextMoe();
     }
     private void SynchronizeNextMoe()

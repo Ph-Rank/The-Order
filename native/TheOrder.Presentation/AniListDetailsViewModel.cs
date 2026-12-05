@@ -5,10 +5,11 @@ namespace TheOrder.Presentation;
 public enum AniListDetailState { Idle, Loading, Choosing, Preview, Ready, Cancelled, Failed }
 public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader subjects, IAniListReader reader) : ObservableState, IDisposable
 {
-    private sealed record Entry(AniListMedia? Media, AniListResult? Result, AniListResult[] Pages,
+    private sealed record Entry(AniListResult Result, AniListResult[] Pages,
         AniListDetailState State, string Reason, string? Origin, string? Relation, double Offset, bool TrustedBridge, bool UnconfirmedPreview, string? BridgeFormat);
     private readonly Stack<Entry> history = new();
-    private CancellationTokenSource? request; private long generation; private bool active, disposed;
+    private readonly PageRequest pendingPage = new();
+    private bool active, disposed;
     private AniListDetailState resumeState;
     private bool trustedBridge, unconfirmedPreview;
     private string? bridgeFormat;
@@ -18,7 +19,8 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
     public AniListMedia[] Candidates { get; private set; } = [];
     public int[] RejectedIds { get; private set; } = [];
     public int? SavedUserTargetId { get; private set; }
-    public AniListMedia? Media { get; private set; }
+    private AniListMedia? pendingMedia;
+    public AniListMedia? Media => Displayed?.Details.Media ?? pendingMedia;
     public AniListResult? Displayed { get; private set; }
     public AniListResult[] PeoplePages { get; private set; } = [];
     public AniListDetailState State { get; private set; }
@@ -28,7 +30,7 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
     public string? IncomingRelation { get; private set; }
     public bool IsBridge => history.Count == 0;
     public int HistoryDepth => history.Count;
-    public bool IsBusy => request is not null;
+    public bool IsBusy => pendingPage.Pending;
     public bool HasUnconfirmedPreview => unconfirmedPreview;
     public bool HasTrustedBridge => active && !disposed && IsBridge && trustedBridge && !unconfirmedPreview;
     public bool CanLoad => active && !disposed && !IsBusy;
@@ -40,7 +42,7 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
     public long RestoreVersion { get; private set; }
     public Task OpenAsync(BangumiRelationItem item, CancellationToken cancellation = default)
     {
-        Stop(); active = true; history.Clear(); Item = item; Bridge = null; Source = null; Candidates = []; Media = null; Displayed = null; PeoplePages = [];
+        pendingPage.Cancel(); active = true; history.Clear(); Item = item; Bridge = null; Source = null; Candidates = []; ClearDisplay();
         trustedBridge = unconfirmedPreview = false;
         bridgeFormat = null;
         RejectedIds = [];
@@ -53,7 +55,11 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
             if (item.Kind is not (BangumiRelationKind.Anime or BangumiRelationKind.Book)) throw new InvalidDataException("作品媒体类型不适用。");
             var bridge = await subjects.LoadAsync(item.Id, item.Kind, false, token); Require(token);
             Bridge = bridge; Source = AniListSource.From(bridge.Details);
-            await ReadUserLinksAsync(token); Require(token); Notify();
+            var savedLinks = reader is IMediaUserLinkReader links
+                ? await links.ReadUserLinksAsync(MediaIdentityContext.From(Source), token) : null;
+            Require(token);
+            UserLinks = savedLinks;
+            NotifyAll();
             if (item.Kind == BangumiRelationKind.Book && bridge.Details.BookFacts is { IsSeries: false, Isbns.Length: > 0 }
                 && bridge.Details.ExternalLinks.Length == 0)
             { State = AniListDetailState.Ready; Message = "当前为单本出版资料，可查看出版信息与关联系列。"; return; }
@@ -69,7 +75,7 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
                 if (!AniListReference.TryParse(query.Trim(), out var reference)) throw new InvalidDataException("请粘贴完整的 https://anilist.co/anime/编号 或 /manga/编号 链接；也支持 MyAnimeList 作品链接。");
                 query = query.Trim(); PendingReference = reference;
             }
-            Displayed = null; Media = null; PeoplePages = []; trustedBridge = unconfirmedPreview = false; SelectionReason = "";
+            ClearDisplay(); trustedBridge = unconfirmedPreview = false; SelectionReason = "";
             await MatchCoreAsync(query, true, token);
         });
     private async Task MatchCoreAsync(string? query, bool refresh, CancellationToken token)
@@ -120,7 +126,7 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
         var media = Displayed!.Details.Media;
         await reader.RejectAsync(Source!, media, token); Require(token);
         if (SavedUserTargetId == media.Id) SavedUserTargetId = null;
-        trustedBridge = unconfirmedPreview = false; Displayed = null; Media = null; PeoplePages = []; SelectionReason = "";
+        trustedBridge = unconfirmedPreview = false; ClearDisplay(); SelectionReason = "";
         var match = await reader.FindCandidatesAsync(Source!, false, token); Require(token);
         Candidates = match.Candidates; RejectedIds = match.RejectedIds; State = AniListDetailState.Choosing;
         Message = "已取消此关联并排除自动匹配。仍可手动预览、核对后重新确认。";
@@ -129,7 +135,7 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
     {
         await reader.RevokeAsync(Source!, SavedUserTargetId!.Value, token); Require(token);
         SavedUserTargetId = null; trustedBridge = unconfirmedPreview = false;
-        Displayed = null; Media = null; PeoplePages = []; SelectionReason = ""; State = AniListDetailState.Choosing;
+        ClearDisplay(); SelectionReason = ""; State = AniListDetailState.Choosing;
         Message = "已解除保存的关联并排除自动匹配。可按需查找其他条目。";
     });
     public Task ChooseAgainAsync()
@@ -137,8 +143,8 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
         if (!CanLoad || !IsBridge || Source is null) return Task.CompletedTask;
         return RunAsync(async token =>
         {
-            Displayed = null; Media = null; PeoplePages = []; Candidates = []; SelectionReason = "";
-            trustedBridge = unconfirmedPreview = false; Notify();
+            ClearDisplay(); Candidates = []; SelectionReason = "";
+            trustedBridge = unconfirmedPreview = false; NotifyAll();
             // Bypass the saved binding, while retaining native-title fallback.
             // Keep that binding until a different preview is actually confirmed.
             var match = await reader.FindCandidatesAsync(Source, false, token); Require(token);
@@ -150,9 +156,9 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
     {
         if (!CanLoad || State != AniListDetailState.Ready || Displayed is null || history.Count >= 20
             || !Displayed.Details.Relations.Contains(relation)) return Task.CompletedTask;
-        history.Push(new(Media, Displayed, PeoplePages, State, SelectionReason, IncomingOrigin, IncomingRelation, scrollOffset, trustedBridge, unconfirmedPreview, bridgeFormat));
+        history.Push(new(Displayed, PeoplePages, State, SelectionReason, IncomingOrigin, IncomingRelation, scrollOffset, trustedBridge, unconfirmedPreview, bridgeFormat));
         IncomingOrigin = Displayed.Details.Media.Title; IncomingRelation = relation.Relation;
-        Media = relation.Media; Displayed = null; PeoplePages = []; SelectionReason = "AniList 原站作品关系";
+        ClearDisplay(relation.Media); SelectionReason = "AniList 原站作品关系";
         trustedBridge = unconfirmedPreview = false;
         RestoreOffset = 0; RestoreVersion++;
         return RunAsync(async token =>
@@ -164,11 +170,11 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
     public bool GoBack()
     {
         if (!active || disposed || !history.TryPop(out var entry)) return false;
-        Stop(); Media = entry.Media; Displayed = entry.Result; PeoplePages = entry.Pages; State = entry.State; SelectionReason = entry.Reason;
+        pendingPage.Cancel(); pendingMedia = null; Displayed = entry.Result; PeoplePages = entry.Pages; State = entry.State; SelectionReason = entry.Reason;
         trustedBridge = entry.TrustedBridge; unconfirmedPreview = entry.UnconfirmedPreview;
         bridgeFormat = entry.BridgeFormat;
         IncomingOrigin = entry.Origin; IncomingRelation = entry.Relation; Message = Displayed?.Warning ?? "";
-        RestoreOffset = entry.Offset; RestoreVersion++; Notify(); return true;
+        RestoreOffset = entry.Offset; RestoreVersion++; NotifyAll(); return true;
     }
     public Task MoreAsync() => !CanMore || Media is null ? Task.CompletedTask : RunAsync(async token =>
     {
@@ -190,22 +196,23 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
             }
             State = unconfirmedPreview ? AniListDetailState.Preview : AniListDetailState.Ready; Message = result.Warning ?? "";
         });
-    private void Display(AniListResult result) { Displayed = result; Media = result.Details.Media; PeoplePages = [result]; }
+    private void Display(AniListResult result) { pendingMedia = null; Displayed = result; PeoplePages = [result]; }
+    private void ClearDisplay(AniListMedia? target = null) { pendingMedia = target; Displayed = null; PeoplePages = []; }
     private async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken cancellation = default, bool preserveDisplayedOnFailure = false)
     {
         if (disposed || !active || IsBusy) return;
-        Stop(); var version = generation; using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellation); request = pending;
+        using var pending = pendingPage.Begin(out var version, cancellation);
         var oldState = State; resumeState = oldState; State = AniListDetailState.Loading;
-        Message = Bridge is null ? "正在读取作品基础资料…" : "正在读取 AniList 资料…"; Notify();
-        bool Owns() => active && !disposed && generation == version;
+        Message = Bridge is null ? "正在读取作品基础资料…" : "正在读取 AniList 资料…"; NotifyAll();
+        bool Owns() => active && !disposed && pendingPage.Version == version;
         try { await action(pending.Token); if (!Owns() || pending.IsCancellationRequested) return; }
-        catch (OperationCanceledException) { if (Owns()) { State = preserveDisplayedOnFailure ? oldState : AniListDetailState.Cancelled; Message = "已取消读取，已有资料保留。"; } }
+        catch (Exception e) when (e is OperationCanceledException || pending.IsCancellationRequested) { if (Owns()) { State = preserveDisplayedOnFailure ? oldState : AniListDetailState.Cancelled; Message = "已取消读取，已有资料保留。"; } }
         catch (Exception e)
         {
             if (!Owns() || pending.IsCancellationRequested) return;
             if (!preserveDisplayedOnFailure && e is AniListException { Failure: AniListFailure.Unavailable or AniListFailure.InvalidResponse or AniListFailure.ResponseTooLarge })
             {
-                Displayed = null; Media = null; PeoplePages = []; trustedBridge = false;
+                ClearDisplay(); trustedBridge = false;
                 SelectionReason = unconfirmedPreview ? "条目预览 · 资料暂不可用" : "";
             }
             State = Displayed is not null ? oldState : AniListDetailState.Failed;
@@ -213,12 +220,10 @@ public sealed partial class AniListDetailsViewModel(IBangumiSubjectDetailsReader
                 : Bridge is not null ? "AniList 资料暂时无法读取，Bangumi 资料仍可浏览。"
                 : "作品基础资料暂时无法读取，请重试或返回选择其他条目。";
         }
-        finally { if (ReferenceEquals(request, pending)) request = null; if (Owns()) Notify(); }
+        finally { pendingPage.Complete(pending); if (Owns()) NotifyAll(); }
     }
     private void Require(CancellationToken token) { token.ThrowIfCancellationRequested(); if (!active || disposed) throw new OperationCanceledException(token); }
-    public void Cancel() { if (!IsBusy) return; Stop(); State = Displayed is not null ? resumeState : AniListDetailState.Cancelled; Message = "已取消读取，已有资料保留。"; Notify(); }
-    private void Stop() { generation++; request?.Cancel(); request = null; }
-    public void Deactivate() { Stop(); active = false; Notify(); }
-    private void Notify() => Changed(string.Empty);
+    public void Cancel() { if (!IsBusy) return; pendingPage.Cancel(); State = Displayed is not null ? resumeState : AniListDetailState.Cancelled; Message = "已取消读取，已有资料保留。"; NotifyAll(); }
+    public void Deactivate() { pendingPage.Cancel(); active = false; NotifyAll(); }
     public void Dispose() { if (disposed) return; Deactivate(); disposed = true; }
 }

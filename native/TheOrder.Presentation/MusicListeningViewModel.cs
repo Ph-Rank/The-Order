@@ -5,8 +5,7 @@ namespace TheOrder.Presentation;
 // Independent on-demand operation: a failed link lookup never clears the album or track page.
 public sealed class MusicListeningViewModel(IMusicListeningReader reader) : ObservableState, IDisposable
 {
-    private CancellationTokenSource? operation;
-    private long generation;
+    private readonly PageRequest pendingPage = new();
     private bool disposed, digitalAttempted;
     public MusicBrainzReference? Reference { get; private set; }
     public MusicOutletResult? Current { get; private set; }
@@ -17,14 +16,14 @@ public sealed class MusicListeningViewModel(IMusicListeningReader reader) : Obse
     // Routine success and bounded-search notes belong in source details. Actual
     // failures, offline fallback and empty results must remain visible.
     public bool NeedsAttention { get; private set; }
-    public bool Busy => operation is not null;
+    public bool Busy => pendingPage.Pending;
     public bool CanLoad => !disposed && Reference is not null && !Busy;
     public bool CanFindDigital => CanLoad && Current?.Snapshot is { Entity.Kind: MusicBrainzEntityKind.Release, GroupId: not null };
     public bool CanFindApple => CanLoad && Current?.Snapshot.Entity.Kind == MusicBrainzEntityKind.Release;
     public void SetContext(MusicBrainzReference? reference)
     {
         if (disposed || Reference == reference) return;
-        Stop(); Reference = MusicOutlets.Reference(reference) ? reference : null; Current = null; Digital = null; Apple = null; Choices = null; digitalAttempted = false;
+        pendingPage.Cancel(); Reference = MusicOutlets.Reference(reference) ? reference : null; Current = null; Digital = null; Apple = null; Choices = null; digitalAttempted = false;
         Message = "展开后读取已收录的入口；平台存在不代表当前地区或订阅可播放。"; NeedsAttention = false; Changed(null);
     }
     private bool HasDigitalContext => Current?.Snapshot is { Entity.Kind: MusicBrainzEntityKind.Release, GroupId: not null };
@@ -83,16 +82,15 @@ public sealed class MusicListeningViewModel(IMusicListeningReader reader) : Obse
     });
     private async Task Run(Func<MusicBrainzReference,CancellationToken,Func<bool>,Task> action)
     {
-        var reference = Reference!; Stop(); var version = generation; var cancel = new CancellationTokenSource(); operation = cancel;
-        bool Accepts() => !disposed && Reference == reference && generation == version && !cancel.IsCancellationRequested;
+        var reference = Reference!; var cancel = pendingPage.Begin(out var version);
+        bool Accepts() => !disposed && Reference == reference && pendingPage.Version == version && !cancel.IsCancellationRequested;
         Message = "正在读取音乐入口…"; NeedsAttention = false; Changed(null);
         try { await action(reference, cancel.Token, Accepts); }
-        catch (OperationCanceledException) { if (!disposed && generation == version) { Message = "已取消读取，已有资料保持。"; NeedsAttention = true; } }
+        catch (OperationCanceledException) { if (!disposed && pendingPage.Version == version) { Message = "已取消读取，已有资料保持。"; NeedsAttention = true; } }
         catch (Exception e) when (e is MusicBrainzException or IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         { if (Accepts()) { Message = e is MusicBrainzException or NotSupportedException ? e.Message : "入口或本地选择暂时无法处理，原资料与选择保持。请重试。"; NeedsAttention = true; } }
-        finally { if (ReferenceEquals(operation, cancel)) operation = null; cancel.Dispose(); if (!disposed) Changed(null); }
+        finally { pendingPage.Complete(cancel); cancel.Dispose(); if (!disposed) Changed(null); }
     }
-    private void Stop() { generation++; var prior = operation; operation = null; prior?.Cancel(); }
-    public void Cancel() { if (disposed) return; Stop(); Message = "已取消读取，已有资料保持。"; NeedsAttention = true; Changed(null); }
-    public void Dispose() { if (disposed) return; disposed = true; Stop(); Reference = null; }
+    public void Cancel() { if (disposed) return; pendingPage.Cancel(); Message = "已取消读取，已有资料保持。"; NeedsAttention = true; Changed(null); }
+    public void Dispose() { if (disposed) return; disposed = true; pendingPage.Cancel(); Reference = null; }
 }

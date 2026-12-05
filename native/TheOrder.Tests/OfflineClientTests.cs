@@ -39,6 +39,27 @@ public sealed class OfflineClientTests
         using var d = Oracle(); var c = d.RootElement.GetProperty("labels").EnumerateArray().Single(c => c.GetProperty("input").GetString() == input);
         Assert.Equal(c.GetProperty("result").EnumerateArray().Select(v => v.GetString()), TextRules.SplitLabels(input));
     }
+    [Fact]
+    public void SearchNormalizationPreservesAstralLettersAndContextAcrossDiscardedScalars()
+    {
+        // A lone surrogate or explicit replacement character was removed before NFKC and
+        // Unicode full lowercasing in the legacy search path, including contextual Greek sigma.
+        Assert.Equal("aς𐐨42", TextRules.NormalizeSearch("Ａ\ud800Σ\ufffd 𐐀-４２"));
+        Assert.Equal("é", TextRules.NormalizeSearch("e\udc00\u0301"));
+    }
+    [Fact]
+    public async Task AcceptedNoncharacterInTitleAndQueryDoesNotHideLibraryOrJoinCombiningMarks()
+    {
+        using var oracle = Oracle();
+        var entry = Codec.Decode(Input(oracle))[0] with { Name = "Novel\ufffe" };
+        using var profile = new TransactionProfile(Codec.Encode([entry], Clock));
+        await using var client = Client(profile);
+        Assert.Equal(ClientOutcome.Success, (await client.LoadAsync(default)).Outcome);
+        Assert.Equal(entry.Id, Assert.Single((await client.QueryAsync(new(), default)).Items).Id);
+        Assert.Equal(entry.Id, Assert.Single((await client.QueryAsync(new(Text: "Ｎo\ufffevel"), default)).Items).Id);
+        Assert.Equal("e", TextRules.NormalizeSearch("e\ufffe\u0301"));
+        Assert.Equal("aςb", TextRules.NormalizeSearch("AΣ\ufffeB"));
+    }
     [Theory, MemberData(nameof(Batches)), Trait("Category", "UiDifferential")]
     public async Task BatchUsesOneTransactionAndMatchesElectron(string name)
     {
@@ -111,6 +132,99 @@ public sealed class OfflineClientTests
         var count = notifications.Count;
         Assert.True((await vm.ApplyBatchAsync(ids, "all", "keep", "", "", false, "9")).IsCommitted);
         Assert.Equal(count, notifications.Count);
+    }
+
+    [Fact]
+    public async Task EightDimensionalRatingsSaveAtomicallyInDetailsAndBatch()
+    {
+        using var oracle = Oracle();
+        using var profile = new TransactionProfile(Input(oracle));
+        var codec = new NativeLibraryCodec();
+        await using var client = new OfflineLibraryClient(new Factory(() =>
+            TransactionalLibrary.Open(codec, new IsolatedLibraryPersistence(profile.Root), () => Clock)), TextRules);
+        await using var vm = new WorkspaceViewModel(client, new MemoryPreferences(), new(profile.Root), TextRules);
+        await vm.InitializeAsync();
+        await vm.NavigateAsync(WorkspacePage.Details, "entry-0", Stay);
+        var before = File.ReadAllBytes(profile.Main);
+        var updates = new List<ImmutableArray<CollectionEdit>>();
+        vm.CollectionEdited += updates.Add;
+        vm.Draft!.AspectScores.SetScore(0, "8");
+        Assert.Equal(ClientOutcome.ValidationFailure, (await vm.SaveAsync()).Outcome);
+        Assert.Equal(before, File.ReadAllBytes(profile.Main));
+        Assert.Empty(updates);
+
+        var scores = new RatingAspects(8, 9, 7, 8, 10, 8, 9, 9);
+        ImmutableArray<string> inputs = ["8", "9", "7", "8", "10", "8", "9", "9"];
+        for (int i = 0; i < inputs.Length; i++) vm.Draft!.AspectScores.SetScore(i, inputs[i]);
+        Assert.True((await vm.SaveAsync()).IsCommitted);
+        var first = Assert.Single(Assert.Single(updates));
+        Assert.Equal(CollectionFields.Rating, first.Fields);
+        Assert.Equal(8.5, first.Entry.PersonalRating);
+        Assert.Equal(scores, first.Entry.RatingAspects);
+        Assert.Equal(scores, codec.Decode(File.ReadAllBytes(profile.Main)).Single(e => e.Id == "entry-0").RatingAspects);
+        Assert.Equal("9", vm.Draft!.AspectScores.GetScore(1));
+
+        var stale = vm.Draft.Source;
+        vm.Draft.AspectScores.SetScore(0, "9");
+        vm.Draft.AspectScores.SetScore(1, "8");
+        Assert.True((await vm.SaveAsync()).IsCommitted);
+        var changed = Assert.Single(updates[1]);
+        Assert.Equal(CollectionFields.Rating, changed.Fields);
+        Assert.Equal(8.5, changed.Entry.PersonalRating);
+        Assert.Equal(scores with { Art = 9, Story = 8 }, changed.Entry.RatingAspects);
+        Assert.Equal(ClientOutcome.Conflict, (await client.SaveAsync(stale, Form(stale) with { Notes = "stale" }, default)).Outcome);
+
+        await vm.NavigateAsync(WorkspacePage.Library, null, Stay);
+        Assert.True((await vm.ApplyBatchAsync(["entry-0", "entry-1"], "all", "keep", "", "", false,
+            aspectScores: new(true, inputs))).IsCommitted);
+        Assert.All(codec.Decode(File.ReadAllBytes(profile.Main)).Where(e => e.Id is "entry-0" or "entry-1"), e =>
+        {
+            Assert.Equal(scores, e.RatingAspects);
+            Assert.Equal(8.5, e.PersonalRating);
+        });
+        await vm.NavigateAsync(WorkspacePage.Details, "entry-0", Stay);
+        vm.Draft!.AspectScores.Clear();
+        Assert.True((await vm.SaveAsync()).IsCommitted);
+        var cleared = codec.Decode(File.ReadAllBytes(profile.Main)).Single(e => e.Id == "entry-0");
+        Assert.Null(cleared.RatingAspects);
+        Assert.Null(cleared.PersonalRating);
+    }
+
+    [Fact]
+    public void BlankBatchRatingRemainsUnspecifiedAfterEditingOrPastingWhitespace()
+    {
+        var draft = new AspectRatingDraft();
+        draft.SetScore(3, "7");
+        draft.SetScore(3, "  ");
+        Assert.False(draft.HasInput);
+        Assert.False(draft.Change.IsSpecified);
+        var legacy = new AspectRatingDraft(0);
+        legacy.SetScore(0, " ");
+        Assert.False(legacy.Change.IsSpecified);
+        legacy.Clear();
+        Assert.True(PersonalValues.ParseAspectChange(legacy.Change).IsSpecified);
+        Assert.Null(PersonalValues.ParseAspectChange(legacy.Change).Value);
+    }
+
+    [Fact]
+    public async Task RatingQueryUsesExactEighthsAndKeepsZeroDistinctFromUnrated()
+    {
+        var codec = new NativeLibraryCodec();
+        var low = new RatingAspects(9, 8, 8, 8, 8, 8, 8, 8);
+        var high = low with { Art = 10 };
+        var entry = RecognitionBoundaryTests.Entry();
+        var disk = new SessionMemoryDisk { Main = codec.Encode([
+            entry with { Id = "none" }, entry with { Id = "zero", PersonalRating = 0 },
+            entry with { Id = "low", PersonalRating = low.Average, RatingAspects = low },
+            entry with { Id = "high", PersonalRating = high.Average, RatingAspects = high }], Clock) };
+        await using var client = new OfflineLibraryClient(new Factory(() =>
+            TransactionalLibrary.Open(codec, new SessionMemoryPersistence(disk))), TextRules);
+        await client.LoadAsync(default);
+        var all = await client.QueryAsync(new(Sort: "rating"), default);
+        Assert.Equal(["high", "low", "zero", "none"], all.Items.Select(item => item.Id));
+        var filtered = await client.QueryAsync(new(MinRating: "8.2", Sort: "rating"), default);
+        Assert.Equal(8.25, Assert.Single(filtered.Items).Rating);
+        Assert.Equal(0, disk.Writes);
     }
 
     [Fact]

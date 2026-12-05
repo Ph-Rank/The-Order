@@ -29,6 +29,7 @@ public sealed partial class MainWindow
     private Task p1Operation = Task.CompletedTask, sourceOperation = Task.CompletedTask;
     private bool p1Stopping;
     private string? sourceError, recentSignature;
+    private LibrarySnapshot? recentSnapshot;
     private bool? recentShellReady;
     private string? recentShellFailure;
     private DateTimeOffset lastFullSourceScan;
@@ -124,7 +125,12 @@ public sealed partial class MainWindow
     private void UpdateRecentGames()
     {
         if (Program.Profile is not { } profile || extras.Snapshot is not { } snapshot) return;
+        // Isolated workloads can keep their synthetic entries out of the Windows user's Jump List.
+        if (performanceFixture || (profile.Manifest.ProfileKind == NativeProfileKind.Test
+            && Environment.GetEnvironmentVariable("THE_ORDER_NATIVE_SKIP_TEST_JUMP_LIST") == "1")) return;
+        if (ReferenceEquals(snapshot, recentSnapshot)) return;
         var rows = RecentGameActivation.Recent(snapshot.Entries); var signature = string.Join('|', rows.Select(e => e.Id + ":" + e.LastPlayedAt + ":" + e.Name));
+        recentSnapshot = snapshot;
         if (signature == recentSignature) return;
         try { WindowsRecentGames.Update(profile, rows); recentSignature = signature; recentShellReady = true; recentShellFailure = null; }
         catch (Exception e) { recentSignature = signature; recentShellReady = false; recentShellFailure = e.GetType().Name; } // Shell policy failure cannot block the bookshelf.

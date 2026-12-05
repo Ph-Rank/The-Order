@@ -24,18 +24,17 @@ public sealed partial class BangumiRelationsProvider
             .Select(item => item.Id).Where(id => id != sourceSubjectId).Distinct(StringComparer.Ordinal)
             .Take(MaximumSemanticSubjects).ToArray();
         if (ids.Length == 0) return [];
-        var lease = authorization.Capture();
+        var lease = requests.Authorization.Capture();
         var key = lease.Scope + ":" + sourceSubjectId + ":" + string.Join(',', ids.Order(StringComparer.Ordinal));
         lock (semanticGate) if (semanticCache.TryGetValue(key, out var hit) && hit.Until > Now) return hit.Items;
         var duration = operationTimeout ?? TimeSpan.FromSeconds(25);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lease.Changed);
-        timeout.CancelAfter(duration); var budget = new Budget(Now + duration, timeout.Token, lease); bool entered = false, complete = true;
+        timeout.CancelAfter(duration); var budget = new BangumiSubjectRequests.Budget(Now + duration, timeout.Token, lease); bool entered = false, complete = true;
         var result = ImmutableArray.CreateBuilder<RelatedSemanticEvidence>();
         try
         {
             await queue.WaitAsync(budget.Token).ConfigureAwait(false); entered = true;
-            if (client.DefaultRequestHeaders.Authorization is not null || client.DefaultRequestHeaders.Contains("Cookie"))
-                throw Invalid("匿名资料网络配置无效，未发送请求。");
+            requests.CheckDefaultHeaders();
             foreach (var id in ids)
             {
                 try

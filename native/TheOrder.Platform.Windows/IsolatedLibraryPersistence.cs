@@ -36,9 +36,41 @@ public sealed class IsolatedLibraryPersistence : ILibraryPersistence
         }
         catch { Dispose(); throw; }
     }
-    internal static List<IDisposable> PinDirectoryChain(string root)
+    internal sealed class DirectoryPins : List<IDisposable>, IDisposable
     {
-        var handles = new List<IDisposable>();
+        public void Dispose()
+        {
+            foreach (var handle in this) handle.Dispose();
+        }
+    }
+
+    // The caller already holds the profile's parent directory. Open the child itself,
+    // so its name and reparse state cannot change while profile files are accessed.
+    internal static SafeFileHandle? PinProfileChild(string path, bool create)
+    {
+        if (create) Directory.CreateDirectory(path);
+        const int backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
+        var handle = CreateFile(path, 0, (int)FileShare.Read, IntPtr.Zero, 3, backupSemantics | openReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            if (!create && error is 2 or 3) return null;
+            throw new IOException("无法访问资料子目录。", new Win32Exception(error));
+        }
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
+                throw new IOException("资料子目录无效，已有文件已保留。");
+            return handle;
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal static DirectoryPins PinDirectoryChain(string root)
+    {
+        var handles = new DirectoryPins();
         try
         {
             for (DirectoryInfo? directory = new(root); directory is not null; directory = directory.Parent)
@@ -49,7 +81,7 @@ public sealed class IsolatedLibraryPersistence : ILibraryPersistence
             }
             return handles;
         }
-        catch { foreach (var handle in handles) handle.Dispose(); throw; }
+        catch { handles.Dispose(); throw; }
     }
     public byte[]? ReadMain() => Read("library.json");
     public byte[]? ReadBackup() => Read("library.json.bak");

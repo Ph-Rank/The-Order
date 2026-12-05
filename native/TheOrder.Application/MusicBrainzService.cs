@@ -2,18 +2,13 @@ namespace TheOrder.Application;
 
 // Public metadata remains disposable. User edition decisions use a stable typed
 // Bangumi source in a separate Native Profile component.
-public sealed partial class MusicBrainzService(IMusicBrainzProvider provider, IMusicBrainzCache? disk = null,
-    Func<DateTimeOffset>? clock = null, IMediaIdentityDecisions? identityDecisions = null, IAppleCatalogProvider? apple = null) : IMusicBrainzReader, IMediaUserLinkReader, IMusicListeningReader
+public sealed partial class MusicBrainzService(IMusicBrainzProvider provider, IMediaMetadataCache<MusicBrainzCacheValue>? disk = null,
+    Func<DateTimeOffset>? clock = null, IMediaIdentityDecisions? identityDecisions = null, IAppleCatalogProvider? apple = null) : MediaUserLinkService(identityDecisions, disk as IMediaIdentityDecisionOwner, clock,
+        "已保存的发行版关联身份不可验证，未自动匹配。"), IMusicBrainzReader, IMusicListeningReader
 {
-    private readonly IMediaIdentityDecisions decisions = identityDecisions ?? (disk as IMediaIdentityDecisionOwner)?.IdentityDecisions ?? new SessionMediaIdentityDecisions();
     public static readonly TimeSpan SearchFreshFor = TimeSpan.FromHours(1), AlbumFreshFor = TimeSpan.FromDays(1), MaximumStaleAge = TimeSpan.FromDays(7);
     public const string EditionCachePrefix = "group-v2:"; // Browse includes media; legacy group pages omitted formats.
-    private readonly SemaphoreSlim commits = new(1);
-    private readonly MediaMetadataMemory<MusicBrainzCacheValue> memory = new(static value => value.Key, Snapshot);
-    private object Gate => memory.Gate;
-    private readonly Dictionary<string, long> latest = [];
-    private long sequence;
-    private DateTimeOffset Now => (clock ?? (() => DateTimeOffset.UtcNow))();
+    private readonly MediaMetadataMemory<MusicBrainzCacheValue> memory = new(disk, static value => value.Key, Snapshot);
     public async Task<MusicBrainzMatchResult> MatchAsync(MusicAlbumSource source, bool refresh, CancellationToken cancellation)
     {
         if (!source.IsValid) throw new InvalidDataException("音乐匹配依据无效。");
@@ -59,38 +54,20 @@ public sealed partial class MusicBrainzService(IMusicBrainzProvider provider, IM
     {
         if (!source.IsValid || !MusicBrainzValidation.Album(album) || MusicBrainzMatching.Assess(source, album.Release).HasIdentityConflict)
             throw new InvalidDataException("音乐发行版或专辑组的明确编号存在冲突，未保存此关联。");
-        var context = MediaIdentityContext.From(source); var current = await ReadDecisions(context, cancellation).ConfigureAwait(false);
-        await decisions.ApplyAsync(new(MediaIdentityDecisionRules.Target(album.Release.Id), MediaIdentityDecisionKind.Confirmed, context,
-            "Release", album.Release.ReleaseGroupId, Now, MediaIdentityDecisionOrigin.User, "用户核对发行版 · Bangumi → MusicBrainz"), current.Revision, cancellation).ConfigureAwait(false);
+        await SetDecisionAsync(MediaIdentityContext.From(source), MediaIdentityDecisionRules.Target(album.Release.Id), MediaIdentityDecisionKind.Confirmed,
+            "Release", album.Release.ReleaseGroupId, "用户核对发行版 · Bangumi → MusicBrainz", cancellation).ConfigureAwait(false);
     }
     public async Task RejectAsync(MusicAlbumSource source, MusicBrainzReleaseCandidate release, CancellationToken cancellation)
     {
         if (!source.IsValid || !MusicBrainzValidation.Candidate(release)) throw new InvalidDataException("排除发行版的身份无效。");
-        var context = MediaIdentityContext.From(source); var current = await ReadDecisions(context, cancellation).ConfigureAwait(false);
-        await decisions.ApplyAsync(new(MediaIdentityDecisionRules.Target(release.Id), MediaIdentityDecisionKind.Rejected, context,
-            "Release", release.ReleaseGroupId, Now, MediaIdentityDecisionOrigin.User, "用户排除此发行版 · 不再自动关联"), current.Revision, cancellation).ConfigureAwait(false);
-    }
-    public Task<MediaUserLinks> ReadUserLinksAsync(MediaIdentityContext source, CancellationToken cancellation) => decisions.ReadLinksAsync(source, cancellation);
-    public Task<MediaUserLinks> ChangeUserLinkAsync(MediaIdentityContext source, MediaUserLink? link, MediaIdentityReference target,
-        long expectedRevision, CancellationToken cancellation) => decisions.ChangeLinkAsync(source, link, target, expectedRevision, cancellation);
-    public async Task RestoreAutomaticAsync(MediaIdentityContext source, CancellationToken cancellation)
-    {
-        var current = await ReadDecisions(source, cancellation).ConfigureAwait(false);
-        await decisions.ResetAsync(source, current.Revision, cancellation).ConfigureAwait(false);
-    }
-    private async Task<MediaIdentityDecisionDocument> ReadDecisions(MediaIdentityContext context, CancellationToken cancellation)
-    {
-        var current = await decisions.ReadAsync(context, cancellation).ConfigureAwait(false);
-        if (!MediaIdentityDecisionRules.Valid(current) || current.Anchor != context.Anchor) throw new IOException("已保存的发行版关联身份不可验证，未自动匹配。");
-        return current;
+        await SetDecisionAsync(MediaIdentityContext.From(source), MediaIdentityDecisionRules.Target(release.Id), MediaIdentityDecisionKind.Rejected,
+            "Release", release.ReleaseGroupId, "用户排除此发行版 · 不再自动关联", cancellation).ConfigureAwait(false);
     }
     public async Task RevokeAsync(MusicAlbumSource source, string expectedReleaseId, CancellationToken cancellation)
     {
         if (!source.IsValid || !MusicBrainzReference.ValidId(expectedReleaseId)) throw new InvalidDataException("待解除的发行版身份无效。");
-        var context = MediaIdentityContext.From(source); var current = await ReadDecisions(context, cancellation).ConfigureAwait(false);
-        if (current.Confirmed is not { } selected || selected.Target.Id != expectedReleaseId) throw new IOException("已保存的发行版已改变，请重新读取后再解除。");
-        await decisions.ApplyAsync(selected with { Kind = MediaIdentityDecisionKind.Rejected, Context = context, DecidedAtUtc = Now,
-            Origin = MediaIdentityDecisionOrigin.User, Evidence = "用户解除发行版关联 · 不再自动接受" }, current.Revision, cancellation).ConfigureAwait(false);
+        await RevokeDecisionAsync(MediaIdentityContext.From(source), expectedReleaseId,
+            "已保存的发行版已改变，请重新读取后再解除。", "用户解除发行版关联 · 不再自动接受", cancellation).ConfigureAwait(false);
     }
     private async Task<(MusicBrainzCacheValue Value, bool Cached, bool Stale, string? Warning)> LoadAsync(string key, bool refresh,
         TimeSpan fresh, Func<CancellationToken, Task<MusicBrainzCacheValue>> fetch, CancellationToken cancellation)
@@ -98,31 +75,14 @@ public sealed partial class MusicBrainzService(IMusicBrainzProvider provider, IM
         cancellation.ThrowIfCancellationRequested();
         var prior = await ReadAsync(key, cancellation).ConfigureAwait(false);
         if (!refresh && prior is not null && Now - prior.CachedAtUtc < fresh) return (prior, true, false, null);
-        long version; lock (Gate) latest[key] = version = ++sequence;
+        var version = memory.Begin(key);
         try
         {
             var value = await fetch(cancellation).ConfigureAwait(false); cancellation.ThrowIfCancellationRequested();
             if (value.Key != key || !MusicBrainzValidation.Cache(value) || value.CachedAtUtc > Now.AddMinutes(5))
                 throw new MusicBrainzException(MusicBrainzFailure.InvalidResponse, "MusicBrainz 资料身份或格式不一致。");
             value = Snapshot(value);
-            await commits.WaitAsync(cancellation).ConfigureAwait(false);
-            try
-            {
-                bool owns; lock (Gate) owns = latest.GetValueOrDefault(key) == version;
-                if (owns)
-                {
-                    var persisted = false;
-                    if (disk is not null)
-                        try { await disk.WriteAsync(Snapshot(value), cancellation).ConfigureAwait(false); persisted = true; }
-                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                    if (!persisted) cancellation.ThrowIfCancellationRequested();
-                    lock (Gate)
-                    {
-                        if (persisted || latest.GetValueOrDefault(key) == version) memory.Commit(value);
-                    }
-                }
-            }
-            finally { commits.Release(); }
+            await memory.SaveIfCurrentAsync(version, value, cancellation).ConfigureAwait(false);
             return (Snapshot(value), false, false, null);
         }
         catch (MusicBrainzException e) when (prior is not null && e.Failure is MusicBrainzFailure.Offline or MusicBrainzFailure.Timeout
@@ -134,28 +94,14 @@ public sealed partial class MusicBrainzService(IMusicBrainzProvider provider, IM
         catch (MusicBrainzException)
         {
             // A removed/invalid release must not reappear from disk on the next visit or process restart.
-            await commits.WaitAsync(cancellation).ConfigureAwait(false);
-            try
-            {
-                bool owns; lock (Gate) owns = latest.GetValueOrDefault(key) == version;
-                if (owns)
-                {
-                    var rejected = new MusicBrainzCacheValue(key, Now, Rejected: true);
-                    if (disk is not null)
-                        try { await disk.WriteAsync(rejected, cancellation).ConfigureAwait(false); }
-                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                    lock (Gate) memory.Commit(rejected);
-                }
-            }
-            finally { commits.Release(); }
+            await memory.SaveIfCurrentAsync(version, new(key, Now, Rejected: true), cancellation, retainRejection: true).ConfigureAwait(false);
             throw;
         }
-        finally { lock (Gate) { if (latest.GetValueOrDefault(key) == version) latest.Remove(key); } }
+        finally { memory.End(key, version); }
     }
     private Task<MusicBrainzCacheValue?> ReadAsync(string key, CancellationToken cancellation) =>
         memory.ReadAsync(key, value => value is not null && value.Key == key && MusicBrainzValidation.Cache(value) && !value.Rejected
-            && value.CachedAtUtc <= Now.AddMinutes(5) && (value.Binding is not null || Now - value.CachedAtUtc <= MaximumStaleAge),
-            disk is null ? null : disk.ReadAsync, cancellation);
+            && value.CachedAtUtc <= Now.AddMinutes(5) && (value.Binding is not null || Now - value.CachedAtUtc <= MaximumStaleAge), cancellation);
     // Arrays remain serialization-compatible, but neither a provider, disk
     // adapter nor a UI consumer may retain the cache's mutable ownership.
     private static MusicBrainzCacheValue Snapshot(MusicBrainzCacheValue value)

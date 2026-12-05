@@ -32,7 +32,12 @@ public sealed record SyncWorkCheckpoint(string EntryId, string WorkId, long Loca
 public sealed record ImportedPersonalFacts(string WorkId, long? Minutes = null, int? Rating = null, string? State = null, string? Completion = null, string? FetchedAt = null);
 public sealed record SyncFolderMapping(string FolderId, string LocalCollectionId, string Name, string[] Members, string[] CloudBaseline,
     string? Cursor = null, string? UpdatedAt = null, bool Authorized = false);
-public sealed record PendingPersonalWrite(string Id, PersonalSyncKind Kind, string? FolderId, PersonalWrite[] Items, string CreatedAt, PersonalWrite[]? Before = null);
+public sealed record PendingWriteOrigin(string? EntryId, long LocalSeconds);
+public sealed record PendingPersonalWrite(string Id, PersonalSyncKind Kind, string? FolderId, PersonalWrite[] Items, string CreatedAt, PersonalWrite[]? Before = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PendingWriteOrigin[]? Origins { get; init; }
+}
 public sealed record PendingFolderCreation(string Id, string Name, string[] LocalMembers, string CreatedAt);
 public sealed record PendingCatalogRedirect(string EntryId, string OldId, string NewId);
 public sealed record AccountSyncState(string AccountId, string ClientId, PersonalSyncSettings Settings,

@@ -226,11 +226,15 @@ public sealed class NextMoeSettingsViewModel(NextMoeAuthentication auth, Persona
         Changed(nameof(CanCancel));
         Changed(nameof(Error));
     }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] StateProperties = NotificationGroup(
+        nameof(Status), nameof(AccessMode), nameof(AccountName), nameof(IsAccount), nameof(Message),
+        nameof(LastSync), nameof(TimeDirection), nameof(StateDirection), nameof(FolderDirection),
+        nameof(ReadRatings), nameof(Automatic), nameof(HasPreview), nameof(PreviewSummary), nameof(HasPending),
+        nameof(CanRecover), nameof(HasSavedAccount), nameof(LoginAction));
+
     private void Notify()
     {
-        foreach (var name in new[] { nameof(Status), nameof(AccessMode), nameof(AccountName), nameof(IsAccount), nameof(Message),
-            nameof(LastSync), nameof(TimeDirection), nameof(StateDirection), nameof(FolderDirection), nameof(ReadRatings), nameof(Automatic),
-            nameof(HasPreview), nameof(PreviewSummary), nameof(HasPending), nameof(CanRecover), nameof(HasSavedAccount), nameof(LoginAction) }) Changed(name);
+        NotifyGroup(StateProperties);
         NotifyOperation();
     }
     public void Dispose() { if (disposed) return; disposed = true; lifetime.Cancel(); operation?.Cancel(); lifetime.Dispose(); }

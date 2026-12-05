@@ -216,6 +216,31 @@ public sealed class BangumiAuthorizationTests
         await f.Auth.ClearAsync(CancellationToken.None);
         Assert.True((await service.LoadAsync(identity, false, CancellationToken.None)).FromCache); Assert.Equal(3, provider.Calls);
     }
+    [Fact] public async Task DrainWaitsForAuthorizationStartedByAnIdleNotification()
+    {
+        var f = Fixture(TokenA);
+        using var model = new BangumiSettingsViewModel(f.Auth);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Accounts.Action = async (_, _) => { await release.Task; return new("1", "test", "Test"); };
+        Task? saving = null;
+        bool began = false;
+        model.PropertyChanged += (_, change) =>
+        {
+            if (began || change.PropertyName != nameof(model.Busy) || model.Busy) return;
+            began = true;
+            saving = model.SaveAsync(TokenB);
+        };
+
+        await model.InitializeAsync();
+        Assert.NotNull(saving);
+        var draining = model.DrainAsync();
+        try { Assert.False(draining.IsCompleted); }
+        finally { release.SetResult(); }
+        await Task.WhenAll(saving, draining);
+        Assert.False(model.Busy);
+        Assert.Equal(TokenA, f.Store.Value);
+    }
+
     [Fact] public async Task SettingsValidationFailurePreservesAuthorizationAndCancelStopsValidation()
     {
         var f = Fixture(TokenA); using var model = new BangumiSettingsViewModel(f.Auth); await model.InitializeAsync();

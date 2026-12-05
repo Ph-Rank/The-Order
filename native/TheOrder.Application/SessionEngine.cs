@@ -523,14 +523,20 @@ public sealed class SessionEngine : IAsyncDisposable
                     && token.Version == 1 && token.ProfileIdentity == tokens.ProfileIdentity
                     && token is { Process: { Pid: > 0, CreationFileTime: > 0, ImageIdentity: not null }, Folder: not null, Executable: not null, WorkingDirectory: not null })
                 {
-                    reason = boot is null || token.BootId != boot ? SessionReason.BootChanged : SessionReason.RecoveryInvalid;
+                    reason = boot is null ? SessionReason.RecoveryUnavailable
+                        : token.BootId != boot ? SessionReason.BootChanged : SessionReason.RecoveryInvalid;
                     origin = new(Guid.Parse(session.Id), 0, entry.Identity, install, entry.Preferred, token.Folder, token.Executable, token.WorkingDirectory, install.WorkingDirectory is not null);
                     if (boot == token.BootId && ValidateInstallation(origin))
                     {
                         process = platform.Attach(token.Process);
                         var observed = process?.Query();
-                        valid = observed?.Identity == token.Process && IsRunning(observed) && tokens.BootId == boot;
-                        if (!valid) reason = SessionReason.ProcessGone;
+                        var confirmedBoot = tokens.BootId;
+                        if (confirmedBoot is null) reason = SessionReason.RecoveryUnavailable;
+                        else if (confirmedBoot != boot) reason = SessionReason.BootChanged;
+                        else if (observed?.Identity == token.Process && IsRunning(observed)) valid = true;
+                        else reason = (observed?.Identity == token.Process && observed.State == ProcessTrackingState.Exited)
+                            || platform.RevalidateExternal(token.Process) == ProcessPresence.Inactive
+                            ? SessionReason.ProcessGone : SessionReason.RecoveryUnavailable;
                     }
                 }
                 }

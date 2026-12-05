@@ -45,7 +45,10 @@ public static class StatusNames
     public static string Display(string value) => TheOrder.Domain.GameProgress.Valid(value) ? UiText.Get(TheOrder.Domain.GameProgress.Label(value)) : UiText.Get("全部状态");
 }
 public sealed record LibraryQueryResult(ImmutableArray<GameSummary> Items, int Total, ImmutableArray<string> Categories, ImmutableArray<string> Tags);
-public sealed record PersonalInput(string Name, string Status, string Rating, bool Favorite, string Notes, string Categories, string Tags);
+public sealed record PersonalInput(string Name, string Status, string Rating, bool Favorite, string Notes, string Categories, string Tags)
+{
+    public Change<ImmutableArray<string>> AspectScores { get; init; }
+}
 public sealed record SavedFilter(string Id, string Name, LibraryQuery Query);
 public sealed record ClientPreferences(NativeTheme Theme = NativeTheme.System, string Layout = "grid", string Sort = "added", ImmutableArray<SavedFilter> SavedFilters = default)
 {

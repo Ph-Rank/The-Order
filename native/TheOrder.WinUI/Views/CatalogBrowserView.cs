@@ -349,19 +349,19 @@ public sealed partial class CatalogBrowserView : Grid, IImageHost
         var id = value[prefix.Length..];
         return id.Length is > 0 and <= 20 && id.All(c => c is >= '0' and <= '9') ? prefix + id : null;
     }
-    private async Task OpenSourceAsync(string url)
+    public Task OpenLinkAsync(string url) => OpenSourceAsync(url, allowCatalogNavigation: true);
+
+    private async Task OpenSourceAsync(string url, bool allowCatalogNavigation = false)
     {
         if (!MarkdownContent.AllowedLink(url)) return;
+        if (allowCatalogNavigation && KunGalNavigation.TryEntity(url, out var entity))
+        {
+            await OpenAsync(entity);
+            return;
+        }
         var version = generation;
         try { if (!await Windows.System.Launcher.LaunchUriAsync(new Uri(url)) && version == generation) message.Text = UiText.Get("链接未能打开。"); }
         catch { if (version == generation) message.Text = UiText.Get("链接未能打开。"); }
-    }
-    public async Task OpenLinkAsync(string url)
-    {
-        if (!MarkdownContent.AllowedLink(url)) return;
-        if (KunGalNavigation.TryEntity(url, out var entity)) { await OpenAsync(entity); return; }
-        var version = generation;
-        try { if (!await Windows.System.Launcher.LaunchUriAsync(new Uri(url)) && generation == version) message.Text = UiText.Get("链接未能打开。"); } catch { if (generation == version) message.Text = UiText.Get("链接未能打开。"); }
     }
     private async Task LoadMoreAsync()
     {

@@ -3,6 +3,7 @@ import argparse
 import json
 import statistics
 from pathlib import Path
+from memory_trend import memory_trend
 
 
 def load(path):
@@ -11,6 +12,22 @@ def load(path):
 
 def median(values):
     return statistics.median(values)
+
+
+def ui_samples(directory, run):
+    if run.get("sampleFile") is not None:
+        if run["sampleFile"] != "ui-samples.jsonl":
+            raise ValueError("Unexpected UI sample file")
+        samples = [json.loads(line) for line in (directory / run["sampleFile"]).read_text(encoding="utf-8-sig").splitlines() if line]
+        if len(samples) != run["rounds"] or [s["round"] for s in samples] != list(range(run["rounds"])):
+            raise ValueError("Incomplete or reordered UI sample journal")
+        return samples
+    return run["samples"]
+
+
+def gap_summary(run):
+    gaps = sorted(run["uiTickGapsMs"])
+    return dict(median=median(gaps), p95=gaps[max(0, int(len(gaps) * .95) - 1)], maximum=max(gaps)) if gaps else dict(median=None, p95=None, maximum=None)
 
 
 def main():
@@ -91,7 +108,7 @@ def main():
             item["warm"][name] = dict(median=median(values), p95=max(values), min=min(values), max=max(values), samples=len(values))
             latency(f"ui-{n}/{name}", max(values), 5000)
         workload = load(Path(runs[-1]["directory"]) / "ui-result.json")
-        samples = workload["samples"]
+        samples = ui_samples(Path(runs[-1]["directory"]), workload)
         check(f"ui-{n}/completed", int(workload["status"] != "UI_WORKLOAD_COMPLETED"), 0)
         check(f"ui-{n}/realized", max(s["viewport"]["realizedContainerCount"] for s in samples), 256)
         check(f"ui-{n}/imageSurfaces", max(s["imageSurfaces"] for s in samples), 256)
@@ -103,7 +120,8 @@ def main():
         first, last = samples[window:window*2], samples[-window:]
         check(f"ui-{n}/mature-handle-growth", median([s["handles"] for s in last]) - median([s["handles"] for s in first]), 64)
         check(f"ui-{n}/mature-private-growth", median([s["privateBytes"] for s in last]) - median([s["privateBytes"] for s in first]), 256 * 1024**2)
-        item["workload"] = dict(rounds=workload["rounds"], peakWorkingSet=max(s["workingSet"] for s in samples), peakPrivate=max(s["privateBytes"] for s in samples), realizedMaximum=max(s["viewport"]["realizedContainerCount"] for s in samples), surfacesMaximum=max(s["imageSurfaces"] for s in samples), firstMatureHandles=median([s["handles"] for s in first]), lastMatureHandles=median([s["handles"] for s in last]), uiTickGapMedian=median(workload["uiTickGapsMs"]), uiTickGapMaximum=max(workload["uiTickGapsMs"]))
+        gaps = gap_summary(workload)
+        item["workload"] = dict(rounds=workload["rounds"], peakWorkingSet=max(s["workingSet"] for s in samples), peakPrivate=max(s["privateBytes"] for s in samples), realizedMaximum=max(s["viewport"]["realizedContainerCount"] for s in samples), surfacesMaximum=max(s["imageSurfaces"] for s in samples), firstMatureHandles=median([s["handles"] for s in first]), lastMatureHandles=median([s["handles"] for s in last]), uiTickGapMedian=gaps["median"], uiTickGapMaximum=gaps["maximum"])
         ui_summary.append(item)
 
     soak = load(args.soak / "soak-result.json")
@@ -128,7 +146,7 @@ def main():
         delta = median([s["resources"][field] for s in last]) - median([s["resources"][field] for s in first])
         check("soak/mature-growth/" + field, delta, allowance)
     check("soak/last-pending-threadpool", last[-1]["resources"]["pendingThreadPool"], 0)
-    if any(r["workload"]["uiTickGapMaximum"] > 1000 for r in ui_summary):
+    if any((r["workload"]["uiTickGapMaximum"] or 0) > 1000 for r in ui_summary):
         observations.append("Actual diagnostics UI timer saw a gap over 1 second; retain raw samples and correlate GC/loading.")
 
     sustained_ui = None
@@ -136,12 +154,20 @@ def main():
         run = load(args.ui_soak / "ui-result.json")
         check("ui-soak/duration-minimum", 7200, run["durationSeconds"])
         check("ui-soak/completed", int(run["status"] != "UI_WORKLOAD_COMPLETED"), 0)
-        ui_samples = run["samples"]
-        mature_ui = [s for s in ui_samples if s["elapsedMs"] >= 900000]
+        check("ui-soak/no-forced-gc", int(run.get("fullGcDiagnostic", False)), 0)
+        sustained_samples = ui_samples(args.ui_soak, run)
+        mature_ui = [s for s in sustained_samples if s["elapsedMs"] >= 900000]
         first, last = mature_ui[:len(mature_ui)//4], mature_ui[-len(mature_ui)//4:]
         for field, allowance in [("handles", 64), ("privateBytes", 256*1024**2)]:
             check("ui-soak/mature-growth/" + field, median([s[field] for s in last]) - median([s[field] for s in first]), allowance)
-        for s in ui_samples:
+        trends = {}
+        for field in ["privateBytes", "managedHeap", "gcCommitted"]:
+            if field not in sustained_samples[0]:
+                continue
+            trend = memory_trend(sustained_samples, field=field)
+            trends[field] = trend
+            check("ui-soak/mature-trend/" + field, int(trend["sustainedGrowth"] is not False), 0)
+        for s in sustained_samples:
             for field, limit in [("CachedBytes",64*1024**2),("CachedItems",512),("MaximumActiveDecodes",2),("PendingOperations",256),("PendingWaiters",256),("Errors",0)]:
                 check(f"ui-soak/{s['round']}/{field}", s["images"][field], limit)
             check(f"ui-soak/{s['round']}/surfaces", s["imageSurfaces"], 256)
@@ -149,9 +175,9 @@ def main():
             check(f"ui-soak/{s['round']}/staleCoverSources", s["staleCoverSources"], 0)
         for field in ["Outstanding", "ActiveDecodes", "PendingOperations", "PendingWaiters", "Errors"]:
             check(f"ui-soak/final-{field}", run["images"][field], 0)
-        gaps = sorted(run["uiTickGapsMs"])
-        sustained_ui = dict(durationSeconds=run["durationSeconds"], rounds=run["rounds"], peakWorkingSet=max(s["workingSet"] for s in ui_samples), peakPrivate=max(s["privateBytes"] for s in ui_samples), maturePrivateMedian=median(s["privateBytes"] for s in mature_ui), firstMatureHandles=median(s["handles"] for s in first), lastMatureHandles=median(s["handles"] for s in last), peakSurfaces=max(s["imageSurfaces"] for s in ui_samples), uiTickGapMedian=median(gaps), uiTickGapP95=gaps[max(0,int(len(gaps)*.95)-1)], uiTickGapMaximum=max(gaps))
-        if max(gaps) > 1000:
+        gaps = gap_summary(run)
+        sustained_ui = dict(durationSeconds=run["durationSeconds"], rounds=run["rounds"], peakWorkingSet=max(s["workingSet"] for s in sustained_samples), peakPrivate=max(s["privateBytes"] for s in sustained_samples), maturePrivateMedian=median(s["privateBytes"] for s in mature_ui), firstMatureHandles=median(s["handles"] for s in first), lastMatureHandles=median(s["handles"] for s in last), peakSurfaces=max(s["imageSurfaces"] for s in sustained_samples), uiTickGapMedian=gaps["median"], uiTickGapP95=gaps["p95"], uiTickGapMaximum=gaps["maximum"], memoryTrends=trends)
+        if (gaps["maximum"] or 0) > 1000:
             observations.append("Sustained XAML diagnostics timer saw a gap over 1 second; retain raw timing and correlate workload/GC.")
     os_ui = None
     if args.ui_resources:
@@ -162,7 +188,10 @@ def main():
         first, last = os_samples[:len(os_samples)//4], os_samples[-len(os_samples)//4:]
         for field, allowance in [("user",4),("gdi",4)]:
             check("ui-os/mature-growth/" + field, median(s[field] for s in last) - median(s[field] for s in first), allowance)
+        os_trend = memory_trend(os_samples, time_key="seconds", time_scale=1)
+        check("ui-os/mature-private-trend", int(os_trend["sustainedGrowth"] is not False), 0)
         os_ui = {field:dict(min=min(s[field] for s in os_samples),median=median(s[field] for s in os_samples),max=max(s[field] for s in os_samples)) for field in ["handles","threads","user","gdi","privateBytes","workingSet"]}
+        os_ui["memoryTrend"] = os_trend
     report = dict(status="PASS" if all(c["passed"] for c in checks) else "FAILED", checks=checks, failures=[c for c in checks if not c["passed"]], ui=ui_summary, media=media_summary, soak=dict(durationSeconds=soak["durationSeconds"], rounds=soak["rounds"], operations=soak["operations"], batches=batches), sustainedUi=sustained_ui, uiOsResources=os_ui, observations=observations)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "performance-summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -37,6 +37,7 @@ public sealed class CoverPresenter : Grid
         if (HasImage || SourceKey is null || SourceStatus == "loading") return;
         requestedKey = null; requestedEdge = 0; Start();
     }
+    internal static Action<CoverPresenter, string, int, long, CancellationToken, bool?>? ObserveLoad { get; set; }
     internal Task PendingImage { get; private set; } = Task.CompletedTask;
     public static readonly DependencyProperty SourceKeyProperty = DependencyProperty.Register(nameof(SourceKey), typeof(string), typeof(CoverPresenter), new PropertyMetadata(null, OnSourceChanged));
     public string? SourceKey { get => (string?)GetValue(SourceKeyProperty); set => SetValue(SourceKeyProperty, value); }
@@ -185,6 +186,8 @@ public sealed class CoverPresenter : Grid
     }
     private async Task LoadAsync(IImagePipeline pipeline, string key, int edge, long version, CancellationToken cancellation)
     {
+        ObserveLoad?.Invoke(this, key, edge, version, cancellation, null);
+        var painted = false;
         try
         {
             var result = await pipeline.LoadAsync(key, edge, cancellation);
@@ -192,6 +195,7 @@ public sealed class CoverPresenter : Grid
             if (!loaded || !request.IsCurrent(key, version) || cancellation.IsCancellationRequested || SourceKey != key || result.Pixels is not { } pixels) return;
             var reveal = displayedPixels is null && result.Status != "memory";
             ShowPixels(pipeline, pixels, edge);
+            painted = true;
             if (reveal && InteractionMotion.Enabled)
             {
                 imageRevealScheduled = true;
@@ -201,6 +205,7 @@ public sealed class CoverPresenter : Grid
         catch (Exception e) { if (request.IsCurrent(key, version)) { SourceStatus=e.GetType().Name; if (displayedPixels is null) placeholder.Visibility = Visibility.Visible; } }
         finally
         {
+            ObserveLoad?.Invoke(this, key, edge, version, cancellation, painted);
             if (request.IsCurrent(key, version))
             {
                 SetSourceToolTip(HasImage ? null : "封面暂时未能加载，可重试；其他资料保留。");

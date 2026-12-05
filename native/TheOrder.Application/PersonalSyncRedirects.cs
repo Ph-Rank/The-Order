@@ -113,7 +113,7 @@ public sealed partial class PersonalSyncCoordinator
             return (state, "有同步任务待恢复检查，请核对结果后重试。");
 
         auth.AuthContext.Accept(fence, () => true);
-        if (candidate.Origin.Entry.Metadata?.Id == candidate.OldId)
+        if (CollectionUpdate.NextMoeWorkId(candidate.Origin.Entry) == candidate.OldId)
         {
             state = state with { CatalogRedirect = new(candidate.Origin.Entry.Id, candidate.OldId, candidate.Canonical.Id) };
             await SaveFenced(state, fence, cancellation).ConfigureAwait(false);
@@ -143,11 +143,10 @@ public sealed partial class PersonalSyncCoordinator
         var entries = await library.SnapshotAsync(cancellation).ConfigureAwait(false);
         var entry = entries.FirstOrDefault(entry => entry.Id == redirect.EntryId);
         // Only a durable, matching library association authorizes moving the cloud-sync baselines.
-        if (entry?.Metadata?.Id == redirect.NewId
-            && !entries.Any(other => other.Id != entry.Id && (other.Metadata?.Id == redirect.OldId || other.Metadata?.Id == redirect.NewId)))
+        if (entry is not null && CollectionUpdate.NextMoeWorkId(entry) == redirect.NewId
+            && !entries.Any(other => other.Id != entry.Id && CollectionUpdate.NextMoeWorkId(other) is { } id && (id == redirect.OldId || id == redirect.NewId)))
         {
             state = MoveCatalogBaselines(state, redirect);
-            readCache = null;
         }
         state = state with { CatalogRedirect = null };
         await SaveFenced(state, fence, cancellation).ConfigureAwait(false);
@@ -196,9 +195,9 @@ public sealed partial class PersonalSyncCoordinator
         var candidates = new List<CatalogMergeCandidate>();
         foreach (var row in targets.Where(row => unavailable.Contains(row.WorkId)))
         {
-            var matches = entries.Where(entry => entry.Metadata?.Id == row.WorkId).Take(2).ToArray();
+            var matches = entries.Where(entry => CollectionUpdate.NextMoeWorkId(entry) == row.WorkId).Take(2).ToArray();
             var affected = matches.Length == 0 ? new LibraryEntry?[] { null } : matches;
-            if (canRepair && matches.Length == 1)
+            if (canRepair && matches.Length == 1 && matches[0].Metadata?.Id == row.WorkId)
             {
                 try
                 {

@@ -28,7 +28,6 @@ public sealed partial class PlaygroundView
         settings.Children.Add(generationSave); settings.Children.Add(generationUsage);
         generationUsage.Style = PlaygroundAppearance.Style("PGMetadataTextStyle");
         ToolTipService.SetToolTip(generationSave, "生成设置对所有会话生效。");
-        ToolTipService.SetToolTip(generationContext, "字符数不等于 token 数，包含工具说明及可读续接内容；超出时停止发送，不自动扩大。");
         ToolTipService.SetToolTip(generationTimeout, "停止前服务商可能已处理请求；生成期间不能更改这些设置。");
     }
     private void AddBudgetSlider(string title, string unit, Slider slider)

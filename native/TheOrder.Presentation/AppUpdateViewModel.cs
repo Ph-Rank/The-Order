@@ -125,6 +125,12 @@ public sealed class AppUpdateViewModel(IAppUpdateFeed feed, IAppUpdatePackages p
     private CancellationTokenSource Begin() { operation = new(); busy = true; generation++; return operation; }
     private void End(int epoch) { if (epoch != generation) return; generation++; operation = null; busy = applying = automatic = Downloading = false; if (!disposed) Notify(); }
     public void Cancel() { if (CanCancel) operation?.Cancel(); }
-    private void Notify() { foreach (var name in new[] { nameof(Message),nameof(Latest),nameof(VersionText),nameof(Notes),nameof(Highlights),nameof(HasUpdate),nameof(IsBusy),nameof(CanCheck),nameof(CanInstall),nameof(CanCancel),nameof(Progress),nameof(Downloading),nameof(Indeterminate),nameof(SelectedChannel),nameof(CanChangeChannel),nameof(ChannelNotice),nameof(InstallText) }) Changed(name); }
+    private static readonly System.ComponentModel.PropertyChangedEventArgs[] StateProperties = NotificationGroup(
+        nameof(Message), nameof(Latest), nameof(VersionText), nameof(Notes), nameof(Highlights),
+        nameof(HasUpdate), nameof(IsBusy), nameof(CanCheck), nameof(CanInstall), nameof(CanCancel),
+        nameof(Progress), nameof(Downloading), nameof(Indeterminate), nameof(SelectedChannel),
+        nameof(CanChangeChannel), nameof(ChannelNotice), nameof(InstallText));
+
+    private void Notify() => NotifyGroup(StateProperties);
     public void Dispose() { disposed = true; operation?.Cancel(); }
 }

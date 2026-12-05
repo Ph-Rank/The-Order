@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
+using TheOrder.Domain;
 
 namespace TheOrder.Application;
 
@@ -7,7 +9,9 @@ public sealed class LibraryBackupService(OfflineLibraryClient library, ILibraryB
 {
     public static readonly TimeSpan AutomaticInterval = TimeSpan.FromHours(1);
     public static string ContentDigest(ILibraryCodec codec, ReadOnlyMemory<byte> bytes)
-        => Convert.ToHexString(SHA256.HashData(codec.Encode(codec.Decode(bytes), "2000-01-01T00:00:00.000Z")));
+        => ContentDigest(codec, codec.Decode(bytes));
+    internal static string ContentDigest(ILibraryCodec codec, ImmutableArray<LibraryEntry> entries)
+        => Convert.ToHexString(SHA256.HashData(codec.Encode(entries, "2000-01-01T00:00:00.000Z")));
     public Task<LibraryBackupState> ReadStateAsync(CancellationToken cancellation) => store.ReadStateAsync(cancellation);
     public Task SaveSettingsAsync(bool automatic, CancellationToken cancellation) => store.SaveSettingsAsync(new(automatic), cancellation);
     public async Task<string?> ExportAsync(string path, CancellationToken cancellation)
@@ -37,7 +41,8 @@ public sealed class LibraryBackupService(OfflineLibraryClient library, ILibraryB
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
         if (!onExit && newest is not null && now - newest.CreatedAt < AutomaticInterval) return null;
         var bytes = await library.ExportBackupAsync(cancellation).ConfigureAwait(false);
-        if (newest?.Digest == ContentDigest(codec, bytes)) return null;
-        return await store.SaveSnapshotAsync(bytes, codec.Decode(bytes).Length, "自动", cancellation).ConfigureAwait(false);
+        var entries = codec.Decode(bytes);
+        if (newest is not null && newest.Digest == ContentDigest(codec, entries)) return null;
+        return await store.SaveSnapshotAsync(bytes, entries.Length, "自动", cancellation).ConfigureAwait(false);
     }
 }

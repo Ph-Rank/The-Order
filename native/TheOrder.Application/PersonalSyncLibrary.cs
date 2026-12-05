@@ -3,30 +3,29 @@ using TheOrder.Domain;
 
 namespace TheOrder.Application;
 
-public sealed class PersonalSyncLibrary(OfflineLibraryClient local) : IPersonalSyncLibrary
+public sealed partial class OfflineLibraryClient : IPersonalSyncLibrary
 {
-    public Task<ImmutableArray<LibraryEntry>> SnapshotAsync(CancellationToken cancellation)
-    { cancellation.ThrowIfCancellationRequested(); return Task.FromResult(local.Required().Snapshot.Entries); }
-    public async Task ApplyStateAsync(LibraryEntry expected, string status, CancellationToken cancellation)
-        => await local.Required().ApplySyncStateAsync(expected, status, cancellation).ConfigureAwait(false);
-    public Task<LibraryExtrasDetails> ReadAssociationAsync(string entryId, CancellationToken cancellation)
-        => local.Required().ExtrasAsync(entryId, cancellation);
-    public async Task RepairAssociationAsync(LibraryExtrasDetails details, string oldId, WorkMetadata canonical, bool confirmed, CancellationToken cancellation)
-        => await local.Required().RepairCatalogAssociationAsync(details, oldId, canonical, confirmed, cancellation).ConfigureAwait(false);
-    public async Task<string> AddWishlistAsync(WorkMetadata metadata, CancellationToken cancellation)
-    {
-        await local.Required().AddAsync(metadata, cancellation).ConfigureAwait(false);
-        return local.Required().Snapshot.Entries.Single(x => x.Metadata?.Id == metadata.Id).Id;
-    }
+    Task<ImmutableArray<LibraryEntry>> IPersonalSyncLibrary.SnapshotAsync(CancellationToken cancellation)
+    { cancellation.ThrowIfCancellationRequested(); return Task.FromResult(Required().Snapshot.Entries); }
+    async Task IPersonalSyncLibrary.ApplyStateAsync(LibraryEntry expected, string status, CancellationToken cancellation)
+        => await Required().ApplySyncStateAsync(expected, status, cancellation).ConfigureAwait(false);
+    Task<LibraryExtrasDetails> IPersonalSyncLibrary.ReadAssociationAsync(string entryId, CancellationToken cancellation)
+        => Required().ExtrasAsync(entryId, cancellation);
+    async Task IPersonalSyncLibrary.RepairAssociationAsync(LibraryExtrasDetails details, string oldId, WorkMetadata canonical, bool confirmed, CancellationToken cancellation)
+        => await Required().RepairCatalogAssociationAsync(details, oldId, canonical, confirmed, cancellation).ConfigureAwait(false);
+    async Task<string> IPersonalSyncLibrary.AddWishlistAsync(WorkMetadata metadata, CancellationToken cancellation)
+        => (await Required().AddAsync(metadata, cancellation).ConfigureAwait(false)).Value.Id;
 }
 public sealed partial class TransactionalLibrary
 {
     public Task<CommitResult<bool>> ApplySyncStateAsync(LibraryEntry expected, string status, CancellationToken cancellation)
         => Mutate(games =>
         {
-            var currentEntry = games.FirstOrDefault(x => x.Id == expected.Id) ?? throw new StaleLibraryRequestException();
-            if (currentEntry.Metadata?.Id != expected.Metadata?.Id || currentEntry.Status != expected.Status) throw new StaleLibraryRequestException();
+            if (expected.Id is null || !lifecycles.TryGetValue(expected.Id, out var life)) throw new StaleLibraryRequestException();
+            var currentEntry = games[life.Index];
+            if (CollectionUpdate.NextMoeWorkId(expected) is not { } workId || CollectionUpdate.NextMoeWorkId(currentEntry) != workId
+                || currentEntry.Status != expected.Status) throw new StaleLibraryRequestException();
             _ = PersonalSyncPlanning.CloudStatus(status);
-            return (games.Replace(currentEntry, currentEntry with { Status = status }), true);
+            return (games.SetItem(life.Index, currentEntry with { Status = status }), true);
         }, cancellation);
 }

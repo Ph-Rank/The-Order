@@ -61,7 +61,7 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
         if (Section != section)
         {
             Section = section;
-            Notify();
+            NotifyAll();
         }
         return EnsureLoadedAsync();
     }
@@ -137,7 +137,7 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
     {
         feeds[section].Reset();
         if (Section != section) return Task.CompletedTask;
-        Notify();
+        NotifyAll();
         return EnsureLoadedAsync();
     }
 
@@ -145,7 +145,7 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
     {
         var wasBusy = Busy;
         foreach (var feed in feeds.Values) feed.StopRequest();
-        if (wasBusy) Notify();
+        if (wasBusy) NotifyAll();
     }
 
     public void InvalidateIfStale()
@@ -154,13 +154,13 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
         currentPolicy = policy.Capture();
         currentAuth = auth.Generation;
         foreach (var feed in feeds.Values) feed.Reset();
-        Notify();
+        NotifyAll();
     }
 
     public void ReportLinkFailure()
     {
         feeds[DiscoverySection.News].Message = UiText.Get("链接未能打开。");
-        if (Section == DiscoverySection.News) Notify();
+        if (Section == DiscoverySection.News) NotifyAll();
     }
 
     public Task LoadAsync(bool more = false) => LoadAsync(more, refresh: false);
@@ -177,7 +177,7 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
         feed.LoadingMore = more;
         feed.Failed = false;
         feed.Message = "";
-        Notify();
+        NotifyAll();
         try
         {
             var page = await FetchAsync(section, next, request.Token);
@@ -231,7 +231,7 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
             {
                 feed.Pending = null;
                 if (!Current()) InvalidateIfStale();
-                else if (Section == section) Notify();
+                else if (Section == section) NotifyAll();
             }
         }
 
@@ -278,7 +278,6 @@ public sealed class DiscoveryFeedViewModel(ICatalogDiscovery catalog, CatalogBro
     }
 
     private bool Current() => currentPolicy == policy.Capture() && currentAuth == auth.Generation;
-    private void Notify() => Changed(string.Empty);
     private static DateOnly MonthStart(DateOnly date) => new(date.Year, date.Month, 1);
 
     // Defer projection until the response is still valid for its own feed.

@@ -18,11 +18,9 @@ public sealed class LocalEvidenceParser : ILocalEvidenceParser
     private const string Boilerplate = @"^(?:インストール|アンインストール|ゲームの(?:起動|終了|操作|削除)|操作説明|操作方法|著作権|免責|トラブル|サポート|修正履歴|更新履歴|動作環境|ご利用|ご注意|注意事項|版权|免责声明|安装方法|运行环境|操作说明)";
     static LocalEvidenceParser() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     public static string Clean(string value) => Rx(@"\s+").Replace(Rx(@"[\u0000-\u001f\u007f]").Replace(value.TrimStart('\ufeff'), " "), " ").Trim();
-    private static string Compact(string value) => string.Concat(LegacyPathCase.Lower(value.Normalize(NormalizationForm.FormKC))
-        .EnumerateRunes().Where(r => Rune.IsLetter(r) || Rune.IsNumber(r)).Select(r => r.ToString()));
     private static bool Meaningful(string value)
     {
-        var key = Compact(value);
+        var key = TitleMatching.EvidenceKey(value);
         return value.Length <= 180 && key.Length >= 3 && key.Any(char.IsLetter) && !Rx(Generic).IsMatch(key)
             && !Rx(Boilerplate).IsMatch(value) && !Rx(@"[<>\uFFFD]|https?://|(?:^|\s)[A-Za-z]:[\\/]", true).IsMatch(value);
     }
@@ -30,7 +28,7 @@ public sealed class LocalEvidenceParser : ILocalEvidenceParser
     {
         if (bytes.Length > (kind == "sidecar" ? 1024 * 1024 : 128 * 1024)) throw new InvalidDataException("本地线索超过解析上限。");
         var titles = new List<LocalTitleEvidence>(); var references = new List<ReferenceEvidence>(); var companies = new List<string>();
-        void Title(string value, string source) { value = Clean(value); if (titles.Count < 16 && Meaningful(value) && !titles.Any(t => Compact(t.Value) == Compact(value))) titles.Add(new(value, source)); }
+        void Title(string value, string source) { value = Clean(value); if (titles.Count < 16 && Meaningful(value) && !titles.Any(t => TitleMatching.EvidenceKey(t.Value) == TitleMatching.EvidenceKey(value))) titles.Add(new(value, source)); }
         void Company(string value) { value = Rx("^[\"'「『]|[\"'」』]$").Replace(Clean(value), "").Trim(); if (companies.Count < 8 && value.Length <= 100 && Meaningful(value) && !companies.Contains(value, StringComparer.Ordinal)) companies.Add(value); }
         void Reference(string value, string source) { var normalized = NormalizeReference(value); if (normalized is not null && references.Count < 8 && !references.Any(r => r.Value == normalized)) references.Add(new(normalized, source)); }
         try
@@ -92,7 +90,7 @@ public sealed class LocalEvidenceParser : ILocalEvidenceParser
                         var labelled = Rx(@"^\s*(?:メーカー|ブランド|開発元|厂商|品牌|開發商|developer|publisher|brand)\s*[:：]\s*([^\r\n]{3,100})\s*$", true).Match(line);
                         if (labelled.Success) Company(labelled.Groups[1].Value);
                         var branded = Rx(@"^\s*([^『「\r\n]{3,60})[『「]([^』」\r\n]{3,180})[』」]について\s*$").Match(line);
-                        if (branded.Success && titles.Any(t => Compact(t.Value) == Compact(branded.Groups[2].Value))) Company(branded.Groups[1].Value);
+                        if (branded.Success && titles.Any(t => TitleMatching.EvidenceKey(t.Value) == TitleMatching.EvidenceKey(branded.Groups[2].Value))) Company(branded.Groups[1].Value);
                     }
                 }
             }

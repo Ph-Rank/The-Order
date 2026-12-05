@@ -123,11 +123,6 @@ public interface IMusicBrainzProvider
     Task<MusicBrainzSearchResult> EditionsAsync(string releaseGroupId, CancellationToken cancellation);
     Task<MusicBrainzAlbum> FetchAlbumAsync(string releaseId, CancellationToken cancellation);
 }
-public interface IMusicBrainzCache
-{
-    Task<MusicBrainzCacheValue?> ReadAsync(string key, CancellationToken cancellation);
-    Task WriteAsync(MusicBrainzCacheValue value, CancellationToken cancellation);
-}
 public interface IMusicBrainzReader
 {
     Task<MusicBrainzMatchResult> MatchAsync(MusicAlbumSource source, bool refresh, CancellationToken cancellation);

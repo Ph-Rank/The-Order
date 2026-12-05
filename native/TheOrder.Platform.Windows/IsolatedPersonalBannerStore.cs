@@ -120,15 +120,12 @@ public sealed class IsolatedPersonalBannerStore(NativeConfiguration configuratio
             return await Task.Run(async () =>
             {
                 cancellation.ThrowIfCancellationRequested();
-                var root = NativeProfileAccess.Validate(configuration); var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try
-                {
-                    profile.ValidateAccess(); var artwork = Path.Combine(root, DirectoryName); Directory.CreateDirectory(artwork);
-                    var pinned = IsolatedLibraryPersistence.PinDirectoryChain(artwork);
-                    try { cancellation.ThrowIfCancellationRequested(); return await action(artwork, profile).ConfigureAwait(false); }
-                    finally { foreach (var handle in pinned) handle.Dispose(); }
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                var root = NativeProfileAccess.Validate(configuration);
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess(); var artwork = Path.Combine(root, DirectoryName);
+                using var pinned = IsolatedLibraryPersistence.PinProfileChild(artwork, create: true);
+                cancellation.ThrowIfCancellationRequested();
+                return await action(artwork, profile).ConfigureAwait(false);
             }, CancellationToken.None).ConfigureAwait(false);
         }
         finally { queue.Release(); }

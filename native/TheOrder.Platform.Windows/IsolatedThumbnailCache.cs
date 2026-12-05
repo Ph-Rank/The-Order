@@ -37,12 +37,15 @@ public sealed partial class IsolatedThumbnailCache(NativeConfiguration configura
         var files = new DirectoryInfo(root).EnumerateFiles("*.thumb").Take(MaximumFiles + 1).ToArray();
         if (files.Length > MaximumFiles) return false; // Cache flooding cannot trigger unbounded enumeration/deletion.
         long total = files.Sum(f => f.Length); string target = Path.Combine(root, key + ".thumb");
-        foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
+        if (total + pixels.Bytes + 44 > maximumBytes)
         {
-            if (total + pixels.Bytes + 44 <= maximumBytes) break;
-            if (!CacheKey().IsMatch(Path.GetFileNameWithoutExtension(file.Name))) continue;
-            using (IsolatedLibrarySource.OpenChecked(file.FullName)) { }
-            long length = file.Length; File.Delete(file.FullName); total -= length;
+            foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
+            {
+                if (total + pixels.Bytes + 44 <= maximumBytes) break;
+                if (!CacheKey().IsMatch(Path.GetFileNameWithoutExtension(file.Name))) continue;
+                using (IsolatedLibrarySource.OpenChecked(file.FullName)) { }
+                long length = file.Length; File.Delete(file.FullName); total -= length;
+            }
         }
         try { using var prior = IsolatedLibrarySource.OpenChecked(target); } catch (FileNotFoundException) { }
         string temporary = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
@@ -58,26 +61,8 @@ public sealed partial class IsolatedThumbnailCache(NativeConfiguration configura
     private async Task<T> Run<T>(Func<string, T> action, string key, CancellationToken cancellation)
     {
         if (!CacheKey().IsMatch(key)) throw new InvalidDataException(UiText.Get("缩略图键无效。"));
-        await queue.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() =>
-            {
-                var profile = NativeProfileAccess.Validate(configuration);
-                var handles = IsolatedLibraryPersistence.PinDirectoryChain(profile);
-                try
-                {
-                    NativeProfileAccess.Validate(configuration);
-                    var cacheRoot = Path.Combine(profile, DirectoryName);
-                    Directory.CreateDirectory(cacheRoot);
-                    var cacheHandles = IsolatedLibraryPersistence.PinDirectoryChain(cacheRoot);
-                    try { cancellation.ThrowIfCancellationRequested(); return action(cacheRoot); }
-                    finally { foreach (var handle in cacheHandles) handle.Dispose(); }
-                }
-                finally { foreach (var handle in handles) handle.Dispose(); }
-            }, cancellation).ConfigureAwait(false);
-        }
-        finally { queue.Release(); }
+        return await NativeProfileAccess.RunCacheAsync(configuration, DirectoryName, queue,
+            (_, root) => action(root), cancellation).ConfigureAwait(false);
     }
     // Personal banners use a fixed namespace plus the same SHA-256 identity.
     // Admit that exact namespace; paths, arbitrary prefixes and non-hex IDs stay rejected.

@@ -18,6 +18,24 @@ public sealed partial class IsolatedCatalogPresentationCache(NativeConfiguration
     private string Identity(string root) => configuration.Profile is NativeProfileStore store
         ? store.Manifest.ProfileId.ToString("N") + ":" + store.Manifest.StoreId.ToString("N")
         : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
+    public Task<HashSet<string>?> FindStoredAsync(IReadOnlyList<string> ids, CancellationToken cancellation)
+        => Run<HashSet<string>?>((root, _) =>
+        {
+            // File names are hints only. Never open arbitrary listed files or follow a reparse
+            // point. A flooded or non-enumerable cache falls back to known-key reads.
+            var files = Directory.EnumerateFileSystemEntries(root).Take(MaximumFiles + 1).ToArray();
+            if (files.Length > MaximumFiles) return null;
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            if (files.Length == 0) return found;
+            var names = files.Where(path => path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                .Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in ids)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (CatalogPresentationService.ValidId(id) && names.Contains(FileKey(id))) found.Add(id);
+            }
+            return found;
+        }, cancellation);
     public Task<CatalogPresentationEntry?> ReadAsync(string id, CancellationToken cancellation)
         => Run<CatalogPresentationEntry?>((root, identity) => {
             try
@@ -42,13 +60,16 @@ public sealed partial class IsolatedCatalogPresentationCache(NativeConfiguration
             if (files.Length > MaximumFiles) return false; // Never turn a flooded cache into an unbounded sweep.
             string target = Path.Combine(root, FileKey(entry.Work.Id) + ".json");
             long total = files.Sum(f => f.Length); int count = files.Length;
-            foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
+            if (total + bytes.Length > MaximumBytes || count >= MaximumFiles)
             {
-                if (file.FullName.Equals(target, StringComparison.OrdinalIgnoreCase)) continue;
-                if (total + bytes.Length <= MaximumBytes && count < MaximumFiles) break;
-                if (!KeyPattern().IsMatch(Path.GetFileNameWithoutExtension(file.Name))) continue;
-                using (IsolatedLibrarySource.OpenChecked(file.FullName)) { }
-                total -= file.Length; count--; File.Delete(file.FullName);
+                foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
+                {
+                    if (file.FullName.Equals(target, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (total + bytes.Length <= MaximumBytes && count < MaximumFiles) break;
+                    if (!KeyPattern().IsMatch(Path.GetFileNameWithoutExtension(file.Name))) continue;
+                    using (IsolatedLibrarySource.OpenChecked(file.FullName)) { }
+                    total -= file.Length; count--; File.Delete(file.FullName);
+                }
             }
             try
             {
@@ -69,28 +90,13 @@ public sealed partial class IsolatedCatalogPresentationCache(NativeConfiguration
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }, entry.Work.Id, cancellation);
-    private async Task<T> Run<T>(Func<string, string, T> action, string id, CancellationToken cancellation)
+    private Task<T> Run<T>(Func<string, string, T> action, string id, CancellationToken cancellation)
     {
-        if (!CatalogPresentationService.ValidId(id)) throw new InvalidDataException("Invalid public work identifier");
-        await serial.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            return await Task.Run(() => {
-                var profile = NativeProfileAccess.Validate(configuration);
-                var held = IsolatedLibraryPersistence.PinDirectoryChain(profile);
-                try
-                {
-                    NativeProfileAccess.Validate(configuration);
-                    string root = Path.Combine(profile, "native-catalog-" + CatalogPresentationService.Algorithm);
-                    Directory.CreateDirectory(root);
-                    var cacheHeld = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                    try { cancellation.ThrowIfCancellationRequested(); return action(root, Identity(profile)); }
-                    finally { foreach (var handle in cacheHeld) handle.Dispose(); }
-                }
-                finally { foreach (var handle in held) handle.Dispose(); }
-            }, cancellation).ConfigureAwait(false);
-        }
-        finally { serial.Release(); }
+        if (!CatalogPresentationService.ValidId(id)) return Task.FromException<T>(new InvalidDataException("Invalid public work identifier"));
+        return Run(action, cancellation);
     }
+    private Task<T> Run<T>(Func<string, string, T> action, CancellationToken cancellation) =>
+        NativeProfileAccess.RunCacheAsync(configuration, "native-catalog-" + CatalogPresentationService.Algorithm,
+            serial, (profile, root) => action(root, Identity(profile)), cancellation);
     [GeneratedRegex("^[A-F0-9]{64}$", RegexOptions.CultureInvariant)] private static partial Regex KeyPattern();
 }

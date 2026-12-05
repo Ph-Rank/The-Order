@@ -50,9 +50,10 @@ public sealed class IsolatedWatchDataSnapshotStore(NativeConfiguration configura
             if (configuration.Profile is not NativeProfileStore profile) throw new InvalidOperationException("需要 Native 资料身份。");
             return await Task.Run(async () =>
             {
-                var root = NativeProfileAccess.Validate(configuration); var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
-                try { profile.ValidateAccess(); return await action(profile).ConfigureAwait(false); }
-                finally { foreach (var handle in held) handle.Dispose(); }
+                var root = NativeProfileAccess.Validate(configuration);
+                using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+                profile.ValidateAccess();
+                return await action(profile).ConfigureAwait(false);
             }, cancellation).ConfigureAwait(false);
         }
         finally { queue.Release(); }

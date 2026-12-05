@@ -10,9 +10,8 @@ public static class NativeInstanceIdentity
     public static string ForNativeProfile(NativeProfileRequest request)
     {
         var root = NativeProfilePaths.Validate(request);
-        var held = NativeProfilePaths.CreateAndPinRoot(request);
-        try { return Key(root); }
-        finally { foreach (var item in held) item.Dispose(); }
+        using var held = NativeProfilePaths.CreateAndPinRoot(request);
+        return Key(root);
     }
     // Read-only validation, before opening any writer or recovery coordinator.
     public static string ForProfile(string? directory)

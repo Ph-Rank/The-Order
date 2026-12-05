@@ -36,6 +36,8 @@ public sealed record ImportGame(string SourceId, string Name, string OriginalNam
     string? LocalLastPlayed, string? LocalAddedAt, string? Edition, ImmutableArray<ImportIssue> Issues)
 {
     public bool NeedsReview { get; init; }
+    public bool IsKnownGalgame() => Identities.Any(i => i.Provider is "vndb" or "nextmoe")
+        || Tags.Concat(Categories).Any(t => t.Trim().ToLowerInvariant() is "galgame" or "visual novel" or "visual novels" or "美少女游戏" or "视觉小说" or "ビジュアルノベル");
     public ImportTimePrecision Precision => !Sessions.IsEmpty && !Days.IsEmpty ? ImportTimePrecision.SessionsAndDailyAggregate : !Sessions.IsEmpty ? ImportTimePrecision.Sessions : !Days.IsEmpty ? ImportTimePrecision.DailyAggregate : ImportTimePrecision.UndatedTotal;
 }
 public sealed record ImportDataset(string Manager, string Format, string DocumentDigest, int RawCount,
@@ -130,28 +132,37 @@ public static class ImportModel
             || d.Exclusions.Any(e => e is null || e.Name.Length is 0 or > 2000 || e.Name.Contains('\0')
                 || e.RecordKey.Length != 20 || !e.RecordKey.All(Uri.IsHexDigit) || e.Reason != "NON_GALGAME_OR_UNVERIFIED_IDENTITY_EXCLUDED"))
             throw new InvalidDataException("Invalid import dataset.");
-        foreach (var g in d.Games)
-        {
-            if (g is null || string.IsNullOrWhiteSpace(g.SourceId) || g.SourceId.Length > 200 || string.IsNullOrWhiteSpace(g.Name) || g.Name.Length > 2000
-                || g.Notes.Length > 20000 || g.Notes.Contains('\0') || !GameProgress.Valid(g.Status)
-                || g.Rating is { } rating && (!double.IsFinite(rating) || rating is < 0 or > 10)
-                || g.TotalSeconds is < 0 or > 1_000_000_000_000 || g.PlayCount is < 0 or > 1_000_000_000
-                || g.Installations.IsDefault || g.Installations.Length > 100 || g.Days.IsDefault || g.Days.Length > 10000
-                || g.Sessions.IsDefault || g.Sessions.Length > 10000 || g.Identities.IsDefault || g.Identities.Length > 16
-                || g.Identities.Any(i => !MigrationLineage.Identity(i)) || g.Identities.Select(x => x.Provider).Distinct().Count() != g.Identities.Length
-                || g.Categories.IsDefault || g.Tags.IsDefault || g.Categories.Length > 100 || g.Tags.Length > 100
-                || g.Aliases.IsDefault || g.Aliases.Length > 100 || g.Issues.IsDefault) throw new InvalidDataException("Invalid import game.");
-            foreach (var i in g.Installations)
-                if (ImportPaths.Folder(i.Folder) is null || i.Executable is not null && ImportPaths.Executable(i.Folder, i.Executable) != i.Executable)
-                    throw new InvalidDataException("Unsafe import installation.");
-            if (g.Days.Any(x => x is null) || g.Days.Select(x => x.Date).Distinct().Count() != g.Days.Length || g.Days.Any(x => x.Seconds is <= 0 or > 86400)
-                || g.Sessions.Any(x => x is null || string.IsNullOrWhiteSpace(x.SourceId) || x.SourceId.Length > 200 || x.SourceId.Any(char.IsControl)
-                    || x.End <= x.Start || (x.End - x.Start).TotalDays > 366 || x.Seconds <= 0 || x.Seconds > (x.End - x.Start).TotalSeconds)
-                || g.Sessions.Select(x => x.SourceId).Distinct().Count() != g.Sessions.Length
-                || g.Days.Sum(x => x.Seconds) + g.Sessions.Sum(x => x.Seconds) > g.TotalSeconds)
-                throw new InvalidDataException("Inconsistent source time accounting.");
-            var sessions = g.Sessions.OrderBy(x => x.Start).ToArray();
-            for (var i = 1; i < sessions.Length; i++) if (sessions[i].Start < sessions[i - 1].End) throw new InvalidDataException("Overlapping source sessions.");
-        }
+        foreach (var game in d.Games) ValidateGame(game);
+    }
+
+    public static void ValidateGame(ImportGame g)
+    {
+        if (g is null || string.IsNullOrWhiteSpace(g.SourceId) || g.SourceId.Length > 200 || string.IsNullOrWhiteSpace(g.Name) || g.Name.Length > 2000
+            || g.Notes.Length > 20000 || g.Notes.Contains('\0') || !GameProgress.Valid(g.Status)
+            || g.Rating is { } rating && (!double.IsFinite(rating) || rating is < 0 or > 10)
+            || g.TotalSeconds is < 0 or > 1_000_000_000_000 || g.PlayCount is < 0 or > 1_000_000_000
+            || g.Installations.IsDefault || g.Installations.Length > 100 || g.Days.IsDefault || g.Days.Length > 10000
+            || g.Sessions.IsDefault || g.Sessions.Length > 10000 || g.Identities.IsDefault || g.Identities.Length > 16
+            || g.Identities.Any(i => !MigrationLineage.Identity(i)) || g.Identities.Select(x => x.Provider).Distinct().Count() != g.Identities.Length
+            || g.Categories.IsDefault || g.Tags.IsDefault || g.Categories.Length > 100 || g.Tags.Length > 100
+            || g.Aliases.IsDefault || g.Aliases.Length > 100 || g.Issues.IsDefault) throw new InvalidDataException("Invalid import game.");
+        foreach (var i in g.Installations)
+            if (ImportPaths.Folder(i.Folder) is null || i.Executable is not null && ImportPaths.Executable(i.Folder, i.Executable) != i.Executable)
+                throw new InvalidDataException("Unsafe import installation.");
+        if (g.Days.Any(x => x is null) || g.Days.Select(x => x.Date).Distinct().Count() != g.Days.Length || g.Days.Any(x => x.Seconds is <= 0 or > 86400)
+            || g.Sessions.Any(x => x is null || string.IsNullOrWhiteSpace(x.SourceId) || x.SourceId.Length > 200 || x.SourceId.Any(char.IsControl)
+                || x.End <= x.Start || (x.End - x.Start).TotalDays > 366 || x.Seconds <= 0 || x.Seconds > (x.End - x.Start).TotalSeconds)
+            || g.Sessions.Select(x => x.SourceId).Distinct().Count() != g.Sessions.Length
+            || g.Days.Sum(x => x.Seconds) + g.Sessions.Sum(x => x.Seconds) > g.TotalSeconds)
+            throw new InvalidDataException("Inconsistent source time accounting.");
+        if (HasOverlappingSessions(g.Sessions)) throw new InvalidDataException("Overlapping source sessions.");
+    }
+
+    public static bool HasOverlappingSessions(IEnumerable<ImportSession> sessions)
+    {
+        var ordered = sessions.OrderBy(s => s.Start).ToArray();
+        for (int i = 1; i < ordered.Length; i++)
+            if (ordered[i].Start < ordered[i - 1].End) return true;
+        return false;
     }
 }

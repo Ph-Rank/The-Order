@@ -2,7 +2,7 @@ using TheOrder.Application;
 
 namespace TheOrder.Presentation;
 
-public sealed class ContentLanguageSettings(IContentLanguagePreferencesStore store, Action<ContentLanguagePreference>? apply = null) : ObservableState, IAsyncDisposable
+public sealed class ContentLanguageSettings(IPreferenceStore<ContentLanguagePreference> store, Action<ContentLanguagePreference>? apply = null) : ObservableState, IAsyncDisposable
 {
     private bool initialized, readOnly, saving, disposed;
     private Task write = Task.CompletedTask;

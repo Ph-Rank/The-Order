@@ -72,7 +72,7 @@ public sealed partial class WindowsWalkthroughSessions(OfflineLibraryClient libr
         }
     }
     public Task InitializeAsync() => Task.Run(() => {
-        var root = ProfileRoot(); var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
+        var root = ProfileRoot(); using var held = IsolatedLibraryPersistence.PinDirectoryChain(root);
         try
         {
             var path = Path.Combine(root, PreferenceName);
@@ -91,14 +91,19 @@ public sealed partial class WindowsWalkthroughSessions(OfflineLibraryClient libr
             LoadOverlayPages(settings.LastPages ?? []);
             if (settings.LastChatPages is { } chatPages)
             {
-                if (chatPages.Length > 512 || chatPages.Any(g => g.Length is < 1 or > 200) || chatPages.Distinct(StringComparer.Ordinal).Count() != chatPages.Length) throw new InvalidDataException();
+                if (chatPages.Length > 512 || chatPages.Any(g => g is not { Length: >= 1 and <= 200 }) || chatPages.Distinct(StringComparer.Ordinal).Count() != chatPages.Length) throw new InvalidDataException();
                 foreach (string game in chatPages) overlayPages[game] = new(3, overlayPages.GetValueOrDefault(game)?.Graph ?? true);
             }
             Configure(settings.Enabled, settings.CustomShortcut ? settings.VirtualKey : WindowsGuideHotkeys.FromLegacy(settings.VirtualKey));
         }
         catch (Exception error) when (error is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
-        { lock (gate) { Enabled = false; CanConfigure = false; Message = "攻略显示设置无法安全读取，原文件已保留；网络攻略仍可阅读。"; } }
-        finally { foreach (var handle in held) handle.Dispose(); }
+        {
+            lock (gate)
+            {
+                sourcePreferences.Clear(); notePreferences.Clear(); readingPositions.Clear(); overlayPages.Clear();
+                Enabled = false; CanConfigure = false; Message = "攻略显示设置无法安全读取，原文件已保留；网络攻略仍可阅读。";
+            }
+        }
     });
     public (bool Available, string Message) CheckShortcut(int virtualKey)
     {

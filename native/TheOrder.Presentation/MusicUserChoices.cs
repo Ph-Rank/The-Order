@@ -44,13 +44,13 @@ public sealed partial class MusicAlbumViewModel
     {
         if (link.Target.Resource == "ReleaseGroup")
         {
-            State = MusicAlbumState.Matching; Notify();
+            State = MusicAlbumState.Matching; NotifyAll();
             var editions = await music.EditionsAsync(link.Target.Id, token); if (!accepts()) return;
             if (!MusicBrainzValidation.Search(editions) || editions.Candidates.Any(x => x.ReleaseGroupId != link.Target.Id)) throw new InvalidDataException();
             Match = new(editions, null, null, false, false, null); Preview = null; relatedReleaseId = null; State = MusicAlbumState.Choosing;
             Message = "请选择具体发行版；专辑组不作为具体发行物确认。"; return;
         }
-        State = MusicAlbumState.LoadingAlbum; Notify(); PendingReference = new(MusicBrainzEntityKind.Release, link.Target.Id);
+        State = MusicAlbumState.LoadingAlbum; NotifyAll(); PendingReference = new(MusicBrainzEntityKind.Release, link.Target.Id);
         var result = await music.LoadAlbumAsync(link.Target.Id, false, token); if (!accepts()) return; Validate(link.Target.Id, result);
         var isRelated = link.State == MediaUserLinkState.Related;
         if (isRelated) { relatedReleaseId = link.Target.Id; Album = result; Preview = null; State = MusicAlbumState.Ready; SelectionReason = "相关发行版 · 独立资料"; }

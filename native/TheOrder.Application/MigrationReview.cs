@@ -17,14 +17,12 @@ public static class MigrationReview
     public static long AdditionalSourceSeconds(LibraryEntry target, string manager, ImportGame source)
         => MigrationHistoryDates.Build(target, manager, source).AdditionalSeconds;
     public static bool CanAddSourceTotal(LibraryEntry target, string manager, ImportGame source)
-    {
-        var addition = MigrationHistoryDates.Build(target, manager, source);
-        return target.TotalPlaySeconds <= 1_000_000_000_000 - addition.AdditionalSeconds
-            && target.EffectivePlaySeconds <= 1_000_000_000_000 - addition.AdditionalSeconds;
-    }
+        => CanAddSeconds(target, MigrationHistoryDates.Build(target, manager, source).AdditionalSeconds);
+    internal static bool CanAddSeconds(LibraryEntry target, long seconds)
+        => target.TotalPlaySeconds <= 1_000_000_000_000 - seconds && target.EffectivePlaySeconds <= 1_000_000_000_000 - seconds;
     public static bool CanUseSourceTotal(LibraryEntry target, long sourceSeconds)
     {
-        var total = sourceSeconds - target.ManualPlaytime.Where(x => !x.Undone).Sum(x => x.Seconds);
+        var total = sourceSeconds - ManualPlaytime.SumActive(target.ManualPlaytime);
         return total >= target.Sessions.Sum(x => x.Seconds) && total is >= 0 and <= 1_000_000_000_000;
     }
     internal static ImportReviewCandidate Candidate(LibraryEntry target, ImportGame source, string manager)
@@ -37,7 +35,7 @@ public static class MigrationReview
         CanUseSourceTotal(target, source.TotalSeconds),
         target.Notes.Length > 0 && source.Notes.Length > 0 && target.Notes != source.Notes,
         target.PersonalRating is { } a && source.Rating is { } b && a != b, target.Installations.Length)
-        { CanAddSourceTotal = CanAddSourceTotal(target, manager, source), AdditionalSourceSeconds = addition.AdditionalSeconds,
+        { CanAddSourceTotal = CanAddSeconds(target, addition.AdditionalSeconds), AdditionalSourceSeconds = addition.AdditionalSeconds,
             NewlyDatedSeconds = addition.NewlyDatedSeconds, DuplicateSessionSeconds = addition.DuplicateSeconds, HistoryWarnings = addition.Warnings };
     }
 

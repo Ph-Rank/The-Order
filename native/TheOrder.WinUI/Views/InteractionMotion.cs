@@ -54,15 +54,6 @@ internal static class InteractionMotion
         }
     }
 
-    internal static void SetVisible(FrameworkElement element, bool visible)
-    {
-        var next = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (element.Visibility == next) return;
-        element.Visibility = next;
-        if (visible) RevealContent(element, .72f);
-        else StopReveal(element);
-    }
-
     internal static void StopReveal(FrameworkElement element)
     {
         try { ElementCompositionPreview.GetElementVisual(element).StopAnimation("Opacity"); }

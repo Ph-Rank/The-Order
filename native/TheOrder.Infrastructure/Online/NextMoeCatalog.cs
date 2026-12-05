@@ -39,7 +39,11 @@ public sealed partial class NextMoeCatalog(CatalogTransport transport, bool incl
             p = Parameters(); p["ids"] = string.Join(',', ids); p["include"] = "ratings,companies,refs,titles,covers";
             using var batch = await transport.GetAsync("catalog/works", p, scope).ConfigureAwait(false);
             RequireList(batch.RootElement); var works = new Dictionary<string, WorkMetadata>();
-            foreach (var dto in Rows(batch.RootElement, "items")) if (ids.Contains(Text(dto, "id"))) { var work = new RemoteWorkDto(dto).Map(includeExplicit, Now); works[work.Id] = work; }
+            foreach (var dto in GameRows(Rows(batch.RootElement, "items").Where(row => ids.Contains(Text(row, "id")))))
+            {
+                var work = new RemoteWorkDto(dto).Map(includeExplicit, Now);
+                works[work.Id] = work;
+            }
             scope.Checkpoint(OnlineAcceptanceStage.Mapped);
             return new([.. ids.Where(works.ContainsKey).Select(id => works[id])], next.Length == 0 ? null : next);
         }, cancellation);

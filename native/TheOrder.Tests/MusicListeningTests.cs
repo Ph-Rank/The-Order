@@ -35,7 +35,7 @@ internal static class OutletData
         public Task<AppleCatalogResult> SearchAsync(AppleCatalogQuery query, CancellationToken token)
         { Calls++; return Task.FromResult(new AppleCatalogResult(query, [Apple()], 0, false, Now)); }
     }
-    public sealed class Cache : IMusicBrainzCache
+    public sealed class Cache : IMediaMetadataCache<MusicBrainzCacheValue>
     {
         public Dictionary<string,MusicBrainzCacheValue> Values = [];
         public Task<MusicBrainzCacheValue?> ReadAsync(string key, CancellationToken token) => Task.FromResult(Values.GetValueOrDefault(key));
@@ -114,6 +114,25 @@ public sealed class AppleMusicCatalogTests
     public void OfficialBarcodeResultWithUnrelatedTitleIsNotAnIdentityProof()
     {
         var result = Map(Row("Songs of the Seafarer")); Assert.Empty(result.Candidates); Assert.Equal(1, result.Discarded);
+    }
+    [Fact]
+    public void WrongCountTypeIsAnInvalidCatalogResponse()
+    {
+        using var data = JsonDocument.Parse("""{"resultCount":"unknown","results":[]}""");
+        var error = Assert.Throws<MusicBrainzException>(() => AppleCatalogProvider.Map(Query(), data.RootElement, "合成查询", OutletData.Now));
+        Assert.Equal(MusicBrainzFailure.InvalidResponse, error.Failure);
+    }
+    [Theory]
+    [InlineData("collectionId")]
+    [InlineData("trackCount")]
+    public void WrongNumericTypeInOneAlbumDoesNotHideValidAlbums(string field)
+    {
+        var bad = System.Text.Json.Nodes.JsonNode.Parse(Row())!.AsObject();
+        bad[field] = "unknown";
+        using var data = JsonDocument.Parse($$"""{"resultCount":2,"results":[{{bad.ToJsonString()}},{{Row()}}]}""");
+        var result = AppleCatalogProvider.Map(Query(), data.RootElement, "合成查询", OutletData.Now);
+        Assert.Equal("123", Assert.Single(result.Candidates).Id);
+        Assert.Equal(1, result.Discarded);
     }
     [Fact]
     public void TitlesContainingOnlySymbolsCannotCreateTitleEvidence()

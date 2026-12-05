@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, __version__ as pillow_version
 
 p = argparse.ArgumentParser()
 p.add_argument('--output', required=True)
@@ -51,5 +51,5 @@ long_dir.mkdir(parents=True, exist_ok=True)
 Image.new('RGB', (32, 48), (2, 3, 4)).save(long_dir / 'long-cover.png')
 assert len({v['sha256'] for v in items}) == a.count
 edges = [dict(file=f.relative_to(root).as_posix(), bytes=f.stat().st_size, sha256=hashlib.sha256(f.read_bytes()).hexdigest()) for f in sorted(edge.rglob('*')) if f.is_file()]
-(root / 'dataset.json').write_text(json.dumps(dict(seed=a.seed, count=a.count, generator='Pillow 12.3.0 original synthetic bands/shapes', generatorSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), formats=['jpeg', 'png', 'webp'], items=items, edges=edges), indent=2), encoding='utf-8')
+(root / 'dataset.json').write_text(json.dumps(dict(seed=a.seed, count=a.count, generator=f'Pillow {pillow_version} original synthetic bands/shapes', generatorSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), formats=['jpeg', 'png', 'webp'], items=items, edges=edges), indent=2), encoding='utf-8')
 print(f'complete: {a.count} unique covers, {sum(v["bytes"] for v in items)} bytes', flush=True)

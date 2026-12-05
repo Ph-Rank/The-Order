@@ -59,6 +59,7 @@ public sealed class RecognitionV5Tests
             ["200"] = [new("3", "200", title, title, "default", null)],
             ["201"] = [new("4", "201", title, title, "default", null)] };
         Assert.True(new ReleaseAwareRanking().Rank(evidence, [mine, other], releases)[0].HighConfidence);
+        Assert.False(new ReleaseAwareRanking().Rank(evidence, [mine, other with { CatalogIdentity = null }], releases)[0].HighConfidence);
         // The same company is no longer a distinguishing fact when both records agree.
         other = other with { CatalogIdentity = mine.CatalogIdentity };
         evidence = evidence with { IndexProofs = evidence.IndexProofs.Add(new(title, "product-name", [title], ["vndb:v10"])) };
@@ -69,7 +70,8 @@ public sealed class RecognitionV5Tests
         public Task<LocalEvidenceSnapshot> ReadAsync(LibraryEntry entry, bool includePe, CancellationToken cancellation) =>
             Task.FromResult(new LocalEvidenceSnapshot(evidence, [], [], new string('a', 64)) { IncludePe = includePe });
     }
-    private sealed class Catalog(Func<string, OnlinePage> search, Func<string, WorkMetadata> detail) : IRecognitionCatalog
+    private sealed class Catalog(Func<string, OnlinePage> search, Func<string, WorkMetadata> detail,
+        Func<ImmutableArray<string>, ImmutableArray<WorkMetadata>>? resolve = null) : IRecognitionCatalog
     {
         public readonly List<string> Queries = [], Fetched = [];
         public ImmutableArray<ReleaseIdentity> ReleaseRows = [];
@@ -77,10 +79,98 @@ public sealed class RecognitionV5Tests
         { cancellation.ThrowIfCancellationRequested(); Queries.Add(query); return Task.FromResult(search(query)); }
         public Task<WorkMetadata> DetailsAsync(string id, bool refresh, CancellationToken cancellation)
         { cancellation.ThrowIfCancellationRequested(); Fetched.Add(id); return Task.FromResult(detail(id)); }
-        public Task<ImmutableArray<WorkMetadata>> ResolveReferencesAsync(ImmutableArray<string> references, CancellationToken cancellation) => Task.FromResult(ImmutableArray<WorkMetadata>.Empty);
+        public Task<ImmutableArray<WorkMetadata>> ResolveReferencesAsync(ImmutableArray<string> references, CancellationToken cancellation) => Task.FromResult(resolve?.Invoke(references) ?? []);
         public Task<ImmutableArray<ReleaseIdentity>> ReleasesAsync(string id, CancellationToken cancellation) => Task.FromResult(ReleaseRows.Where(r => r.WorkId == id).ToImmutableArray());
         public Task TestConnectionAsync(CancellationToken cancellation) => Task.CompletedTask;
         public void ClearCache() { }
+    }
+
+    [Theory]
+    [InlineData("Mesa Studio", true)]
+    [InlineData("River Studio", false)]
+    [InlineData("", false)]
+    public async Task ConflictingIndexHitsRetrieveBothButPublisherNeedsAnIdentifiedRival(string rivalCompany, bool decisive)
+    {
+        const string title = "Birdsong Atlas";
+        var mine = W("601", title, reference: "vndb:v601") with { CatalogIdentity = new(["River Studio"], []) };
+        var other = W("600", title, reference: "vndb:v600") with { CatalogIdentity = new(rivalCompany.Length == 0 ? [] : [rivalCompany], []) };
+        var index = Index(System.Text.Json.JsonSerializer.Serialize(new { version = 1, records = new[] {
+            new { names = new[] { title }, references = new[] { "vndb:v600" } }, new { names = new[] { title }, references = new[] { "vndb:v601" } } } }));
+        var catalog = new Catalog(_ => new([other], null), id => id == mine.Id ? mine : other, refs =>
+        {
+            Assert.Equal(new[] { "vndb:v600", "vndb:v601" }, refs.Order());
+            return [other, mine];
+        }) { ReleaseRows = [new("1", mine.Id, title, title, "default", null), new("2", other.Id, title, title, "digital", null)] };
+        var engine = new RecognitionEngine(index, new Reader(E(("folder", title), ("product-name", title)) with { Companies = ["River Studio"] }),
+            new ReleaseAwareRanking(), catalog);
+        var input = new RecognitionEntrySnapshot(Entry(title, @"C:\synthetic\birdsong"), new(Guid.Empty, Guid.Empty, 0, 0)) { Mode = RecognitionMode.MissingMetadata };
+        var result = await engine.RecognizeAsync(input, Guid.Empty, true, true, _ => { }, default);
+        Assert.Equal(2, result.Candidates.Length);
+        Assert.Empty(result.Identity.References); Assert.Empty(result.Identity.Evidence.IndexProofs);
+        Assert.Equal(decisive ? mine.Id : null, AutomaticRecognitionPolicy.Select(result)?.Work.Id);
+    }
+
+    [Theory]
+    [InlineData("Cedar Works", true)]
+    [InlineData("Other Company", false)]
+    [InlineData("", false)]
+    public async Task PackagedFolderSearchRetainsEditionAndChecksPublisher(string catalogCompany, bool confirmed)
+    {
+        const string title = "Juniper Almanac FD", folder = "[2020-08-14][Cedar Works] Juniper Almanac FD";
+        var fd = W("710", title) with { CatalogIdentity = new(catalogCompany.Length == 0 ? [] : [catalogCompany], []) };
+        var parent = W("709", "Juniper Almanac") with { CatalogIdentity = new(["Cedar Works"], []) };
+        var catalog = new Catalog(q => new(q == title ? [fd, parent] : [], null), id => fd.Id == id ? fd : parent);
+        var engine = new RecognitionEngine(Index(), new Reader(E(("folder", folder))), new ReleaseAwareRanking(), catalog);
+        var input = new RecognitionEntrySnapshot(Entry(folder, @"C:\synthetic\juniper"), new(Guid.Empty, Guid.Empty, 0, 0)) { Mode = RecognitionMode.MissingMetadata };
+        var result = await engine.RecognizeAsync(input, Guid.Empty, true, true, _ => { }, default);
+        Assert.Contains(title, catalog.Queries); Assert.Equal(folder, Assert.Single(result.Identity.Evidence.Titles).Value);
+        Assert.Contains(result.Candidates, x => x.Work.Id == fd.Id);
+        Assert.Equal(confirmed ? fd.Id : null, AutomaticRecognitionPolicy.Select(result)?.Work.Id);
+    }
+
+    [Theory]
+    [InlineData("default", true)]
+    [InlineData("trial", false)]
+    [InlineData("patch", false)]
+    [InlineData("unknown", false)]
+    public void SupplementaryReleaseTitleCannotIdentifyASeparateEdition(string kind, bool eligible)
+    {
+        const string local = "Downstream Postcards Remastered";
+        var work = W("201", "Downstream Postcards");
+        var releases = new Dictionary<string, ImmutableArray<ReleaseIdentity>> { [work.Id] = [new("r1", work.Id, local, local, kind, null)] };
+        var top = Assert.Single(new ReleaseAwareRanking().Rank(E(("folder", local)), [work], releases));
+        Assert.Equal(eligible, top.HighConfidence && AutomaticRecognitionPolicy.Eligible(top));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AutomaticCommitRechecksAllSixHomonymsButDisplaysOnlyFive(bool publisherRemoved)
+    {
+        const string title = "Midnight Tradewinds";
+        var works = Enumerable.Range(710, 6).Select(i => W(i.ToString(), title, reference: "vndb:v" + i) with {
+            CatalogIdentity = new([i == 710 ? "Reed Works" : "Other Works " + i], []),
+            Description = "Long description is not ranking evidence", Tags = ["display tag"] }).ToArray();
+        var records = works.Select(w => new { names = new[] { title }, references = new[] { "vndb:v" + w.Id } });
+        var index = Index(System.Text.Json.JsonSerializer.Serialize(new { version = 1, records }));
+        var reader = new Reader(E(("folder", title), ("product-name", title)) with { Companies = ["Reed Works"] });
+        await using var lab = new RecognitionReviewTests.Lab(entry: Entry(title, @"C:\synthetic\midnight"), titleIndex: index, reader: reader);
+        lab.Catalog.Works = works;
+        lab.Catalog.ReleaseRows = [.. works.Select(w => new ReleaseIdentity("r" + w.Id, w.Id, title, title, "digital", null))];
+        await lab.Init();
+        var id = await lab.Queue.EnqueueAsync("a", RecognitionMode.MissingMetadata, true);
+        await lab.Queue.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var result = lab.Queue.RequireCurrentResult(id);
+        Assert.Equal("710", AutomaticRecognitionPolicy.Select(result)?.Work.Id);
+        Assert.Equal(5, result.Candidates.Length);
+        var extra = Assert.Single(result.AdditionalCompetitors);
+        Assert.Empty(extra.Tags); Assert.Empty(extra.Description); Assert.NotNull(extra.CatalogIdentity);
+        Assert.Empty(result.WithoutEnrichment().AdditionalCompetitors);
+        Assert.DoesNotContain("AdditionalCompetitors", System.Text.Json.JsonSerializer.Serialize(result), StringComparison.OrdinalIgnoreCase);
+        if (publisherRemoved) works[0] = works[0] with { CatalogIdentity = null };
+        var decision = await lab.Reviews.ApplyAutomaticAsync(id, default);
+        Assert.Equal(!publisherRemoved, decision.IsCommitted);
+        Assert.Equal(publisherRemoved ? null : "710", Assert.Single(lab.Library.Snapshot.Entries).Metadata?.Id);
     }
 
     [Theory]

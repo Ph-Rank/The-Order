@@ -11,6 +11,33 @@ public sealed class LibraryBackupTransactionTests
     private static readonly NativeLibraryCodec Codec = new();
     private static byte[] Document(params LibraryEntry[] entries) => Codec.Encode([.. entries], Clock);
     private static TransactionalLibrary Open(SessionMemoryDisk disk) => TransactionalLibrary.Open(Codec, new SessionMemoryPersistence(disk));
+
+    [Fact]
+    public async Task EightAspectBackupAndFailedEditKeepManualScoresBoundToTheirEntry()
+    {
+        var scores = new RatingAspects(9, 8, 9, 7, 6, 9, 5, 8);
+        var entry = Entry() with { RatingAspects = scores, PersonalRating = scores.Average };
+        var disk = new SessionMemoryDisk { Main = Document(entry, Entry("Unrated") with { Id = "b" }) };
+        await using var library = Open(disk);
+        var backup = await library.ExportPortableAsync();
+        var details = await library.DetailsAsync(entry.Id);
+        disk.Fail = true;
+        await Assert.ThrowsAsync<IOException>(() => library.SavePersonalAsync(details.Token, new() { AspectScores = new(true, null) }));
+        Assert.Equal(scores, Codec.Decode(disk.Main!)[0].RatingAspects);
+        Assert.Equal(scores, library.Snapshot.Entries[0].RatingAspects);
+        disk.Fail = false;
+        await library.SavePersonalAsync(details.Token, new() { AspectScores = new(true, null) });
+        var preview = await library.PreviewRestoreAsync(backup, LibraryRestoreMode.ReplaceLibrary);
+        await library.RestoreAsync(preview, (before, _, _) =>
+        {
+            Assert.Null(Codec.Decode(before)[0].PersonalRating);
+            return Task.CompletedTask;
+        });
+        var restored = Codec.Decode(disk.Main!);
+        Assert.Equal(scores, restored.Single(e => e.Id == entry.Id).RatingAspects);
+        Assert.Equal(scores.Average, restored.Single(e => e.Id == entry.Id).PersonalRating);
+        Assert.Null(restored.Single(e => e.Id == "b").PersonalRating);
+    }
     [Fact]
     public async Task AppendPreviewCountsDuplicatesAndPreservesCurrentPersonalRecord()
     {
