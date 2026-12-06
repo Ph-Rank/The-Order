@@ -21,10 +21,9 @@ public sealed partial class LibraryPage
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Visit(VisualTreeHelper.GetChild(node, i));
         }
         Visit(this);
-        // A missing/slow remote image uses the existing placeholder. Offline startup must
-        // not wait indefinitely for remote artwork, while cached/local first-screen images
-        // normally settle under the loading surface.
-        try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(6)); }
+        // Give ready-to-decode artwork a short grace period. Slow covers keep their
+        // placeholders and continue loading while the shelf is usable.
+        try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromMilliseconds(250)); }
         catch (TimeoutException) { }
     }
 }

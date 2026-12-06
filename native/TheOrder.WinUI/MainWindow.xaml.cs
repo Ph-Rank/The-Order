@@ -259,7 +259,7 @@ public sealed partial class MainWindow : Window
                 if (!Sessions.Ready || !ViewModel.IsLoaded || ViewModel.Notice.Outcome == ClientOutcome.LoadFailure)
                     throw new IOException("Startup library unavailable");
                 await LoadMaterialPreferencesAsync(); await LoadRecognitionPreferencesAsync(); await browsingSettings.InitializeAsync();
-                await online.CheckCredentialAsync(); await updates.ReadReceiptAsync(); await nextMoeSettings.InitializeAsync(); await bangumiSettings.InitializeAsync();
+                await online.CheckCredentialAsync(); await updates.ReadReceiptAsync(); await nextMoeSettings.InitializeAsync(); await bangumiSettings.LoadStoredAsync();
                 await settingsPage.Vndb.InitializeAsync();
                 RefreshCatalogStatus();
                 RefreshLibraryAccessStatus();
@@ -267,7 +267,9 @@ public sealed partial class MainWindow : Window
             if (startupFrameCapture is not null) await startupFrameCapture;
             RevealStartupHome();
             if (!commandsBlocked && !Sessions.Closing) { updateTimer?.Start(); libraryPage.FocusResults(); }
-            backgroundInitialization = InitializeBackgroundAsync();
+            // Local access is already restored. Network account checks belong to the background lifetime.
+            backgroundInitialization = Task.WhenAll(InitializeBackgroundAsync(),
+                commandsBlocked || Sessions.Closing ? Task.CompletedTask : bangumiSettings.VerifyStoredOAuthAsync());
             if (Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test
                 && Environment.GetEnvironmentVariable("THE_ORDER_NATIVE_PLAYGROUND_OPEN") == "1")
                 await Navigate(WorkspacePage.Playground);

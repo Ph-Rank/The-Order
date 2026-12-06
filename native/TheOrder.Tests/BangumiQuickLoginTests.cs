@@ -107,6 +107,34 @@ public sealed class BangumiQuickLoginTests
         var again = Fixture(); again.Store.Value = f.Store.Value; again.OAuth.Configured = false; again.Clock.Now = f.Clock.Now;
         await Assert.ThrowsAsync<BangumiAuthorizationException>(() => again.Auth.InitializeAsync(default)); Assert.False(again.Access.Capture().Authorized);
     }
+    [Fact] public async Task StoredOAuthLoadsBeforeTheNetworkCheckAndCancelsOnShutdown()
+    {
+        var f = Fixture();
+        f.Store.Value = BangumiCredential.OAuth(Access, Refresh, f.Clock.Now.AddHours(1), Service, "123");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new Handler(async (_, cancellation) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+            return Json("""{"id":123,"username":"synthetic","nickname":"Synthetic"}""");
+        }));
+        var model = new BangumiSettingsViewModel(new(f.Store, new BangumiAccountProvider(http), f.Access, f.OAuth, f.Clock));
+        await model.LoadStoredAsync();
+        Assert.True(model.HasAuthorization);
+        Assert.True(f.Access.Capture().Authorized);
+        Assert.False(entered.Task.IsCompleted);
+
+        var verification = model.VerifyStoredOAuthAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(model.Busy);
+        Assert.False(verification.IsCompleted);
+        await model.DrainAsync();
+        await verification;
+        Assert.False(model.Busy);
+        Assert.True(f.Access.Capture().Authorized);
+        Assert.Equal(0, f.Store.Writes);
+    }
+
     [Fact] public async Task StoredRefreshTokensCannotBeSentToANewService()
     {
         var f = Fixture(); await f.Auth.SignInAsync(default); f.Clock.Now = f.Clock.Now.AddMinutes(56); f.OAuth.Service = new("https://another.example/");

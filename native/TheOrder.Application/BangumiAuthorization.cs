@@ -177,6 +177,12 @@ public sealed class BangumiAuthorization(IBangumiCredentialStore store, IBangumi
     }
     public async Task InitializeAsync(CancellationToken cancellation)
     {
+        await LoadStoredAsync(cancellation).ConfigureAwait(false);
+        await VerifyStoredOAuthAsync(cancellation).ConfigureAwait(false);
+    }
+
+    public async Task LoadStoredAsync(CancellationToken cancellation)
+    {
         await serial.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
@@ -187,6 +193,15 @@ public sealed class BangumiAuthorization(IBangumiCredentialStore store, IBangumi
             access.Replace(saved?.WithSecrets((token, _) => token), saved?.Expires, time);
             if (scope != access.Capture().Scope) Account = null;
             if (RequiresLogin) access.Reject(access.Capture());
+        }
+        finally { serial.Release(); }
+    }
+
+    public async Task VerifyStoredOAuthAsync(CancellationToken cancellation)
+    {
+        await serial.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
             if (NeedsRefresh) await RefreshCoreAsync(cancellation).ConfigureAwait(false);
             else if (saved is { IsOAuth: true } credential && !ReauthorizationRequired)
             {

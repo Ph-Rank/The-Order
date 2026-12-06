@@ -19,6 +19,9 @@ public sealed class BangumiSettingsViewModel(BangumiAuthorization authorization)
         : NeedsReauthorization ? "授权已失效，请重新连接 Bangumi。" : !HasAuthorization ? "未连接 · 使用匿名访问"
         : authorization.Account is { } account ? "已连接 · " + account.Name + "（@" + account.Username + "）" : "已保存授权";
     public Task InitializeAsync() => Run(authorization.InitializeAsync, "", "正在读取本机授权…");
+    public Task LoadStoredAsync() => Run(authorization.LoadStoredAsync, "", "正在读取本机授权…");
+    public Task VerifyStoredOAuthAsync() => authorization.UsesQuickLogin
+        ? Run(authorization.VerifyStoredOAuthAsync, "", "正在校验番组计划授权…") : Task.CompletedTask;
     public Task SaveAsync(string token) => Run(cancellation => authorization.SaveAsync(token, cancellation),
         "授权已保存，返回作品并刷新关联即可查看。", "正在验证授权…");
     public Task SignInAsync() => Run(authorization.SignInAsync, "快捷登录成功，返回作品并刷新关联即可查看。", "请在系统浏览器中登录并同意授权…");
