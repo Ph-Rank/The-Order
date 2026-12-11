@@ -5,7 +5,7 @@
       "theorder.application": {
         "type": "Project",
         "dependencies": {
-          "TheOrder.Domain": "[1.1.0, )"
+          "TheOrder.Domain": "[1.3.2-beta.2, )"
         }
       },
       "theorder.domain": {

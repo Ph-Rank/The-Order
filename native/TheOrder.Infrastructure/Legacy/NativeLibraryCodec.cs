@@ -19,14 +19,15 @@ public sealed class NativeLibraryCodec : ILibraryCodec
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or OverflowException or ArgumentException)
         { throw new InvalidDataException("原生 session JSON 无效。", e); }
     }
-    private ImmutableArray<LibraryEntry> DecodeCore(ReadOnlyMemory<byte> document)
+    private ImmutableArray<LibraryEntry> DecodeCore(ReadOnlyMemory<byte> document, bool readOnly = false)
     {
         JsonDocument input;
         try { input = LegacyLibraryReader.Open(document); }
         catch (JsonException error) { throw new InvalidDataException("旧版书架 JSON 无效。", error); }
         using var json = input;
         ImmutableArray<LibraryEntry> entries;
-        try { entries = LegacyLibraryCodec.NormalizeDocument(json.RootElement, preservePathSpelling: true); }
+        // Only validated native checkpoints awaiting the recording minimum may be excluded from the total.
+        try { entries = LegacyLibraryCodec.NormalizeDocument(json.RootElement, preservePathSpelling: !readOnly, validateSessionTotals: false); }
         catch (JsonException error) { throw new InvalidDataException("旧版书架 JSON 无效。", error); }
         var games = json.RootElement.GetProperty("games");
         var extras = new List<(int Row, NativeExtras Value)>();
@@ -34,7 +35,7 @@ public sealed class NativeLibraryCodec : ILibraryCodec
         foreach (var game in games.EnumerateArray())
         {
             row++;
-            if (game.TryGetProperty("nativeExtras", out var x))
+            if (!readOnly && game.TryGetProperty("nativeExtras", out var x))
             {
                 if (x.ValueKind != JsonValueKind.Object || !x.TryGetProperty("version", out var v) || !v.TryGetInt32(out var version)) throw new InvalidDataException("缺少扩展资料版本。");
                 if (version is < 1 or > 9) throw new UnsupportedExtrasSchemaException();
@@ -81,22 +82,32 @@ public sealed class NativeLibraryCodec : ILibraryCodec
         foreach (var game in games.EnumerateArray())
         {
             var entry = entries[++row];
+            if (entry.Sessions.IsEmpty) continue;
             ImmutableArray<PlaySession>.Builder? sessions = null;
             var index = -1;
+            long recordedSeconds = 0;
             foreach (var session in game.GetProperty("sessions").EnumerateArray())
             {
-                index++;
-                if (!session.TryGetProperty("native", out var marker)) continue;
-                var native = NativeSessionCodec.Read(marker, session.GetProperty("seconds").GetInt64());
+                var legacySession = entry.Sessions[++index];
+                NativeSession? native = null;
+                if (session.TryGetProperty("native", out var marker))
+                {
+                    try { native = NativeSessionCodec.Read(marker, session.GetProperty("seconds").GetInt64()); }
+                    catch (UnsupportedSessionSchemaException) when (readOnly) { }
+                }
+                if (native?.AwaitingRecordingMinimum != true) recordedSeconds += legacySession.Seconds;
+                if (native is null || readOnly && !native.AwaitingRecordingMinimum) continue;
                 sessions ??= entry.Sessions.ToBuilder();
-                sessions[index] = entry.Sessions[index] with { Native = native };
+                sessions[index] = legacySession with { Native = native };
             }
+            if (recordedSeconds > entry.TotalPlaySeconds)
+                throw new InvalidDataException("已记录的会话时长超过书架累计游玩时长。原文件未修改。");
             if (sessions is null) continue;
             changed ??= entries.ToBuilder();
             changed[row] = entry with { Sessions = sessions.MoveToImmutable() };
         }
-        if (changed is not null) ValidateSessionBindings(changed);
-        // Ordinary rows already passed legacy validation, including the playtime bound.
+        if (changed is not null && !readOnly) ValidateSessionBindings(changed);
+        // Ordinary rows already passed structural and recorded-playtime validation.
         // Only augmented rows have additional domain fields that require validation.
         foreach (var (position, x) in extras)
         {
@@ -138,8 +149,8 @@ public sealed class NativeLibraryCodec : ILibraryCodec
     {
         ImmutableArray<LibraryEntry> entries;
         try { entries = Decode(document); }
-        catch (UnsupportedExtrasSchemaException) { return new(LibraryAccess.ValidReadOnly, legacy.Decode(document), null, "当前版本只能读取，不能覆盖未来扩展字段。"); }
-        catch (UnsupportedSessionSchemaException) { return new(LibraryAccess.ValidReadOnly, legacy.Decode(document), null, "UnsupportedSessionSchema：当前版本只能读取，不能覆盖未来 Session 字段。"); }
+        catch (UnsupportedExtrasSchemaException) { return new(LibraryAccess.ValidReadOnly, DecodeCore(document, readOnly: true), null, "当前版本只能读取，不能覆盖未来扩展字段。"); }
+        catch (UnsupportedSessionSchemaException) { return new(LibraryAccess.ValidReadOnly, DecodeCore(document, readOnly: true), null, "UnsupportedSessionSchema：当前版本只能读取，不能覆盖未来 Session 字段。"); }
         catch (InvalidDataException e) { return new(LibraryAccess.InvalidInput, [], null, e.Message); }
         try { return new(LibraryAccess.ValidWritable, entries, Encode(entries, exportedAt)); }
         catch (LibraryWriteLimitException e) { return new(LibraryAccess.ValidReadOnly, entries, null, e.Message); }

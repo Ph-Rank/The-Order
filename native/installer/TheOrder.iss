@@ -105,6 +105,27 @@ Filename: "{app}\TheOrder.exe"; Description: "打开 The Order"; Flags: nowait p
 Type: files; Name: "{app}\active-profile.json"
 
 [Code]
+// Inno Setup 6 runs as a 32-bit process even when installing to 64-bit Windows.
+type
+  TProcessEntry32W = record
+    Size, Usage, ProcessId, DefaultHeapId, ModuleId, ThreadCount, ParentProcessId: Cardinal;
+    Priority: Integer;
+    Flags: Cardinal;
+    ImageName: array[0..259] of Char;
+  end;
+
+function CreateToolhelp32Snapshot(Flags, ProcessId: Cardinal): Cardinal;
+  external 'CreateToolhelp32Snapshot@kernel32.dll stdcall';
+function Process32FirstW(Snapshot: Cardinal; var Entry: TProcessEntry32W): Boolean;
+  external 'Process32FirstW@kernel32.dll stdcall';
+function Process32NextW(Snapshot: Cardinal; var Entry: TProcessEntry32W): Boolean;
+  external 'Process32NextW@kernel32.dll stdcall';
+function OpenProcess(Access: Cardinal; InheritHandle: Boolean; ProcessId: Cardinal): Cardinal;
+  external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageNameW(Process, Flags: Cardinal; Image: String; var Count: Cardinal): Boolean;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function CloseHandle(Handle: Cardinal): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
 function GetFileAttributesW(Name: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 #include "PayloadFiles.iss"
@@ -119,30 +140,57 @@ begin
   else Result := ExpandConstant('{app}\Assets\Brand.Dark.ico');
 end;
 
+function ReadProcessPath(ProcessId: Cardinal; var Image: String): Boolean;
+var
+  Process, Count: Cardinal;
+begin
+  Result := False;
+  Process := OpenProcess($1000, False, ProcessId);  // PROCESS_QUERY_LIMITED_INFORMATION
+  if Process = 0 then Exit;
+  try
+    Count := 32768;
+    SetLength(Image, Count);
+    Result := QueryFullProcessImageNameW(Process, 0, Image, Count);
+    if Result then SetLength(Image, Count);
+  finally
+    CloseHandle(Process);
+  end;
+end;
+
 function RunningError: String;
 var
-  Locator, Service, Processes, Process: Variant;
-  ProcessIndex: Integer;
-  ProcessPath: String;
+  Snapshot: Cardinal;
+  Entry: TProcessEntry32W;
+  Index: Integer;
+  ImageName, ProcessPath, Target: String;
 begin
-  Result := '';
+  Result := '无法确认 The Order 是否已退出，本次操作未开始。请稍后重试。';
+  Snapshot := CreateToolhelp32Snapshot(2, 0);  // TH32CS_SNAPPROCESS
+  if Snapshot = $FFFFFFFF then Exit;
   try
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Processes := Service.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name = ''TheOrder.WinUI.exe'' OR Name = ''TheOrder.MigrationTool.exe''');
-    for ProcessIndex := 0 to Processes.Count - 1 do begin
-      Process := Processes.ItemIndex(ProcessIndex);
-      if VarIsNull(Process.ExecutablePath) then begin
-        Result := '无法确认运行中的程序路径，未开始安装。'; Exit;
+    Entry.Size := 556;  // sizeof(PROCESSENTRY32W) in the 32-bit installer
+    if not Process32FirstW(Snapshot, Entry) then Exit;
+    Target := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+    repeat
+      ImageName := '';
+      for Index := 0 to 259 do begin
+        if Entry.ImageName[Index] = #0 then Break;
+        ImageName := ImageName + Entry.ImageName[Index];
       end;
-      ProcessPath := Process.ExecutablePath;
-      if (CompareText(ExtractFileDir(ProcessPath), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0) or
-         (Pos(LowerCase(RemoveBackslashUnlessRoot(ExpandConstant('{app}')) + '\Tools\LibraryMigration\'), LowerCase(ProcessPath)) = 1) then begin
-        Result := '这个 The Order 仍在运行。请先从其托盘正常退出，再安装或卸载。'; Exit;
+      if (CompareText(ImageName, 'TheOrder.WinUI.exe') = 0) or
+         (CompareText(ImageName, 'TheOrder.MigrationTool.exe') = 0) then begin
+        if not ReadProcessPath(Entry.ProcessId, ProcessPath) then begin
+          Result := '无法确认运行中的程序路径，本次操作未开始。'; Exit;
+        end;
+        if (CompareText(ExtractFileDir(ProcessPath), Target) = 0) or
+           (Pos(LowerCase(Target + '\Tools\LibraryMigration\'), LowerCase(ProcessPath)) = 1) then begin
+          Result := '这个 The Order 仍在运行。请先从其托盘正常退出，再安装或卸载。'; Exit;
+        end;
       end;
-    end;
-  except
-    Result := '无法确认 The Order 是否已退出，本次操作未开始。请稍后重试。';
+    until not Process32NextW(Snapshot, Entry);
+    if DLLGetLastError = 18 then Result := '';  // ERROR_NO_MORE_FILES
+  finally
+    CloseHandle(Snapshot);
   end;
 end;
 

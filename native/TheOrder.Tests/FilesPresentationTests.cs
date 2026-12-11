@@ -9,6 +9,22 @@ namespace TheOrder.Tests;
 
 public sealed class FilesPresentationTests
 {
+    [Fact]
+    public void ChoosingTheMovedFolderRelocatesLocalPathsAndKeepsExternalSettings()
+    {
+        var install = new Installation("install", @"D:\Games\旧名称", @"D:\Games\旧名称\Bin\play.exe", ["--option"], @"D:\Games\旧名称")
+        { SaveFolder = @"E:\MySaves", Compatibility = new(HighDpi: true) };
+        var draft = new InstallationDraft(new(install, PreflightStatus.NotFound, "旧目录不存在", true));
+        draft.SelectFolder(@"D:\Games\新名称");
+        Assert.Equal(install.Id, draft.Input.Id);
+        Assert.Equal(@"D:\Games\新名称\Bin\play.exe", draft.Input.Executable);
+        Assert.Equal(@"D:\Games\新名称", Path.TrimEndingDirectorySeparator(draft.Input.WorkingDirectory!));
+        Assert.Equal(install.SaveFolder, draft.Input.SaveFolder);
+        Assert.Equal(install.Arguments, draft.Input.Arguments, StringComparer.Ordinal);
+        Assert.True(draft.Input.Preferred);
+        Assert.True(draft.Input.Compatibility!.HighDpi);
+    }
+
     private static TaskCompletionSource<T> Gate<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static InstallationView View(string id) => new(new(new(Guid.Empty, id, Guid.Empty, [], null), [], null), []);
     private static WorkspaceViewModel Workspace(Library client) => new(client, new Preferences(), new("synthetic"), new LegacyClientTextRules());

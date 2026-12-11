@@ -40,13 +40,15 @@ public sealed class FilesystemIdentityTests : IDisposable
         Directory.Move(Target, Target + "-moved");
         Assert.Equal(PreflightStatus.BrokenLink, identity.Inspect(link).Status);
     }
-    [Fact] public async Task AliasIsDuplicateAcrossGamesAndUnavailableHistoryIsRetained()
+    [Fact] public async Task AliasIsDuplicateAcrossGamesAndAnAbsentSiblingDoesNotBlockImport()
     {
         var link = Junction("alias", Target); var service = new InstallationPreflightService(identity);
         var duplicate = await service.CheckAsync(link, [new("old", "已入库", "install", Target)]);
         Assert.Equal(PreflightStatus.SameTargetViaAlias, duplicate.Path.Status); Assert.Equal("old", duplicate.Duplicate!.GameId);
-        var unknown = await service.CheckAsync(Target, [new("gone", "离线", "missing", Path.Combine(root, "gone"))]);
-        Assert.False(unknown.CanAttach); Assert.Equal(DuplicateStatus.Indeterminate, unknown.DuplicateStatus);
+        var missing = Path.Combine(root, "gone");
+        Assert.True(identity.Inspect(missing).MissingUnderObservedDirectory);
+        var unique = await service.CheckAsync(Target, [new("gone", "离线", "missing", missing)]);
+        Assert.True(unique.CanAttach); Assert.Equal(DuplicateStatus.ConfirmedUnique, unique.DuplicateStatus);
     }
     [Fact] public void RenamePreservesIdentityButInvalidatesPathSnapshot()
     {

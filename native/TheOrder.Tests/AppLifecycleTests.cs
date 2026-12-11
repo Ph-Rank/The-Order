@@ -283,6 +283,32 @@ public sealed class AppLifecycleTests
         Assert.Equal(life == SessionLifecycle.Open && paused, value.CanResume);
     }
     [Fact]
+    public async Task FailedExitSaveRemainsVisibleUntilCheckpointRetryCommits()
+    {
+        await using var rig = new SessionTestRig();
+        await rig.Start();
+        await rig.Engine.SampleAsync();
+        await rig.Advance(15);
+        rig.Disk.Fail = true;
+        await rig.Engine.ObserveFactAsync(rig.Fact(ProcessEventKind.ProcessExited, exit: rig.Clock.Utc));
+
+        Assert.Equal(SessionLifecycle.Completed, rig.Engine.Snapshot.Session!.Native!.Lifecycle);
+        var failed = SessionPresentation.From(rig.Engine.Snapshot, rig.Library.Snapshot, true);
+        Assert.Equal(UiText.Get("记录保存或验证失败，计时已冻结"), failed.State);
+        Assert.Equal(1000, rig.Library.Snapshot.Entries[0].TotalPlaySeconds);
+
+        await using var host = Host(rig);
+        await host.InitializeAsync();
+        rig.Disk.Fail = false;
+        await host.CheckpointAsync();
+        await host.CheckpointAsync();
+        Assert.Null(host.Error);
+        Assert.Equal(1015, rig.Library.Snapshot.Entries[0].TotalPlaySeconds);
+        Assert.Equal(6, rig.Library.Snapshot.Entries[0].PlayCount);
+        Assert.Equal(UiText.Get("已确认游戏退出"),
+            SessionPresentation.From(rig.Engine.Snapshot, rig.Library.Snapshot, true).State);
+    }
+    [Fact]
     public async Task PresentationCommandsPauseGapAndResumeDoNotCreateAnotherInvocation()
     {
         await using var rig = new SessionTestRig(); await rig.Start(); await using var host = Host(rig); await host.InitializeAsync();

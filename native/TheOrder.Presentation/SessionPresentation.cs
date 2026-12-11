@@ -13,10 +13,11 @@ public sealed record SessionPresentation(string Title, string State, string Dura
         if (session is null || n is null) return new(UiText.Get("当前没有游玩会话"), "", "", "", false, false);
         var state = n.Lifecycle switch
         {
+            _ when snapshot!.Error is not null => UiText.Get("记录保存或验证失败，计时已冻结"),
+            SessionLifecycle.Completed when n.AwaitingRecordingMinimum => UiText.Get("本次未满 5 分钟，未计入游玩历史"),
             SessionLifecycle.Completed => UiText.Get("已确认游戏退出"),
             SessionLifecycle.Incomplete => UiText.Get("上次会话未能确认完整结束"),
             SessionLifecycle.RecoveryPending => UiText.Get("会话已保存，等待下次恢复"),
-            _ when snapshot!.Error is not null => UiText.Get("记录保存或验证失败，计时已冻结"),
             _ when n.UserPaused => UiText.Get("计时已暂停；游戏可能仍在运行"),
             _ when snapshot!.Tracking == SessionTracking.CurrentProcessOnly => UiText.Get("追踪受限：仅观察当前进程"),
             _ when snapshot!.Tracking != SessionTracking.LaunchScope => UiText.Get("追踪受限：当前进程状态未确认"),

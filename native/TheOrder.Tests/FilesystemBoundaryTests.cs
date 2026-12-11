@@ -109,20 +109,56 @@ public sealed class FilesystemBoundaryTests
         Assert.Throws<InvalidDataException>(() => new WindowsScanFilesystem().Enumerate(childObservation, rootObservation).ToArray());
     }
 
-    [Theory][InlineData(false)][InlineData(true)]
-    public async Task UnknownHistoryRejectsWholeBatchAndPreservesHistory(bool physicallyMissing)
+    [Fact]
+    public async Task InaccessibleHistoryRejectsWholeBatchAndPreservesHistory()
     {
         using var lab = new Lab(); var old = lab.Directory("old"); var a = lab.Game("a", "game.exe"); var b = lab.Game("b", "game.exe");
-        if (physicallyMissing) lab.MoveAside(old);
         var entry = new LibraryEntry("old", "historical", false, null, [new("install", old, null, [])], "install", "planned", null, false, [], [], "keep", 0, 0, [], Time, null, null, null, new(false, null));
         var persistence = new CountingPersistence(Codec.Encode([entry], Time));
-        var identity = new HookIdentity((p, _) => p == old && !physicallyMissing ? new(PreflightStatus.AccessDenied, null, "denied") : null);
+        var identity = new HookIdentity((p, _) => p == old ? new(PreflightStatus.AccessDenied, null, "denied") : null);
         await using var client = Client(persistence); await client.LoadAsync(default);
         var files = Files(client, identity); var candidates = ImmutableArray.Create(Candidate(a), Candidate(b));
         var before = persistence.Bytes.ToArray(); var result = await files.ImportAsync(candidates, default);
         Assert.Equal(ClientOutcome.ValidationFailure, result.Outcome); Assert.Contains("无法确认是否重复", result.Message);
         Assert.Equal(0, persistence.Writes); Assert.Equal(before, persistence.Bytes);
         Assert.Equal(old, Assert.Single(Codec.Decode(persistence.Bytes)).Installations[0].Folder);
+    }
+
+    [Fact]
+    public async Task RenamedHistoryDoesNotDisableUnrelatedImportsAndKeepsTheOriginalEntry()
+    {
+        using var lab = new Lab();
+        var old = lab.Game("old", "game.exe");
+        var fresh = lab.Game("new", "game.exe");
+        var entry = new LibraryEntry("old", "原作品", true, null, [new("install", old, null, [])], "install", "planned", 8, true,
+            [], [], "keep", 45, 1, [], Time, Time, null, null, new(false, null));
+        lab.MoveAside(old);
+        var persistence = new CountingPersistence(Codec.Encode([entry], Time));
+        var identity = new WindowsFilesystemIdentity();
+        await using var client = Client(persistence); await client.LoadAsync(default);
+        var files = Files(client, identity);
+        var scanned = await files.ScanAsync(fresh, null, default);
+        Assert.True(Assert.Single(scanned.Candidates).Preflight.CanAttach);
+        var result = await files.ImportAsync(scanned.Candidates, default);
+        Assert.True(result.IsCommitted);
+        Assert.Single(result.ImportedGameIds);
+        var retained = Codec.Decode(persistence.Bytes).Single(i => i.Id == entry.Id);
+        Assert.Equal(old, Assert.Single(retained.Installations).Folder);
+        Assert.Equal(8d, retained.PersonalRating);
+        Assert.Equal(45L, retained.TotalPlaySeconds);
+        Assert.Equal("keep", retained.Notes);
+
+        var installation = await files.InstallationsAsync(entry.Id, default);
+        var moved = old + "-old";
+        var relocation = await files.SaveAsync(installation.Details,
+            new InstallationInput("install", moved, Path.Combine(moved, "game.exe"), null, [], true), default);
+        Assert.True(relocation.IsCommitted);
+        var linked = Codec.Decode(persistence.Bytes).Single(i => i.Id == entry.Id);
+        Assert.Equal(moved, Assert.Single(linked.Installations).Folder);
+        Assert.Equal("install", linked.PreferredInstallationId);
+        Assert.Equal(retained.PersonalRating, linked.PersonalRating);
+        Assert.Equal(retained.TotalPlaySeconds, linked.TotalPlaySeconds);
+        Assert.Equal(retained.Notes, linked.Notes);
     }
 
     [Theory][InlineData("ordinary")][InlineData("junction")][InlineData("removed")][InlineData("renamed")]

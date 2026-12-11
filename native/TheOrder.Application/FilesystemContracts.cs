@@ -18,6 +18,7 @@ public sealed record PathObservation(string StoredPath, string DisplayPath, stri
 public sealed record PathPreflight(PreflightStatus Status, PathObservation? Observation, string Message, int NativeError = 0)
 {
     public bool IsValid => Status == PreflightStatus.Valid && Observation is not null;
+    public bool MissingUnderObservedDirectory { get; init; }
 }
 public interface IFilesystemIdentity
 {
@@ -57,13 +58,21 @@ public sealed class InstallationPreflightService(IFilesystemIdentity filesystem)
             cancellation.ThrowIfCancellationRequested();
             var known = record.Installation; var other = record.Path;
             // An unavailable historical folder remains in the library. Identical stored strings are still duplicates.
-            var sameString = string.Equals(candidate.Observation!.DisplayPath, Normalize(known.Folder), StringComparison.OrdinalIgnoreCase);
+            var savedPath = Normalize(known.Folder);
+            var display = candidate.Observation!.DisplayPath;
+            var sameString = string.Equals(display, savedPath, StringComparison.OrdinalIgnoreCase);
             if (sameString && !other.IsValid || other.IsValid && other.Observation!.Identity == candidate.Observation.Identity)
                 return new(candidate with { Status = sameString ? PreflightStatus.DuplicateExistingInstall : PreflightStatus.SameTargetViaAlias,
                     Message = UiText.Format($"此目录已属于「{known.GameName}」，请核对已有安装。") }, known);
             if (other.IsValid && (Within(candidate.Observation.FinalPath, other.Observation!.FinalPath) || Within(other.Observation.FinalPath, candidate.Observation.FinalPath)))
                 return new(candidate with { Status = PreflightStatus.DuplicateExistingInstall, Message = UiText.Format($"目录与「{known.GameName}」的安装范围重叠。") }, known, true);
-            if (!other.IsValid) unresolved.Add(record);
+            if (!other.IsValid)
+            {
+                if (!other.MissingUnderObservedDirectory) unresolved.Add(record);
+                else if (Within(display, savedPath) || Within(savedPath, display))
+                    return new(candidate with { Status = PreflightStatus.DuplicateExistingInstall,
+                        Message = UiText.Format($"目录与「{known.GameName}」保留的安装范围重叠。请先更新已有安装的位置。") }, known, true);
+            }
         }
         if (unresolved.Count > 0)
             return new(candidate with { Status = PreflightStatus.DuplicateIndeterminate,

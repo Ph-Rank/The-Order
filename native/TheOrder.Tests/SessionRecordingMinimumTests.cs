@@ -1,11 +1,44 @@
 using TheOrder.Application;
 using TheOrder.Domain;
+using TheOrder.Presentation;
 using Xunit;
 
 namespace TheOrder.Tests;
 
 public sealed class SessionRecordingMinimumTests
 {
+    [Theory]
+    [InlineData(180, false, 0)]
+    [InlineData(300, true, 0)]
+    [InlineData(300, true, 3600)]
+    public async Task ProvisionalCheckpointsDoNotUseRecordedPlaytime(int seconds, bool recorded, long historySeconds)
+    {
+        var entry = SessionTestRig.Entry(total: historySeconds, count: historySeconds == 0 ? 0 : 1);
+        if (historySeconds > 0)
+            entry = entry with { Sessions = [new("past", SessionTestRig.Date, SessionTestRig.Date, historySeconds)] };
+        await using var rig = new SessionTestRig(SessionTestRig.Codec.Encode([entry], SessionTestRig.Date), requireRecordingMinimum: true);
+        await rig.Start();
+        await Accrue(rig, 60);
+        await rig.Engine.CheckpointAsync();
+        Assert.Null(rig.Engine.Snapshot.Error);
+        var checkpoint = Assert.Single(SessionTestRig.Codec.Decode(rig.Disk.Main!));
+        Assert.Equal(entry.TotalPlaySeconds, checkpoint.TotalPlaySeconds);
+        Assert.Equal(entry.PlayCount, checkpoint.PlayCount);
+        Assert.Equal(entry.Sessions.ToArray(), checkpoint.RecordedSessions.ToArray());
+        Assert.Equal(60, checkpoint.Sessions[^1].Seconds);
+        Assert.True(checkpoint.Sessions[^1].Native!.AwaitingRecordingMinimum);
+
+        await Accrue(rig, seconds - 60);
+        await rig.Engine.ObserveFactAsync(rig.Fact(ProcessEventKind.ProcessExited, exit: rig.Clock.Utc));
+        var settled = Assert.Single(SessionTestRig.Codec.Decode(rig.Disk.Main!));
+        Assert.Null(rig.Engine.Snapshot.Error);
+        Assert.Equal(historySeconds + (recorded ? seconds : 0), settled.TotalPlaySeconds);
+        Assert.Equal(entry.PlayCount + (recorded ? 1 : 0), settled.PlayCount);
+        Assert.Equal(entry.Sessions.Length + (recorded ? 1 : 0), settled.RecordedSessions.Length);
+        var presentation = SessionPresentation.From(rig.Engine.Snapshot, rig.Library.Snapshot, true);
+        Assert.Equal(UiText.Get(recorded ? "已确认游戏退出" : "本次未满 5 分钟，未计入游玩历史"), presentation.State);
+    }
+
     [Theory]
     [InlineData(299.999, false)]
     [InlineData(300, true)]

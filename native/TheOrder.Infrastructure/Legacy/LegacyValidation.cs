@@ -65,7 +65,7 @@ internal static class LegacyValidation
         return LegacyPathIdentity.Create(s);
     }
 
-    public static void Validate(JsonElement root, CancellationToken cancellationToken)
+    public static void Validate(JsonElement root, CancellationToken cancellationToken, bool validateSessionTotals = true)
     {
         if (S(root, "format") != "kun-gal-manager") Fail("format");
         if (N(root, "version") != 1) Fail("version");
@@ -106,9 +106,10 @@ internal static class LegacyValidation
             foreach (var s in sessions)
             {
                 if (Date(s, "endedAt") < Date(s, "startedAt")) Fail("endedAt");
-                sum += Math.Floor(N(s, "seconds", 366 * 86400));
+                var seconds = N(s, "seconds", 366 * 86400);
+                if (validateSessionTotals) sum += Math.Floor(seconds);
             }
-            if (total < sum) Fail("totalPlaySeconds");
+            if (validateSessionTotals && total < sum) Fail("totalPlaySeconds");
             var metadata = Field(g, "metadata");
             if (metadata.ValueKind != JsonValueKind.Null) Metadata(metadata);
             if (g.TryGetProperty("coverChoice", out var choice))

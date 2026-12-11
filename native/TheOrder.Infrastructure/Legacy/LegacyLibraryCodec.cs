@@ -22,13 +22,14 @@ public sealed class LegacyLibraryCodec : ILibraryCodec
         }
         catch (JsonException e) { throw new InvalidDataException("旧版书架 JSON 无效。", e); }
     }
-    internal static ImmutableArray<LibraryEntry> NormalizeDocument(JsonElement root, bool preservePathSpelling = false)
+    internal static ImmutableArray<LibraryEntry> NormalizeDocument(JsonElement root, bool preservePathSpelling = false,
+        bool validateSessionTotals = true)
     {
-        var entries = LegacyLibraryReader.ReadEntries(root).Select(e => Normalize(e, preservePathSpelling)).ToImmutableArray();
+        var entries = LegacyLibraryReader.ReadEntries(root, validateSessionTotals: validateSessionTotals).Select(e => Normalize(e, preservePathSpelling)).ToImmutableArray();
         // Validate normalized paths and all canonical fields even when the native store
         // preserves their original spelling. Normalization can introduce collisions.
         using var canonical = JsonSerializer.SerializeToDocument(ProjectDocument(entries, "2000-01-01T00:00:00.000Z", preservePathSpelling), Options);
-        LegacyValidation.Validate(canonical.RootElement, default);
+        LegacyValidation.Validate(canonical.RootElement, default, validateSessionTotals);
         return entries;
     }
     public LibraryDocument Inspect(ReadOnlyMemory<byte> document, string exportedAt)

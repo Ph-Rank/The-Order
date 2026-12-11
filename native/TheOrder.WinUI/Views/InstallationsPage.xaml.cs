@@ -132,7 +132,7 @@ public sealed partial class InstallationsPage : Page
     private void OnAdd(object sender, RoutedEventArgs e) { ViewModel.Edit(null); ShowEditor(); }
     private void OnEdit(object sender, RoutedEventArgs e) { if (Selected is { } row) { ViewModel.Edit(row); ShowEditor(); } }
     private void OnCancel(object sender, RoutedEventArgs e) => ViewModel.CancelDraft();
-    private async void OnFolder(object sender, RoutedEventArgs e) => await Pick(ChooseFolder, (draft, value) => draft.Folder = value);
+    private async void OnFolder(object sender, RoutedEventArgs e) => await Pick(ChooseFolder, (draft, value) => draft.SelectFolder(value));
     private async void OnExecutable(object sender, RoutedEventArgs e) => await Pick(ChooseExecutable, (draft, value) => draft.Executable = value);
     private async void OnWorking(object sender, RoutedEventArgs e) => await Pick(ChooseFolder, (draft, value) => draft.WorkingDirectory = value);
     private async void OnSaveFolder(object sender, RoutedEventArgs e) => await Pick(ChooseFolder, (draft, value) => draft.SaveFolder = value);

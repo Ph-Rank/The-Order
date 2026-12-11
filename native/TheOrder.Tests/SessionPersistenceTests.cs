@@ -8,6 +8,15 @@ namespace TheOrder.Tests;
 
 public sealed class SessionPersistenceTests
 {
+    [Fact]
+    public void LegacyRecordedSecondsStillCannotExceedTheBookkeepingTotal()
+    {
+        var entry = SessionTestRig.Entry(total: 0, count: 0) with
+        { Sessions = [new("already-recorded", SessionTestRig.Date, SessionTestRig.Date, 55)] };
+        var bytes = SessionTestRig.Codec.Encode([entry], SessionTestRig.Date);
+        Assert.Equal(LibraryAccess.InvalidInput, SessionTestRig.Codec.Inspect(bytes, SessionTestRig.Date).Access);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

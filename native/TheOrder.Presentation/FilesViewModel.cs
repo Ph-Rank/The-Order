@@ -46,6 +46,27 @@ public sealed class InstallationDraft : ObservableState
     public string Folder { get => folder; set { folder = value; Changed(); } }
     public string Executable { get => executable; set { executable = value; Changed(); } }
     public string WorkingDirectory { get => working; set { working = value; Changed(); } }
+    public void SelectFolder(string path)
+    {
+        if (Path.IsPathFullyQualified(Folder))
+        {
+            Executable = Rebase(Executable);
+            WorkingDirectory = Rebase(WorkingDirectory);
+            SaveFolder = Rebase(SaveFolder);
+            LocaleEmulator = Rebase(LocaleEmulator);
+            ScalingTool = Rebase(ScalingTool);
+            Changed(nameof(LegacyToolsNotice));
+        }
+        Folder = path;
+
+        string Rebase(string value)
+        {
+            if (!Path.IsPathFullyQualified(value)) return value;
+            var relative = Path.GetRelativePath(Folder, value);
+            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith("..\\", StringComparison.Ordinal)) return value;
+            return Path.GetFullPath(relative, path);
+        }
+    }
     public bool Preferred { get => preferred; set { preferred = value; Changed(); } }
     public ObservableCollection<ArgumentDraft> Arguments { get; } = [];
     public InstallationDraft(InstallationRow? row = null)

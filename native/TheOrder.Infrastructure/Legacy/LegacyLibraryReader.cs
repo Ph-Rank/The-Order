@@ -50,9 +50,10 @@ public sealed class LegacyLibraryReader(IIsolatedLibrarySource source, NativeCon
         return JsonDocument.Parse(utf8, new() { MaxDepth = 64 });
     }
 
-    internal static ImmutableArray<LibraryEntry> ReadEntries(JsonElement root, CancellationToken cancellation = default)
+    internal static ImmutableArray<LibraryEntry> ReadEntries(JsonElement root, CancellationToken cancellation = default,
+        bool validateSessionTotals = true)
     {
-        LegacyValidation.Validate(root, cancellation);
+        LegacyValidation.Validate(root, cancellation, validateSessionTotals);
         var dto = root.Deserialize<LegacyLibraryDto>(LegacyJson.Options) ?? throw new InvalidDataException("缺少书架对象。");
         var entries = ImmutableArray.CreateBuilder<LibraryEntry>(dto.Games.Length);
         foreach (var element in root.GetProperty("games").EnumerateArray())

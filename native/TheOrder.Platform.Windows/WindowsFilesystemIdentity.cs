@@ -20,7 +20,7 @@ public sealed class WindowsFilesystemIdentity : IFilesystemIdentity
                 return Failure(PreflightStatus.OtherIOError, UiText.Get("请选择完整的本地或 UNC 路径。"));
             var display = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storedPath));
             // Inspect every lexical ancestor without following its final reparse point. Unknown filters fail closed.
-            bool alias = false; uint tag = 0;
+            bool alias = false, parentIsDirectory = false; uint tag = 0;
             var reparsePaths = ImmutableArray.CreateBuilder<string>();
             var ancestors = new Stack<string>();
             for (string? part = display; part is not null; part = Path.GetDirectoryName(part))
@@ -31,9 +31,15 @@ public sealed class WindowsFilesystemIdentity : IFilesystemIdentity
             while (ancestors.TryPop(out var part))
             {
                 using var entry = Open(part, true);
-                if (entry.IsInvalid) return NativeFailure(Marshal.GetLastWin32Error(), alias);
+                if (entry.IsInvalid)
+                {
+                    var failure = NativeFailure(Marshal.GetLastWin32Error(), alias);
+                    return parentIsDirectory && failure.Status == PreflightStatus.NotFound
+                        ? failure with { MissingUnderObservedDirectory = true } : failure;
+                }
                 if (!TryAttributes(entry, out var info, out var error))
                     return AttributeFailure(error, alias);
+                parentIsDirectory = (info.Attributes & (uint)FileAttributes.Directory) != 0;
                 if ((info.Attributes & ReparseAttribute) == 0) continue;
                 alias = true; tag = info.Tag;
                 reparsePaths.Add(part);

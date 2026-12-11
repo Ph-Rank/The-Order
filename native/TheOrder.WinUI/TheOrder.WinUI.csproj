@@ -5,6 +5,7 @@
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <NativePowerShellExecutable Condition="'$(NativePowerShellExecutable)' == ''">pwsh.exe</NativePowerShellExecutable>
     <UseWinUI>true</UseWinUI>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <DefineConstants Condition="'$(NativeProductionCandidate)' == 'true'">$(DefineConstants);NATIVE_PRODUCTION_CANDIDATE</DefineConstants>
@@ -19,6 +20,12 @@
     <ApplicationIcon>Assets/Brand.Light.ico</ApplicationIcon>
     <GitHubFeedbackClientId Condition="'$(GitHubFeedbackClientId)' == ''">Iv23liQYcS11mBJONubq</GitHubFeedbackClientId>
   </PropertyGroup>
+  <!-- Service the embedded .NET runtime independently of the Windows SDK reference pack. -->
+  <Target Name="SelectServicedDotNetRuntime" BeforeTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="10.0.16" />
+    </ItemGroup>
+  </Target>
   <ItemGroup Condition="'$(GitHubFeedbackClientId)' != ''">
     <AssemblyMetadata Include="GitHubFeedbackClientId" Value="$(GitHubFeedbackClientId)" />
   </ItemGroup>
@@ -79,7 +86,7 @@
     </ItemGroup>
   </Target>
   <Target Name="BuildMaterialEffectMetadata" BeforeTargets="CoreCompile">
-    <Exec Command="pwsh.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/../scripts/build-material-effects.ps1&quot; -Source &quot;$(MSBuildProjectDirectory)/Materials/Native/ChannelEffects.cpp&quot; -OutputDirectory &quot;$(MSBuildProjectDirectory)/$(IntermediateOutputPath)material-native&quot;" />
+    <Exec Command="&quot;$(NativePowerShellExecutable)&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/../scripts/build-material-effects.ps1&quot; -Source &quot;$(MSBuildProjectDirectory)/Materials/Native/ChannelEffects.cpp&quot; -OutputDirectory &quot;$(MSBuildProjectDirectory)/$(IntermediateOutputPath)material-native&quot;" />
   </Target>
   <Target Name="CopyMaterialEffectMetadata" AfterTargets="Build">
     <Copy SourceFiles="$(IntermediateOutputPath)material-native/TheOrder.MaterialEffects.dll" DestinationFolder="$(TargetDir)" />
@@ -88,7 +95,7 @@
     <ItemGroup><ResolvedFileToPublish Include="$(IntermediateOutputPath)material-native/TheOrder.MaterialEffects.dll"><RelativePath>TheOrder.MaterialEffects.dll</RelativePath><CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory></ResolvedFileToPublish></ItemGroup>
   </Target>
   <Target Name="BuildOpticalMaterial" BeforeTargets="CoreCompile">
-    <Exec Command="pwsh.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/../scripts/build-optical-material.ps1&quot; -Source &quot;$(MSBuildProjectDirectory)/Materials/Native/OpticalRenderer.cpp&quot; -OutputDirectory &quot;$(MSBuildProjectDirectory)/$(IntermediateOutputPath)material-native&quot; -Packages &quot;$(NuGetPackageRoot).&quot;" />
+    <Exec Command="&quot;$(NativePowerShellExecutable)&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/../scripts/build-optical-material.ps1&quot; -Source &quot;$(MSBuildProjectDirectory)/Materials/Native/OpticalRenderer.cpp&quot; -OutputDirectory &quot;$(MSBuildProjectDirectory)/$(IntermediateOutputPath)material-native&quot; -Packages &quot;$(NuGetPackageRoot).&quot;" />
   </Target>
   <Target Name="CopyOpticalMaterial" AfterTargets="Build">
     <Copy SourceFiles="$(IntermediateOutputPath)material-native/TheOrder.OpticalMaterial.dll" DestinationFolder="$(TargetDir)" />
