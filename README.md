@@ -7,21 +7,12 @@
 
 <h1>The Order</h1>
 
-<p><strong>整理你的 Galgame 书架，探索作品之外的世界。</strong></p>
-<p>Windows 原生游戏管理器 · 本地优先 · ACGN 跨媒体资料</p>
-
 <p>
   <a href="#下载"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10 / 11 x64"></a>
   <a href="https://github.com/Ph-Rank/The-Order/releases/tag/v1.4.0"><img src="https://img.shields.io/badge/Stable-1.4.0-2EA44F?style=flat-square" alt="稳定版 1.4.0"></a>
   <a href="https://github.com/Ph-Rank/The-Order/releases/tag/v1.4.1-beta.1"><img src="https://img.shields.io/badge/Beta-1.4.1%20beta%201-DB8A26?style=flat-square" alt="公开测试版 1.4.1-beta.1"></a>
+  <a href="https://theordervn.com/"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-theordervn.com-7155C9?style=flat-square" alt="官方网站 theordervn.com"></a>
   <a href="https://t.me/+ONE-Lif0uZBiNzJh"><img src="https://img.shields.io/badge/Telegram-加入交流群-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram 交流群"></a>
-</p>
-
-<p>
-  <a href="https://theordervn.com/">官方网站</a> ·
-  <a href="https://github.com/Ph-Rank/The-Order/releases">全部版本</a> ·
-  <a href="#功能">功能介绍</a> ·
-  <a href="https://github.com/Ph-Rank/The-Order/issues/new/choose">问题反馈</a>
 </p>
 
 </div>
