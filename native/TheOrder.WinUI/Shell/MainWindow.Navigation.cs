@@ -27,6 +27,7 @@ public sealed partial class MainWindow
             WorkspacePage.Details => DetailsPage,
             WorkspacePage.Settings => SettingsView,
             WorkspacePage.Status => StatusView,
+            WorkspacePage.Plugins => pluginsPage ??= new(illusoryBody),
             WorkspacePage.Import => ImportView,
             WorkspacePage.Installations => InstallationsPage,
             _ => LibraryView
@@ -101,7 +102,7 @@ public sealed partial class MainWindow
             await LibraryView.ReturnHomeAsync();
             return;
         }
-        if (page == ViewModel.Page && page == WorkspacePage.Settings)
+        if (page == ViewModel.Page && page is WorkspacePage.Settings or WorkspacePage.Plugins)
         {
             await GoBackAsync();
             return;
@@ -132,6 +133,11 @@ public sealed partial class MainWindow
         if (ViewModel.Page == WorkspacePage.Library && ViewModel.FolderName != null)
         {
             await LibraryView.UpOneLevelAsync();
+            return;
+        }
+        if (ViewModel.Page == WorkspacePage.Plugins)
+        {
+            pluginsPage?.TryGoBack();
             return;
         }
         if (ViewModel.Page == WorkspacePage.Settings)

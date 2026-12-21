@@ -6,7 +6,8 @@ public sealed record LaunchInstallationItem(string Id, string Label);
 
 // All members except service notifications are driven on the presentation thread.
 // Background tracking is owned by Application and survives page navigation.
-public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchEntry>> capture, ILaunchCommands service) : ObservableState, IAsyncDisposable
+public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchEntry>> capture, ILaunchCommands service,
+    Func<CancellationToken, Task<IllusoryBodyPreference?>>? readUpscaling = null) : ObservableState, IAsyncDisposable
 {
     private readonly IAsyncDisposable? ownedService;
 
@@ -25,6 +26,7 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
     public long SelectionVersion => selection.Version;
     private bool confirming;
     private LaunchStatus? last;
+    private IllusoryBodyPreference? illusoryBody;
     private bool? upscaleChoice;
 
     public string? GameId => entry?.Identity.GameId;
@@ -44,7 +46,7 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
     public bool CanConfirm => !operations.Stopped && !Busy && prepared?.Snapshot is not null &&
         prepared.Outcome is LaunchOutcome.PositionReviewRequired or LaunchOutcome.StaleInstallation;
     public bool CanCancel => launching is { IsCancellationRequested: false };
-    public bool UpscalingAvailable => prepared?.Snapshot?.ScalingTool is not null;
+    private bool UpscalingAvailable => illusoryBody is not null || prepared?.Snapshot?.ScalingTool is not null;
     public bool CanChooseUpscaling => CanActivate && UpscalingAvailable;
 
     public bool UseUpscaling
@@ -57,6 +59,9 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
             Notify();
         }
     }
+
+    public IllusoryBodyPreference? SelectedIllusoryBody => UseUpscaling ? illusoryBody : null;
+    private bool SuppressLegacyScaling => illusoryBody is not null || upscaleChoice == false;
 
     public Task<bool> RefreshAsync() => GameId is { } id
         ? OpenAsync(id, SelectedInstallationId)
@@ -72,7 +77,10 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
             token.ThrowIfCancellationRequested();
             var loaded = await capture(gameId, token);
             token.ThrowIfCancellationRequested();
+            var plugin = loaded.Installations.IsEmpty || readUpscaling is null ? null : await readUpscaling(token);
+            token.ThrowIfCancellationRequested();
             entry = loaded;
+            illusoryBody = plugin;
             upscaleChoice = choice;
             Installations = loaded.Installations.Select(i => new LaunchInstallationItem(i.Id,
                 (i.Id == loaded.Preferred ? UiText.Get("首选 · ") : "") + i.Folder)).ToImmutableArray();
@@ -113,7 +121,7 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
         SetMessage(UiText.Get("正在核对启动位置…"), showInDetails: false);
         Notify();
         if (intent != SelectionVersion || token.IsCancellationRequested) return;
-        var value = await service.PrepareAsync(new(id, SelectedInstallationId), token);
+        var value = await service.PrepareAsync(new(id, SelectedInstallationId, illusoryBody is not null), token);
         if (intent != SelectionVersion || token.IsCancellationRequested) return;
         prepared = value;
         SetMessage(value.Message, value.Outcome != LaunchOutcome.Ready);
@@ -175,7 +183,7 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
     {
         if (!CanLaunch || GameId is not { } id) return null;
         var intent = SelectionVersion;
-        var request = new LaunchRequest(id, SelectedInstallationId, SuppressLegacyScaling: upscaleChoice == false);
+        var request = new LaunchRequest(id, SelectedInstallationId, SuppressLegacyScaling);
         var previous = service.Status.Snapshot?.OperationId;
         launching = CancellationTokenSource.CreateLinkedTokenSource(operations.Token);
         try
@@ -253,6 +261,7 @@ public sealed class LaunchViewModel(Func<string, CancellationToken, Task<LaunchE
         prepared = null;
         Installations = [];
         SelectedInstallationId = null;
+        illusoryBody = null;
         upscaleChoice = null;
         Position = "";
         SetMessage(UiText.Get("选择本地安装。"), showInDetails: false);

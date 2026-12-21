@@ -18,6 +18,8 @@ public sealed partial class MainWindow : Window
     internal DetailsPage DetailsPage { get; private set; } = null!;
     internal SettingsPage SettingsView { get; private set; } = null!;
     internal StatusPage StatusView { get; }
+    private PluginsPage? pluginsPage;
+    private readonly WindowsIllusoryBody illusoryBody;
 
     internal WindowSettings Settings { get; }
     private StatisticsPage statisticsPage = null!;
@@ -68,11 +70,12 @@ public sealed partial class MainWindow : Window
         WindowsLocalResources resources,
         RecognitionViewModel recognition, MetadataSourceClient metadataSources, CatalogViews catalogViews,
         DiscoveryFeedViewModel discovery,
-        WindowsWalkthroughSessions guides,
+        WindowsIllusoryBody illusoryBody, WindowsWalkthroughSessions guides,
         Func<MainWindow, DetailsPage> createDetails, Func<MainWindow, SettingsPage> createSettings,
         Func<MainWindow, CollectionDialogs> createCollections,
         SyntheticScenario? scenario)
     {
+        this.illusoryBody = illusoryBody;
         this.guides = guides;
         guides.ChatFormatter = GameChatMarkdown.Format;
         Sessions = sessions;
@@ -82,7 +85,7 @@ public sealed partial class MainWindow : Window
         this.library = library;
         Collections = createCollections(this);
         catalog = catalogViews;
-        Games = new(this, library, files, launchFiles, resources);
+        Games = new(this, library, files, launchFiles, illusoryBody, resources);
         this.recognition = recognition;
         this.files = files;
         files.InstallationsCommitted = id => Games.Launch.GameId == id ? Games.Launch.RefreshAsync() : Task.CompletedTask;
@@ -532,7 +535,7 @@ public sealed partial class MainWindow : Window
         if (initialization is not null) await initialization;
         await backgroundInitialization;
         statisticsPage?.Dispose();
-        await Task.WhenAll(Dialogs.DrainAsync(), Folders.Pending);
+        await Task.WhenAll(Dialogs.DrainAsync(), Folders.Pending, Games.PendingHandoff);
         await Folders.DisposeAsync();
 
         await Playground.DisposeAsync();

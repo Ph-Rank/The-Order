@@ -1,0 +1,181 @@
+<Page x:Class="TheOrder.WinUI.Views.PluginsPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:l="using:TheOrder.WinUI.Localization"
+  AutomationProperties.AutomationId="PluginsPage">
+  <Grid SizeChanged="OnPluginsSizeChanged">
+    <ScrollViewer x:Name="Overview" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+      <StackPanel x:Name="PluginColumn" MaxWidth="1056" HorizontalAlignment="Left" Padding="32,0,32,32" Spacing="20">
+        <TextBlock Style="{StaticResource PageTitleStyle}" Text="{l:Localized Key='插件'}"
+          AutomationProperties.HeadingLevel="Level1" />
+        <StackPanel AutomationProperties.AutomationId="IllusoryBodyPlugin" Spacing="8">
+          <Grid MinHeight="72">
+            <Border x:Name="InstallSurface" Style="{StaticResource SurfaceStyle}" />
+            <Button x:Name="OpenSettings" Visibility="Collapsed" Click="OnOpenSettings"
+              Style="{StaticResource SettingsRowButtonStyle}"
+              AutomationProperties.Name="Illusory Body"
+              AutomationProperties.HelpText="{l:Localized Key='设置'}"
+              AutomationProperties.AutomationId="IllusoryBodySettings">
+              <FontIcon Style="{StaticResource SettingsCategoryChevronStyle}" Width="14" HorizontalAlignment="Right" />
+            </Button>
+            <!-- The row button and its actions are siblings. Only the actions intercept clicks. -->
+            <Grid Padding="16,10" VerticalAlignment="Center" ColumnSpacing="16"
+              ColumnDefinitions="24,*,Auto" RowDefinitions="Auto,Auto">
+              <BitmapIcon UriSource="ms-appx:///Assets/IllusoryBody.Mark.png" VerticalAlignment="Center"
+                ShowAsMonochrome="True" IsHitTestVisible="False" Width="24" Height="24" AutomationProperties.AccessibilityView="Raw" />
+              <StackPanel Grid.Column="1" IsHitTestVisible="False" Spacing="2" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource BodyTextStyle}" Text="Illusory Body"
+                  AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock x:Name="Description" Style="{StaticResource SecondaryTextStyle}"
+                  Text="{l:Localized Key='面向视觉小说的实时画面放大。'}" TextWrapping="Wrap" />
+                <TextBlock x:Name="AvailabilityText" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap"
+                  AutomationProperties.AutomationId="IllusoryBodyAvailability" AutomationProperties.LiveSetting="Polite" />
+              </StackPanel>
+              <Grid x:Name="PluginCommands" Grid.Column="2" VerticalAlignment="Center"
+                ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12">
+                <ToggleSwitch x:Name="EnablePlugin" VerticalAlignment="Center" MinWidth="0"
+                  Toggled="OnTogglePlugin" Visibility="Collapsed"
+                  OnContent="{l:Localized Key='开启'}" OffContent="{l:Localized Key='关闭'}"
+                  ToolTipService.ToolTip="{l:Localized Key='启用后，勾选「启用超分」启动游戏时使用 Illusory Body。'}"
+                  AutomationProperties.HelpText="{l:Localized Key='启用后，勾选「启用超分」启动游戏时使用 Illusory Body。'}"
+                  AutomationProperties.Name="{l:Localized Key='启用 Illusory Body'}"
+                  AutomationProperties.AutomationId="EnableIllusoryBody" />
+                <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button x:Name="DownloadButton"
+                    Padding="14,5"
+                    Click="OnDownload"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="DownloadIllusoryBody">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <FontIcon Glyph="&#xE896;" FontSize="14" />
+                      <TextBlock x:Name="DownloadLabel" Text="{l:Localized Key='下载并安装'}" />
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="UninstallButton"
+                    Content="{l:Localized Key='卸载插件'}"
+                    Click="OnUninstall"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="UninstallIllusoryBody" />
+                  <Button x:Name="CancelDownloadButton"
+                    Content="{l:Localized Key='取消'}"
+                    Click="OnCancelDownload"
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="CancelIllusoryBodyDownload" />
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Grid>
+          <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" Visibility="Collapsed" />
+          <TextBlock x:Name="PluginMessage" Visibility="Collapsed"
+            Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"
+            AutomationProperties.AutomationId="IllusoryBodyMessage" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+    <Grid x:Name="PluginDetails" Visibility="Collapsed" RowDefinitions="Auto,*">
+      <Grid x:Name="DetailsHeading" Padding="32,0,32,16" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12">
+        <Button x:Name="PluginsBack"
+          Style="{StaticResource SubtleButtonStyle}"
+          Padding="8,0" Margin="-8,0"
+          HorizontalAlignment="Left"
+          Click="OnPluginsBack"
+          AutomationProperties.AutomationId="PluginsBack"
+          AutomationProperties.Name="{l:Localized Key='返回'}"
+          ToolTipService.ToolTip="{l:Localized Key='返回'}">
+          <TextBlock Style="{StaticResource TitleTextBlockStyle}"
+            Foreground="{ThemeResource TextSecondaryBrush}" Text="{l:Localized Key='插件'}" />
+        </Button>
+        <FontIcon Grid.Column="1" Glyph="&#xE76C;" FontSize="16" Margin="0,4,0,0"
+          Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.AccessibilityView="Raw" />
+        <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="Illusory Body"
+          Style="{StaticResource PageTitleStyle}" AutomationProperties.HeadingLevel="Level1" />
+      </Grid>
+      <ScrollViewer x:Name="OptionsScroll" Grid.Row="1"
+        HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <StackPanel x:Name="OptionsColumn" MaxWidth="1056" Padding="32,8,32,32" HorizontalAlignment="Left" Spacing="16">
+          <StackPanel Spacing="4">
+            <Border Style="{StaticResource SettingsOptionRowStyle}">
+              <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="14" VerticalAlignment="Center">
+                  <FontIcon Style="{StaticResource SettingsInlineIcon}" Glyph="&#xE91B;" />
+                  <TextBlock Grid.Column="1" Text="{l:Localized Key='画质'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
+                <ComboBox x:Name="Effect" Grid.Column="1" MinWidth="0"
+                  AutomationProperties.Name="{l:Localized Key='画质'}"
+                  HorizontalAlignment="Stretch"
+                  SelectionChanged="OnEffectChanged"
+                  AutomationProperties.AutomationId="IllusoryBodyEffect">
+                  <ComboBoxItem Content="Anime4K" />
+                  <ComboBoxItem Content="CuNNy" />
+                  <ComboBoxItem Content="RAVU Lite" />
+                  <ComboBoxItem Content="Pixel Coverage" />
+                </ComboBox>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingsOptionRowStyle}">
+              <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="14" VerticalAlignment="Center">
+                  <FontIcon Style="{StaticResource SettingsInlineIcon}" Glyph="&#xE740;" />
+                  <TextBlock Grid.Column="1" Text="{l:Localized Key='放大方式'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
+                <ComboBox x:Name="DisplayMode" Grid.Column="1" MinWidth="0"
+                  AutomationProperties.Name="{l:Localized Key='放大方式'}"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.AutomationId="IllusoryBodyDisplay">
+                  <ComboBoxItem Content="{l:Localized Key='窗口放大'}" />
+                  <ComboBoxItem Content="{l:Localized Key='全屏放大'}" />
+                </ComboBox>
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingsOptionRowStyle}">
+              <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="14" VerticalAlignment="Center">
+                  <FontIcon Style="{StaticResource SettingsInlineIcon}" Glyph="&#xE950;" />
+                  <TextBlock Grid.Column="1" Text="{l:Localized Key='显卡'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
+                <ComboBox x:Name="Gpu" Grid.Column="1" MinWidth="0"
+                  AutomationProperties.Name="{l:Localized Key='显卡'}"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.AutomationId="IllusoryBodyGpu" />
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingsOptionRowStyle}">
+              <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="14" VerticalAlignment="Center">
+                  <FontIcon Style="{StaticResource SettingsInlineIcon}" Glyph="&#xE9D9;" />
+                  <TextBlock Grid.Column="1" Text="{l:Localized Key='放大帧率上限'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
+                <ComboBox x:Name="FrameLimit" Grid.Column="1" MinWidth="0"
+                  AutomationProperties.Name="{l:Localized Key='放大帧率上限'}"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.AutomationId="IllusoryBodyFrameLimit" />
+              </Grid>
+            </Border>
+            <Border Style="{StaticResource SettingsOptionRowStyle}">
+              <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                <Grid ColumnDefinitions="22,*" ColumnSpacing="14" VerticalAlignment="Center">
+                  <FontIcon Style="{StaticResource SettingsInlineIcon}" Glyph="&#xEBC0;" />
+                  <TextBlock Grid.Column="1" Text="{l:Localized Key='静止画面省资源'}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
+                <ToggleSwitch x:Name="SavePowerOnStillImages" Grid.Column="1"
+                  HorizontalAlignment="Right" MinWidth="0"
+                  OnContent="{l:Localized Key='开启'}" OffContent="{l:Localized Key='关闭'}"
+                  AutomationProperties.Name="{l:Localized Key='静止画面省资源'}"
+                  AutomationProperties.AutomationId="IllusoryBodyStillImagePower" />
+              </Grid>
+            </Border>
+          </StackPanel>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{Binding Text, ElementName=PluginMessage}" Style="{StaticResource SecondaryTextStyle}"
+              VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+              AutomationProperties.AutomationId="IllusoryBodySettingsMessage" />
+            <Button x:Name="SaveSettings" Grid.Column="1" Style="{StaticResource AccentButtonStyle}"
+              Content="{l:Localized Key='保存设置'}" Click="OnSave"
+              AutomationProperties.AutomationId="IllusoryBodySaveSettings" />
+          </Grid>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</Page>

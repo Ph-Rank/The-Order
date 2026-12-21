@@ -130,7 +130,7 @@ internal sealed class Composition(NativeConfiguration config) : IAsyncDisposable
 
         var fileEdits = new FilesViewModel(files, workspace);
         var backups = new WindowsLibraryBackupStore(config, codec);
-        var (updates, installer) = OpenUpdates();
+        var (updates, installer, ib) = OpenUpdates();
 
         var walkthroughs = new NextMoeWalkthroughs(transport);
         var guides = Drain(new WindowsWalkthroughSessions(library, walkthroughs, config, auth, new GuideDagreLayout(),
@@ -180,13 +180,13 @@ internal sealed class Composition(NativeConfiguration config) : IAsyncDisposable
             workspace, config, library, settings, sessions,
             fileEdits, new LaunchFileDiscovery(filesystem, scan), sources, new WindowsLocalResources(filesystem),
             recognition, metadataSources, catalogViews, new DiscoveryFeedViewModel(catalog, policy, auth.AuthContext),
-            guides,
+            ib, guides,
             CreateDetails, CreateSettings, CreateCollections,
             scenario);
         return new(this, window, sessions, installer, log);
     }
 
-    private (AppUpdateViewModel, WindowsUpdateInstaller) OpenUpdates()
+    private (AppUpdateViewModel, WindowsUpdateInstaller, WindowsIllusoryBody) OpenUpdates()
     {
         var packages = new WindowsUpdatePackages(config);
         var installer = new WindowsUpdateInstaller(config, packages);
@@ -195,7 +195,11 @@ internal sealed class Composition(NativeConfiguration config) : IAsyncDisposable
             ? new SyntheticUpdates()
             : feed,
             packages, installer, AppReleaseIdentity.Version, new UpdateChannelPreferencesStore(config)));
-        return (updates, installer);
+        var ib = new WindowsIllusoryBody(feed, Drain(new IllusoryBodyPreferencesStore(config)),
+            config.DataDirectory ??
+                throw new InvalidOperationException("Illusory Body requires an explicit native profile."));
+
+        return (updates, installer, ib);
     }
 
     private async Task<(LanguageSettings, ContentLanguageSettings)> OpenLanguagesAsync()

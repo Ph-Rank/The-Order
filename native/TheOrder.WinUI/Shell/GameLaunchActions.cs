@@ -7,10 +7,11 @@ namespace TheOrder.WinUI;
 
 // Both shelf shortcuts and Details launch through this single selection and handoff.
 internal sealed class GameLaunchActions(MainWindow shell, OfflineLibraryClient library, FilesViewModel files,
-    LaunchFileDiscovery launchFiles, WindowsLocalResources resources)
+    LaunchFileDiscovery launchFiles, WindowsIllusoryBody illusoryBody, WindowsLocalResources resources)
 {
-    internal LaunchViewModel Launch { get; } = new(library.CaptureLaunchAsync, shell.Sessions);
+    internal LaunchViewModel Launch { get; } = new(library.CaptureLaunchAsync, shell.Sessions, illusoryBody.EnabledAsync);
     internal InstallationNavigation Installations { get; } = new(files);
+    internal Task PendingHandoff { get; private set; } = Task.CompletedTask;
     internal InfoBarSeverity? LastNotice { get; private set; }
 
     private bool activatingLaunch;
@@ -40,6 +41,12 @@ internal sealed class GameLaunchActions(MainWindow shell, OfflineLibraryClient l
 
     private async Task LaunchAndReportAsync(string title)
     {
+        var options = Launch.SelectedIllusoryBody;
+        if (options is not null && !PendingHandoff.IsCompleted)
+        {
+            shell.StatusView.Post(new("Illusory Body", UiText.Get("上一项超分请求正在处理。"), InfoBarSeverity.Informational));
+            return;
+        }
         if (await Launch.LaunchAsync() is not { } result || shell.Stopping) return;
         LastNotice = result.Outcome switch
         {
@@ -52,6 +59,40 @@ internal sealed class GameLaunchActions(MainWindow shell, OfflineLibraryClient l
             ReportTrackingNotice(result, title);
         else
             shell.StatusView.Post(new(title, result.Message, LastNotice.Value));
+        if (options is not null && result.ProcessCreated && !shell.CommandsBlocked && PendingHandoff.IsCompleted)
+            PendingHandoff = StartUpscalingAsync(result, options);
+    }
+
+    private async Task StartUpscalingAsync(LaunchStatus started, IllusoryBodyPreference options)
+    {
+        await Task.Yield(); // Publish the pending handoff before any UI callbacks.
+        if (shell.Stopping) return;
+        shell.StatusView.Post(new("Illusory Body", UiText.Get("游戏启动至少 5 秒后，等待窗口尺寸稳定再开始放大。"), InfoBarSeverity.Informational));
+        try
+        {
+            var result = await illusoryBody.StartAsync(WinRT.Interop.WindowNative.GetWindowHandle(shell), started,
+                () => Launch.Runtime, options, shell.DialogOwner.ActualTheme == ElementTheme.Dark, shell.Lifetime);
+            if (shell.CommandsBlocked || shell.Stopping) return;
+            var message = UiText.Get(result switch
+            {
+                IllusoryBodyResult.Presented => "Illusory Body 已开始放大游戏画面。",
+                IllusoryBodyResult.CaptureDenied => "Windows 未授权 Illusory Body 捕获窗口，游戏继续运行。",
+                IllusoryBodyResult.FileEnvironmentChanged => "Illusory Body 无法验证磁盘环境，请在插件页修复安装。",
+                IllusoryBodyResult.TimedOut => "超分请求超时，游戏继续运行。",
+                IllusoryBodyResult.GameUnavailable => "启动已取消或游戏进程已发生变化。",
+                IllusoryBodyResult.WindowUnavailable => "未确认前台游戏窗口，游戏继续运行。",
+                IllusoryBodyResult.Busy => "上一项超分请求正在处理。",
+                _ => "Illusory Body 未能打开，游戏继续运行。"
+            });
+            shell.StatusView.Post(new("Illusory Body", message, result == IllusoryBodyResult.Presented
+                ? InfoBarSeverity.Success : InfoBarSeverity.Warning));
+        }
+        catch (OperationCanceledException) when (shell.Stopping) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!shell.CommandsBlocked)
+                shell.StatusView.Post(new("Illusory Body", UiText.Get("超分交接失败，游戏继续运行。"), InfoBarSeverity.Warning));
+        }
     }
 
     private void ReportTrackingNotice(LaunchStatus result, string title)

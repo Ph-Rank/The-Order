@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$PublishedDirectory, [Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceManifest, [string]$Packages = (Join-Path $env:USERPROFILE '.nuget/packages'), [string]$DocumentationDirectory, [switch]$IncludeTestLauncher)
+param([Parameter(Mandatory)][string]$PublishedDirectory, [Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceManifest, [string]$Packages = (Join-Path $env:USERPROFILE '.nuget/packages'), [string]$DocumentationDirectory, [switch]$IncludeTestLauncher, [string]$IllusoryBodyIdentity)
 $ErrorActionPreference='Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $source = [IO.Path]::GetFullPath($PublishedDirectory)
@@ -17,6 +17,16 @@ foreach ($name in @('README.md','CHANGELOG.md','BUILD.md','AUTHENTICATION.md')) 
 }
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $source 'TheOrder.WinUI.exe'))
 if ($version.FileVersion -ne $fileVersion -or $version.ProductVersion -ne $releaseVersion) { throw 'Publish the exact source-controlled application version before packaging.' }
+$ibIdentity = $null
+if ($IllusoryBodyIdentity) {
+    $ibIdentity = Get-Item -LiteralPath $IllusoryBodyIdentity
+    $pins = Get-Content -LiteralPath (Join-Path $repo 'native/TheOrder.Application/IllusoryBodyRelease.json') -Raw | ConvertFrom-Json
+    $expectedIdentityHash = [string]$pins.Current.IdentityArchiveSha256
+    if ($ibIdentity.PSIsContainer -or ($ibIdentity.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $expectedIdentityHash -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $ibIdentity.FullName).Hash -ine $expectedIdentityHash) {
+        throw 'The Illusory Body package identity component does not match the source pin.'
+    }
+}
 $sourceIdentity = $null
 if ($SourceManifest) {
     $sourceManifestPath = [IO.Path]::GetFullPath($SourceManifest)
@@ -29,6 +39,15 @@ if ($SourceManifest) {
 }
 # Reuse the checked runtime/CRT/license assembly; the isolated RC launcher remains available.
 & (Join-Path $PSScriptRoot 'package-native-rc.ps1') -PublishedDirectory $source -OutputDirectory $output -Packages $Packages | Out-Null
+if ($ibIdentity) {
+    $plugins = Join-Path $output 'plugins'
+    [void][IO.Directory]::CreateDirectory($plugins)
+    $bundledIdentity = Join-Path $plugins 'Illusory-Body-The-Order-Identity-x64.zip'
+    Copy-Item -LiteralPath $ibIdentity.FullName -Destination $bundledIdentity
+    if ((Get-FileHash -LiteralPath $bundledIdentity).Hash -ine $expectedIdentityHash) {
+        throw 'The Illusory Body package identity component changed during packaging.'
+    }
+}
 $licenseRoot = Join-Path $output 'licenses'
 $licenseIndexPath = Join-Path $licenseRoot 'dependency-license-index.json'
 $licenseIndex = Get-Content -LiteralPath $licenseIndexPath -Raw | ConvertFrom-Json

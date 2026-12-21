@@ -1,0 +1,19 @@
+{
+  "ArchiveBytes": 79389503,
+  "SourceRevision": "cd4fb663d5db832b99c7494a5a2b0171bbea7997",
+  "ManifestSha256": "d843f5083758e3c9656ef4410b3de7b222f331c0cd97cbfd7817dd130871db0a",
+  "Current": {
+    "Version": "0.7.247",
+    "ArchiveSha256": "a8e74dbbff50b17f812ca247d49c7de6b33040a18bbe1a43aba3c5cd1e7d6ac2",
+    "IdentityRevision": "096120146dc90ae57c17ad6b6376e19a2dbf9c3d",
+    "IdentityArchiveSha256": "ef80f53a40cf730a1e737c9b02ef5b57257289e4fd3d3e5ae089b34f00e8d841",
+    "IdentityManifestSha256": "cdd1721439f613d96e5c7d92be5af8accce99b8e0672ac35ce85c5e7fbe227e7"
+  },
+  "Previous": {
+    "Version": "0.7.244",
+    "ArchiveSha256": "56e24389b4ce3950062dc7526e587a746e4d394f231545d78a899556afe0da03",
+    "IdentityRevision": "5c9253fd246f664625b0106f29c9baeae62348f8",
+    "IdentityArchiveSha256": "4cbf60a8f4b0e07034c94b3e9af8a997f5bc7b3be8440deb2c15b93215901324",
+    "IdentityManifestSha256": "eac8c14247127a0c9fad424c335fdd7602fdeaba3ad2a6e2afde2aba02c3f09a"
+  }
+}

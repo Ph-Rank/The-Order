@@ -14,7 +14,8 @@ public enum WorkspacePage
     Recognition,
     Statistics,
     Playground,
-    Status
+    Status,
+    Plugins
 }
 
 public enum UnsavedChoice { Stay, Save, Discard }

@@ -4,5 +4,6 @@
   <ItemGroup><InternalsVisibleTo Include="TheOrder.Platform.Windows" /></ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Localization/*.json" />
+    <EmbeddedResource Include="IllusoryBodyRelease.json" />
   </ItemGroup>
 </Project>

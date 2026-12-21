@@ -1,5 +1,9 @@
 # Attribution
 
+## Illusory Body
+
+The plugin screen uses the original Illusory Body title-bar mark and settings terminology. The mark is `src/VnUpscaler.Player/Brand/Mark.png` in the linked source. The optional player downloads the official Illusory Body runtime, including its component notices. The dedicated player and its startup adapter are distributed under GPL v3 with a [corresponding source archive](https://github.com/Ph-Rank/The-Order/releases/download/v1.4.1-beta.1/VN-Upscaler-096120146dc9-source.zip). The license is included as `LICENSE-IllusoryBody.txt`. [Illusory Body source](https://github.com/Ph-Rank/Illusory-Body/tree/cd4fb663d5db832b99c7494a5a2b0171bbea7997)
+
 ## ChatGPT account sign-in
 
 The optional ChatGPT OAuth connection validates ID tokens with unmodified Microsoft.IdentityModel.JsonWebTokens, Tokens, Logging and Abstractions 8.23.0 (MIT, Microsoft Corporation). Its upstream source revision is `8b16f418b3d587416d293e9ba34c5d310781cdb3` in [IdentityModel Extensions for .NET](https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet). The MIT license is included as `licenses/IDENTITYMODEL-MIT.txt`. The locked dependency graph also records the supporting Microsoft.Bcl.Cryptography and Microsoft.Extensions abstractions packages under Microsoft's MIT terms. OpenAI and ChatGPT are third-party services and trademarks; no OpenAI client secret or Codex credentials are distributed with The Order.

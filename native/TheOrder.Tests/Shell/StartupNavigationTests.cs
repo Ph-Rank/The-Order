@@ -11,6 +11,7 @@ public sealed class StartupNavigationTests
     [InlineData(WorkspacePage.Online)]
     [InlineData(WorkspacePage.Statistics)]
     [InlineData(WorkspacePage.Playground)]
+    [InlineData(WorkspacePage.Plugins)]
     public void PeerPagesDoNotInventBackHistory(WorkspacePage page)
     {
         Assert.False(ShellNavigationPolicy.CanGoBack(page));

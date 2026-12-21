@@ -80,6 +80,10 @@
                 AutomationProperties.AccessibilityView="Raw" />
             </Grid>
           </views:RailNavigationItem>
+          <views:RailNavigationItem x:Name="PluginsNavigation" Tag="plugins"
+            AutomationProperties.AutomationId="PluginsNavigation" Caption="{l:Localized Key='插件'}">
+            <FontIcon Glyph="&#xEA86;" Style="{StaticResource RailGlyph}" />
+          </views:RailNavigationItem>
           <views:RailNavigationItem x:Name="SettingsNavigation" Tag="settings"
             AutomationProperties.AutomationId="SettingsNavigation" Caption="{l:Localized Key='设置'}">
             <FontIcon Glyph="&#xE713;" Style="{StaticResource RailGlyph}" />

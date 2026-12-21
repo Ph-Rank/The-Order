@@ -142,6 +142,41 @@ public sealed class GlobalLaunchProcessTests
         Assert.Equal(magpie, (await launch.PrepareAsync(new("g"))).Snapshot?.ScalingTool?.StoredPath);
     }
 
+    [Fact]
+    public async Task ManagedScalingAndItsCheckboxSkipAnUnavailableLegacyToolWithoutChangingApproval()
+    {
+        await using var f = new LaunchFixture();
+        f.Set("game");
+        var magpie = Path.Combine(f.Game, "Magpie.exe");
+        File.Copy(f.Exe, magpie);
+        var policy = new LaunchPolicy();
+        policy.Apply(new(MagpieEnabled: true, MagpiePath: magpie));
+        f.Library.Entry = f.Library.Entry with
+        {
+            Installations = [f.Library.Entry.Installations[0] with { Compatibility = new() { Auxiliaries = new() } }]
+        };
+        await using var launch = new GameLaunchService(f.Library, f.Identity, f.Platform, f.Store, policy: policy);
+        var legacy = (await launch.PrepareAsync(new("g"))).Snapshot!;
+        await launch.ConfirmPositionAsync(legacy);
+        File.Delete(magpie);
+
+        var settings = new IllusoryBodyPreference(Enabled: true, FrameLimit: 60);
+        await using var view = new TheOrder.Presentation.LaunchViewModel(f.Library.CaptureLaunchAsync, launch,
+            _ => Task.FromResult<IllusoryBodyPreference?>(settings));
+        await view.OpenAsync("g");
+        Assert.True(view.CanLaunch);
+        Assert.True(view.CanChooseUpscaling);
+        Assert.Equal(settings, view.SelectedIllusoryBody);
+        view.UseUpscaling = false;
+        Assert.Null(view.SelectedIllusoryBody);
+        var started = await view.LaunchAsync();
+        Assert.True(started!.ProcessCreated);
+        Assert.True(started.Snapshot!.SuppressLegacyScaling);
+        Assert.Empty(Directory.GetFiles(f.Reports, "magpie-*.json"));
+        await f.Stop();
+        Assert.Equal(LaunchOutcome.ExecutableMissing, (await launch.PrepareAsync(new("g"))).Outcome);
+    }
+
     private sealed class CountingPlatform(IGameProcessPlatform inner) : IGameProcessPlatform
     {
         public int Creates;

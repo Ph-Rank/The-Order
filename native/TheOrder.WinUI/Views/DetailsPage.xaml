@@ -57,11 +57,10 @@
               MinWidth="0"
               VerticalAlignment="Center"
               Content="{l:Localized Key='启用超分'}"
-              Visibility="{x:Bind Launch.UpscalingAvailable, Mode=OneWay}"
               IsEnabled="{x:Bind Launch.CanChooseUpscaling, Mode=OneWay}"
               IsChecked="{x:Bind Launch.UseUpscaling, Mode=TwoWay}"
               AutomationProperties.AutomationId="UseGameUpscaling"
-              ToolTipService.ToolTip="{l:Localized Key='仅控制本次启动。'}" />
+              ToolTipService.ToolTip="{l:Localized Key='仅控制本次启动。超分插件在插件页管理。'}" />
           </StackPanel>
           <Button x:Name="AddInstallationButton"
             MinWidth="144" Height="36"
