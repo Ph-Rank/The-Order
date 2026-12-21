@@ -20,9 +20,9 @@ internal static class OAuthReadOnlySmoke
             using var profile = NativeProfileStore.Open(new(NativeProfileKind.Test, path), new NativeLibraryCodec());
             var before = profile.ReadComponent("library.json")!;
             var keys = new IsolatedCredentialStore(profile.Configuration());
-            using var network = new NextMoeAccountNetwork();
-            var rotations = new CountOAuth(new NextMoeOAuth(network.Client));
-            var auth = new NextMoeAuthentication(keys, keys, new WindowsNextMoeAuthStore(profile.Configuration()), rotations, new WindowsOAuthLogin(new WindowsOAuthSystemBrowser()));
+            using var network = NextMoeOAuth.CreateClient();
+            var rotations = new CountOAuth(new NextMoeOAuth(network));
+            var auth = new NextMoeAuthentication(keys, new WindowsNextMoeAuthStore(profile.Configuration()), rotations, new WindowsOAuthLogin(new WindowsOAuthSystemBrowser()));
             var status = await auth.StatusAsync(default);
             if (status.Mode != NextMoeAccessMode.Account || status.Account is null || status.NeedsLogin) throw new OnlineException(OnlineFailure.LoginRequired);
             // A new process has no cached access token: this performs one rotation through the actual official account service.

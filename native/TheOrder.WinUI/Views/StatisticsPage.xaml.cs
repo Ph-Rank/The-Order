@@ -2,36 +2,47 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
-using TheOrder.Application;
 using TheOrder.Domain;
 using TheOrder.Presentation;
 using Windows.Foundation;
 
 namespace TheOrder.WinUI.Views;
 
-public sealed record StatisticsRankingRow(StatisticsGame Game, int Position, double ZeroFraction, double Fraction, double? ShareFraction)
+public sealed record StatisticsDayRow(string Date, string Name, string Duration);
+
+public sealed record StatisticsLegendRow(string Label, string Count, string Share, Brush? Color, double Opacity)
+{
+    public string CountName => Count + " 部";
+    public string AccessibleName => $"{Label}，{CountName}，占 {Share}";
+}
+
+public sealed record StatisticsRankingRow(StatisticsGame Game, int Position, double ZeroFraction,
+    double Fraction, double? ShareFraction)
 {
     public string Rank => Position.ToString("00");
     public string Duration => StatisticsPage.Hours(Game.Seconds);
+
     public string ShareText => ShareFraction switch
     {
         null => string.Empty,
         > 0 and < 0.01 => "<1%",
         { } share => $"{Math.Round(share * 100):0}%"
     };
+
     public Visibility ShareVisibility => ShareFraction.HasValue ? Visibility.Visible : Visibility.Collapsed;
+
     public string Tooltip => ShareFraction.HasValue
         ? $"{Game.Name} · {Duration}（{ShareText}）"
         : $"{Game.Name} · {Duration}";
+
     public string AccessibleName => ShareFraction.HasValue
         ? $"{Game.Name}，{Duration}，占比 {ShareText}，查看详情"
         : $"{Game.Name}，{Duration}，查看详情";
+
     public string AutomationId => "StatisticsGame:" + Game.Id;
     public Windows.UI.Text.FontWeight NameWeight => Position == 1 ? FontWeights.SemiBold : FontWeights.Normal;
     public Windows.UI.Text.FontWeight RankWeight => Position <= 3 ? FontWeights.SemiBold : FontWeights.Normal;
@@ -80,25 +91,38 @@ public sealed partial class StatisticsPage : Page, IDisposable
 {
     private readonly Func<LibrarySnapshot?> snapshot;
     private readonly ToggleButton[] periodSegments;
+
     internal StatisticsViewModel ViewModel { get; } = new();
-    public Func<string, Task>? OpenDetails { get; set; }
-    public Func<Task>? OpenImport { get; set; }
-    internal Func<Task>? OpenStatus { get; set; }
-    private bool initialized, disposed, syncingGameChoice, showingSessionPeriods, updatingTrendMode, updatingPeriodMode, highContrast;
-    private int summaryMode, breakdownColumns, weekdayMode, visibleDays = 30;
+    private bool initialized, disposed, syncingGameChoice, showingSessionPeriods, updatingTrendMode,
+        updatingPeriodMode, highContrast;
+    private int visibleDays = 30;
     private StatisticsPeriod previousPeriod;
     private string? previousGame, hoveredStatus, focusedStatus, selectedStatus;
     private ImmutableArray<StatisticsGame> rankedGames = [];
 
-    public StatisticsPage(Func<LibrarySnapshot?> snapshot)
+    private readonly MainWindow shell;
+
+    internal StatisticsPage(MainWindow shell, Func<LibrarySnapshot?> snapshot)
     {
+        this.shell = shell;
         this.snapshot = snapshot;
         InitializeComponent();
         periodSegments = [Period7Days, Period30Days, PeriodThisYear, PeriodAllTime];
         initialized = true;
-        DailyPageFooter.LoadNext = () => { visibleDays += 30; DrawDays(append: true); return Task.CompletedTask; };
+        DailyPageFooter.LoadNext = () =>
+        {
+            visibleDays += 30;
+            DrawDays(append: true);
+            return Task.CompletedTask;
+        };
         ViewModel.PropertyChanged += OnState;
-        Loaded += async (_, _) => { FitViewport(); ArrangeCards(); SyncPeriodSegments(); await RefreshAsync(); };
+        Loaded += async (_, _) =>
+        {
+            FitViewport();
+            ArrangeCards();
+            SyncPeriodSegments();
+            await RefreshAsync();
+        };
         Unloaded += (_, _) =>
         {
             hoveredStatus = focusedStatus = selectedStatus = null;
@@ -125,13 +149,17 @@ public sealed partial class StatisticsPage : Page, IDisposable
         if (ViewModel.Data is { } data) DrawWeeklyInsights(data);
     }
 
-    public Task RefreshAsync(bool force = false) => disposed ? Task.CompletedTask : ViewModel.RefreshAsync(snapshot(), force);
+    public Task RefreshAsync(bool force = false) => disposed
+        ? Task.CompletedTask
+        : ViewModel.RefreshAsync(snapshot(), force);
 
     private void OnState(object? sender, PropertyChangedEventArgs args)
     {
         if (disposed) return;
         StatisticsLoadingBar.Visibility = ViewModel.Busy ? Visibility.Visible : Visibility.Collapsed;
-        StatisticsUnavailable.Visibility = ViewModel.Error is not null && ViewModel.Data is null ? Visibility.Visible : Visibility.Collapsed;
+        StatisticsUnavailable.Visibility = ViewModel.Error is not null && ViewModel.Data is null
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         if (ViewModel.Data is null) Dashboard.Visibility = Visibility.Collapsed;
         if (args.PropertyName == nameof(StatisticsViewModel.Period)) SyncPeriodSegments();
         if (args.PropertyName is nameof(StatisticsViewModel.GameOptions) or nameof(StatisticsViewModel.GameId))
@@ -140,11 +168,14 @@ public sealed partial class StatisticsPage : Page, IDisposable
             try
             {
                 if (args.PropertyName == nameof(StatisticsViewModel.GameOptions))
-                    GameChoice.OptionsSource = ViewModel.GameOptions.SetItem(0, new(null, UiText.Get("全部作品")));
+                    GameChoice.OptionsSource = ViewModel.GameOptions;
                 GameChoice.SelectedOption = GameChoice.PrimaryOptions.OfType<StatisticsGameOption>()
                     .FirstOrDefault(option => option.Id == ViewModel.GameId);
             }
-            finally { syncingGameChoice = false; }
+            finally
+            {
+                syncingGameChoice = false;
+            }
         }
         if (args.PropertyName == nameof(StatisticsViewModel.Data)) DrawData();
     }
@@ -158,13 +189,17 @@ public sealed partial class StatisticsPage : Page, IDisposable
             for (int i = 0; i < periodSegments.Length; i++)
                 periodSegments[i].IsChecked = i == active;
         }
-        finally { updatingPeriodMode = false; }
+        finally
+        {
+            updatingPeriodMode = false;
+        }
     }
 
     private async void OnPeriodSegmentChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized || updatingPeriodMode || sender is not ToggleButton button) return;
-        if (button.Tag is not string tag || !int.TryParse(tag, out int index) || index is < 0 or > 3) return;
+        if (button.Tag is not string tag || !int.TryParse(tag, out int index) || index is < 0 or > 3)
+            return;
         var selected = (StatisticsPeriod)index;
         if (button.IsChecked != true)
         {
@@ -179,19 +214,28 @@ public sealed partial class StatisticsPage : Page, IDisposable
             for (int i = 0; i < periodSegments.Length; i++)
                 periodSegments[i].IsChecked = i == index;
         }
-        finally { updatingPeriodMode = false; }
+        finally
+        {
+            updatingPeriodMode = false;
+        }
         await ViewModel.SelectPeriodAsync(selected);
     }
 
     private void DrawData()
     {
-        if (ViewModel.Data is not { } data) { Dashboard.Visibility = Visibility.Collapsed; EmptyShelf.Visibility = Visibility.Collapsed; return; }
+        if (ViewModel.Data is not { } data)
+        {
+            Dashboard.Visibility = Visibility.Collapsed;
+            EmptyShelf.Visibility = Visibility.Collapsed;
+            return;
+        }
         var gameChanged = previousGame != ViewModel.GameId;
         var scopeChanged = previousPeriod != ViewModel.Period || gameChanged;
         if (gameChanged) hoveredStatus = focusedStatus = selectedStatus = null;
         var reveal = Dashboard.Visibility != Visibility.Visible;
         if (scopeChanged) visibleDays = 30;
-        previousPeriod = ViewModel.Period; previousGame = ViewModel.GameId;
+        previousPeriod = ViewModel.Period;
+        previousGame = ViewModel.GameId;
         bool empty = data.LibraryCount == 0;
         EmptyShelf.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         Dashboard.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
@@ -227,10 +271,12 @@ public sealed partial class StatisticsPage : Page, IDisposable
         SessionChart.SetSessionTimeline(data.SessionTimeline);
         UpdateTrendMode();
 
-        WeekdayChart.SetData([.. data.Weekdays.Select(x => new StatisticsBucket(data.Start, data.End, x.Name, x.Seconds))]);
+        WeekdayChart
+            .SetData([.. data.Weekdays.Select(x => new StatisticsBucket(data.Start, data.End, x.Name, x.Seconds))]);
         DrawWeeklyInsights(data);
 
-        if (StatusChart.SetData(data.Statuses)) DrawLegend();
+        if (StatusChart.SetData(data.Statuses))
+            DrawLegend();
         else if (gameChanged) UpdateStatusSelection();
         ShowStatus();
 
@@ -239,15 +285,18 @@ public sealed partial class StatisticsPage : Page, IDisposable
         DailyDetails.Header = $"逐日明细 · {data.Days.Length:N0} 条";
         if (DailyDetails.IsExpanded) DrawDays();
 
-        AutomationProperties.SetName(Dashboard, $"游玩统计，累计 {Hours(data.LifetimeSeconds)}，当前区间 {Hours(data.PeriodSeconds)}，{data.ActiveDays} 个活跃日，{data.PlayedGames} 部作品。");
+        AutomationProperties.SetName(Dashboard, $"游玩统计，累计 {Hours(data.LifetimeSeconds)}，当前区间 {Hours(
+            data.PeriodSeconds)}，{data.ActiveDays} 个活跃日，{data.PlayedGames} 部作品。");
         if (reveal && !empty) InteractionMotion.RevealContent(Dashboard, .65f);
     }
 
     private void OnTrendModeChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized || updatingTrendMode) return;
-        if (DurationTrendMode.IsChecked == true && ReferenceEquals(sender, DurationTrendMode)) showingSessionPeriods = false;
-        if (SessionTrendMode.IsChecked == true && ReferenceEquals(sender, SessionTrendMode)) showingSessionPeriods = true;
+        if (DurationTrendMode.IsChecked == true && ReferenceEquals(sender, DurationTrendMode))
+            showingSessionPeriods = false;
+        if (SessionTrendMode.IsChecked == true && ReferenceEquals(sender, SessionTrendMode))
+            showingSessionPeriods = true;
         UpdateTrendMode();
     }
 
@@ -272,12 +321,15 @@ public sealed partial class StatisticsPage : Page, IDisposable
             else
             {
                 TrendInterval.Text = data.SessionTimeline.Axis is { } axis
-                    ? $"{StatisticsTrendChart.FormatAxisRange(axis)} · 本地时间"
+                    ? $"{StatisticsSessionChart.FormatAxisRange(axis)} · 本地时间"
                     : "会话起止 · 本地时间";
             }
             ToolTipService.SetToolTip(TrendInterval, null);
         }
-        finally { updatingTrendMode = false; }
+        finally
+        {
+            updatingTrendMode = false;
+        }
     }
 
     private void DrawWeeklyInsights(StatisticsDashboard data)
@@ -347,8 +399,8 @@ public sealed partial class StatisticsPage : Page, IDisposable
 
     private async void OnRankingClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: StatisticsRankingRow row } && OpenDetails is { } open)
-            await open(row.Game.Id);
+        if (sender is Button { Tag: StatisticsRankingRow row })
+            await shell.Navigate(WorkspacePage.Details, row.Game.Id, WorkspacePage.Statistics);
     }
 
     private void DrawLegend()
@@ -360,59 +412,21 @@ public sealed partial class StatisticsPage : Page, IDisposable
 
         foreach (var row in data.Statuses)
         {
-            var grid = new Grid { ColumnSpacing = 8 };
-            grid.ColumnDefinitions.Add(new() { Width = new(8) });
-            grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new() { Width = new(34) });
-
-            var dot = new Border
-            {
-                Width = 8, Height = 8, CornerRadius = new(4),
-                Background = StatusChart.ColorFor(row.Key), VerticalAlignment = VerticalAlignment.Center
-            };
-            grid.Children.Add(dot);
-
-            var label = new TextBlock
-            {
-                Text = UiText.Get(row.Name),
-                Style = (Style)Resources["StatsPrimaryLabel"],
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            Grid.SetColumn(label, 1);
-            grid.Children.Add(label);
-
-            var count = new TextBlock
-            {
-                Text = row.Count.ToString("N0"),
-                Style = (Style)Resources["StatsPrimaryLabel"],
-                FontWeight = FontWeights.SemiBold
-            };
-            Typography.SetNumeralAlignment(count, FontNumeralAlignment.Tabular);
-            AutomationProperties.SetName(count, $"{row.Count:N0} 部");
-            Grid.SetColumn(count, 2);
-            grid.Children.Add(count);
-
-            int pct = (int)Math.Round(100.0 * row.Count / total);
-            var share = new TextBlock
-            {
-                Text = $"{pct}%",
-                Style = (Style)Resources["StatsTertiaryCaption"],
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-            Typography.SetNumeralAlignment(share, FontNumeralAlignment.Tabular);
-            Grid.SetColumn(share, 3);
-            grid.Children.Add(share);
-
-            if (row.Count == 0 && !highContrast) grid.Opacity = 0.52;
-
+            var item = new StatisticsLegendRow(UiText.Get(row.Name), row.Count.ToString("N0"),
+                $"{Math.Round(100.0 * row.Count / total):0}%", StatusChart.ColorFor(row.Key), LegendOpacity(row));
             var button = new Button
             {
-                Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                MinHeight = 0, MinWidth = 0, Padding = new(8, 4, 8, 4), CornerRadius = new(6), Tag = row,
+                Content = item,
+                ContentTemplate = (DataTemplate)Resources["StatusLegendRow"],
+                Tag = row,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                MinHeight = 0,
+                MinWidth = 0,
+                Padding = new(8, 4, 8, 4),
                 Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SubtleButtonStyle"]
             };
-            AutomationProperties.SetName(button, $"{label.Text}，{row.Count:N0} 部，占 {pct}%");
+            AutomationProperties.SetName(button, item.AccessibleName);
             AutomationProperties.SetAutomationId(button, "StatisticsStatus:" + row.Key);
             button.PointerEntered += (_, args) =>
             {
@@ -452,15 +466,13 @@ public sealed partial class StatisticsPage : Page, IDisposable
         ShowStatus();
     }
 
+    private double LegendOpacity(StatisticsStatus row) => row.Count == 0 && !highContrast ? 0.52 : 1;
+
     private void UpdateStatusPalette()
     {
         foreach (var button in StatusLegend.Children.OfType<Button>())
-        {
-            if (button.Tag is not StatisticsStatus row || button.Content is not Grid layout ||
-                layout.Children.FirstOrDefault() is not Border dot) continue;
-            dot.Background = StatusChart.ColorFor(row.Key);
-            layout.Opacity = row.Count == 0 && !highContrast ? 0.52 : 1;
-        }
+            if (button is { Tag: StatisticsStatus row, Content: StatisticsLegendRow item })
+                button.Content = item with { Color = StatusChart.ColorFor(row.Key), Opacity = LegendOpacity(row) };
     }
 
     private void UpdateStatusSelection()
@@ -493,39 +505,14 @@ public sealed partial class StatisticsPage : Page, IDisposable
         if (data.Days.IsEmpty) DailyRows.Children.Add(Note("当前区间没有可显示的日期记录。"));
         foreach (var row in data.Days.Take(visibleDays).Skip(start))
         {
-            var grid = new Grid { ColumnSpacing = 14 };
-            grid.ColumnDefinitions.Add(new() { Width = new(86) });
-            grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-
-            var date = Note(row.Date.ToString("yyyy-MM-dd"));
-            Typography.SetNumeralAlignment(date, FontNumeralAlignment.Tabular);
-            grid.Children.Add(date);
-
-            var name = new TextBlock
-            {
-                Text = row.Name,
-                Style = (Style)Resources["StatsPrimaryLabel"],
-                FontSize = 14,
-                TextWrapping = TextWrapping.Wrap
-            };
-            Grid.SetColumn(name, 1);
-            grid.Children.Add(name);
-
-            var value = new TextBlock
-            {
-                Text = (row.Estimated ? "≈ " : "") + Hours(row.Seconds),
-                Style = (Style)Resources["StatsPrimaryLabel"],
-                FontWeight = FontWeights.SemiBold
-            };
-            Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
-            Grid.SetColumn(value, 2);
-            grid.Children.Add(value);
-
             var button = new Button
             {
-                Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new(10, 7, 10, 7), CornerRadius = new(6),
+                Content = new StatisticsDayRow(row.Date.ToString("yyyy-MM-dd"),
+                    row.Name, (row.Estimated ? "≈ " : "") + Hours(row.Seconds)),
+                ContentTemplate = (DataTemplate)Resources["ActivityDayRow"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new(10, 7, 10, 7),
                 Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SubtleButtonStyle"]
             };
             string explanation = $"{row.Date:yyyy-MM-dd} · {row.Name} · {Hours(row.Seconds)}"
@@ -533,7 +520,10 @@ public sealed partial class StatisticsPage : Page, IDisposable
                 + (row.Estimated ? " · 跨日估算" : "");
             ToolTipService.SetToolTip(button, explanation);
             AutomationProperties.SetName(button, explanation + "，查看作品详情");
-            button.Click += async (_, _) => { if (OpenDetails is not null) await OpenDetails(row.GameId); };
+            button.Click += async (_, _) =>
+            {
+                await shell.Navigate(WorkspacePage.Details, row.GameId, WorkspacePage.Statistics);
+            };
             DailyRows.Children.Add(button);
             if (append) InteractionMotion.RevealContent(button, .72f);
         }
@@ -564,11 +554,14 @@ public sealed partial class StatisticsPage : Page, IDisposable
 
     private static TextBlock Note(string text) => new()
     {
-        Text = text, Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["MetadataTextStyle"],
-        VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
+        Text = text,
+        Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["MetadataTextStyle"],
+        VerticalAlignment = VerticalAlignment.Center,
+        TextWrapping = TextWrapping.Wrap
     };
 
     private void OnStatisticsSizeChanged(object sender, SizeChangedEventArgs e) => ArrangeCards();
+
     private void OnStatisticsViewportSizeChanged(object sender, SizeChangedEventArgs e) => FitViewport();
 
     private void OnStatusSizeChanged(object sender, SizeChangedEventArgs e)
@@ -576,9 +569,7 @@ public sealed partial class StatisticsPage : Page, IDisposable
         bool compact = e.NewSize.Width < 320;
         StatusDial.Width = StatusDial.Height = compact ? 142 : 156;
         Grid.SetColumnSpan(StatusDial, compact ? 2 : 1);
-        Grid.SetColumn(StatusLegend, compact ? 0 : 1);
-        Grid.SetColumnSpan(StatusLegend, compact ? 2 : 1);
-        Grid.SetRow(StatusLegend, compact ? 1 : 0);
+        StatusLegend.StackTrailing(compact, spanBoth: true);
         StatusContent.RowSpacing = compact ? 14 : 0;
         StatusContent.ColumnSpacing = compact ? 0 : 24;
     }
@@ -600,55 +591,38 @@ public sealed partial class StatisticsPage : Page, IDisposable
 
         bool compactHeader = width < 700;
         StatisticsHeader.RowSpacing = compactHeader ? 10 : 0;
-        Grid.SetRow(StatisticsFilters, compactHeader ? 1 : 0);
-        Grid.SetColumn(StatisticsFilters, compactHeader ? 0 : 1);
-        Grid.SetColumnSpan(StatisticsFilters, compactHeader ? 2 : 1);
+        StatisticsFilters.StackTrailing(compactHeader, spanBoth: true);
         GameChoice.Width = compactHeader
             ? (width < 500 ? Math.Clamp(width - 42, 140, 440) : Math.Clamp(width - 280, 148, 220))
             : Math.Clamp(width - 460, 152, 212);
 
         bool compactTrendHeader = width < 400;
         TrendHeader.RowSpacing = compactTrendHeader ? 8 : 0;
-        Grid.SetRow(TrendModeTrack, compactTrendHeader ? 1 : 0);
-        Grid.SetColumn(TrendModeTrack, compactTrendHeader ? 0 : 1);
-        Grid.SetColumnSpan(TrendModeTrack, compactTrendHeader ? 2 : 1);
+        TrendModeTrack.StackTrailing(compactTrendHeader, spanBoth: true);
         TrendModeTrack.HorizontalAlignment = compactTrendHeader ? HorizontalAlignment.Left : HorizontalAlignment.Right;
 
-        // Asymmetric editorial KPI band:
-        // mode 3 (wide >= 760): 1.55* Hero | 1* | 1* | 1*
-        // mode 2 (medium 400..759): Hero full-width on row 0; 3 companions on row 1
-        // mode 1 (ultra-narrow < 400): Hero full-width on row 0; 2+1 / stacked cleanly
-        int nextSummaryMode = width >= 760 ? 3 : width >= 400 ? 2 : 1;
-        if (nextSummaryMode != summaryMode)
+        // Hero beside the other three metrics, above them, or above a 2 + 1 layout.
+        int columns = width >= 760 ? 4 : width >= 400 ? 3 : 2;
+        if (SummaryGrid.ColumnDefinitions.Count != columns)
         {
-            summaryMode = nextSummaryMode;
-            SummaryGrid.ColumnDefinitions.Clear();
-            SummaryGrid.RowDefinitions.Clear();
-            PeriodValue.FontSize = summaryMode == 3 ? 40 : 34;
-            PeriodValue.LineHeight = summaryMode == 3 ? 44 : 38;
-            double companionSize = summaryMode == 3 ? 26 : 22;
-            double companionLine = summaryMode == 3 ? 32 : 28;
-            LifetimeValue.FontSize = DaysValue.FontSize = GamesValue.FontSize = companionSize;
-            LifetimeValue.LineHeight = DaysValue.LineHeight = GamesValue.LineHeight = companionLine;
+            LifetimeValue.FontSize = DaysValue.FontSize = GamesValue.FontSize = columns == 4 ? 30 : 22;
+            LifetimeValue.LineHeight = DaysValue.LineHeight = GamesValue.LineHeight = columns == 4 ? 40 : 28;
 
-            if (summaryMode == 3)
+            if (columns == 4)
             {
-                SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1.52, GridUnitType.Star) });
-                SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                SummaryGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                SummaryGrid.DefineColumns(new(1.2, GridUnitType.Star), ResponsiveGrid.Star,
+                    ResponsiveGrid.Star, ResponsiveGrid.Star);
+                SummaryGrid.DefineRows(GridLength.Auto);
 
-                PlaceMetric(PeriodCard, 0, 0, 1, new(0), new(2, 12, 24, 6), new(0));
-                PlaceMetric(LifetimeCard, 1, 0, 1, new(1, 0, 0, 0), new(22, 0, 16, 0), new(0, 12, 0, 6));
-                PlaceMetric(DaysCard, 2, 0, 1, new(1, 0, 0, 0), new(22, 0, 16, 0), new(0, 12, 0, 6));
-                PlaceMetric(GamesCard, 3, 0, 1, new(1, 0, 0, 0), new(22, 0, 4, 0), new(0, 12, 0, 6));
+                PlaceMetric(PeriodCard, 0, 0, 1, new(0), new(0, 0, 24, 0), new(0));
+                PlaceMetric(LifetimeCard, 1, 0, 1, new(1, 0, 0, 0), new(24, 0, 16, 0), new(0));
+                PlaceMetric(DaysCard, 2, 0, 1, new(1, 0, 0, 0), new(24, 0, 16, 0), new(0));
+                PlaceMetric(GamesCard, 3, 0, 1, new(1, 0, 0, 0), new(24, 0, 0, 0), new(0));
             }
-            else if (summaryMode == 2)
+            else if (columns == 3)
             {
-                for (int i = 0; i < 3; i++) SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                SummaryGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                SummaryGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                SummaryGrid.DefineColumns(ResponsiveGrid.Star, ResponsiveGrid.Star, ResponsiveGrid.Star);
+                SummaryGrid.DefineRows(GridLength.Auto, GridLength.Auto);
 
                 PlaceMetric(PeriodCard, 0, 0, 3, new(0, 0, 0, 1), new(2, 10, 4, 14), new(0));
                 PlaceMetric(LifetimeCard, 0, 1, 1, new(0), new(2, 0, 10, 0), new(0, 12, 0, 6));
@@ -657,11 +631,8 @@ public sealed partial class StatisticsPage : Page, IDisposable
             }
             else
             {
-                SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                SummaryGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                SummaryGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                SummaryGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                SummaryGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                SummaryGrid.DefineColumns(ResponsiveGrid.Star, ResponsiveGrid.Star);
+                SummaryGrid.DefineRows(GridLength.Auto, GridLength.Auto, GridLength.Auto);
 
                 PlaceMetric(PeriodCard, 0, 0, 2, new(0, 0, 0, 1), new(2, 10, 4, 12), new(0));
                 PlaceMetric(LifetimeCard, 0, 1, 1, new(0, 0, 1, 1), new(2, 10, 10, 10), new(0));
@@ -674,58 +645,31 @@ public sealed partial class StatisticsPage : Page, IDisposable
         var cardPad = width < 520 ? new Thickness(16, 16, 16, 18) : new Thickness(24, 20, 24, 22);
         TrendCard.Padding = RankingCard.Padding = ProgressCard.Padding = cardPad;
 
-        // Band 3: Ranking + Shelf Progress paired split (>= 800) or single column (< 800)
-        int pairColumns = width < 800 ? 1 : 2;
-        if (pairColumns != breakdownColumns)
-        {
-            breakdownColumns = pairColumns;
-            BreakdownGrid.ColumnDefinitions.Clear();
-            BreakdownGrid.RowDefinitions.Clear();
-            BreakdownGrid.ColumnDefinitions.Add(new() { Width = new(pairColumns == 1 ? 1 : 1.32, GridUnitType.Star) });
-            if (pairColumns == 2) BreakdownGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            BreakdownGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            if (pairColumns == 1) BreakdownGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            Grid.SetColumn(RankingCard, 0);
-            Grid.SetRow(RankingCard, 0);
-            Grid.SetColumn(ProgressCard, pairColumns == 1 ? 0 : 1);
-            Grid.SetRow(ProgressCard, pairColumns == 1 ? 1 : 0);
-        }
-
-        // Band 4: Weekly Rhythm asymmetric landscape rail (>= 720) vs stacked (< 720)
-        int nextWeekdayMode = width >= 720 ? 2 : 1;
-        if (nextWeekdayMode != weekdayMode)
-        {
-            weekdayMode = nextWeekdayMode;
-            WeekdayLayout.ColumnDefinitions.Clear();
-            WeekdayLayout.RowDefinitions.Clear();
-            if (weekdayMode == 2)
-            {
-                WeekdayLayout.ColumnDefinitions.Add(new() { Width = new(232) });
-                WeekdayLayout.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                WeekdayLayout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                Grid.SetColumn(WeekdayAside, 0);
-                Grid.SetRow(WeekdayAside, 0);
-                Grid.SetColumn(WeekdayChart, 1);
-                Grid.SetRow(WeekdayChart, 0);
-                WeekdayChart.Height = 188;
-                WeekdayCard.Padding = new(4, 22, 4, 22);
-            }
-            else
-            {
-                WeekdayLayout.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-                WeekdayLayout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                WeekdayLayout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                Grid.SetColumn(WeekdayAside, 0);
-                Grid.SetRow(WeekdayAside, 0);
-                Grid.SetColumn(WeekdayChart, 0);
-                Grid.SetRow(WeekdayChart, 1);
-                WeekdayChart.Height = 166;
-                WeekdayCard.Padding = new(2, 18, 2, 18);
-            }
-        }
+        ArrangePair(BreakdownGrid, ProgressCard, width < 800, new(1.32, GridUnitType.Star));
+        bool stackWeekdays = width < 720;
+        ArrangePair(WeekdayLayout, WeekdayChart, stackWeekdays, new(232));
+        WeekdayChart.Height = stackWeekdays ? 166 : 188;
+        WeekdayCard.Padding = cardPad;
     }
 
-    private static void PlaceMetric(Border cell, int column, int row, int colSpan, Thickness border, Thickness padding, Thickness margin)
+    private static void ArrangePair(Grid grid, FrameworkElement second, bool stacked, GridLength firstWidth)
+    {
+        if (grid.ColumnDefinitions.Count == (stacked ? 1 : 2)) return;
+        if (stacked)
+        {
+            grid.DefineColumns(ResponsiveGrid.Star);
+            grid.DefineRows(GridLength.Auto, GridLength.Auto);
+        }
+        else
+        {
+            grid.DefineColumns(firstWidth, ResponsiveGrid.Star);
+            grid.DefineRows(GridLength.Auto);
+        }
+        second.StackTrailing(stacked);
+    }
+
+    private static void PlaceMetric(Border cell, int column, int row, int colSpan, Thickness border,
+        Thickness padding, Thickness margin)
     {
         Grid.SetColumn(cell, column);
         Grid.SetRow(cell, row);
@@ -742,8 +686,24 @@ public sealed partial class StatisticsPage : Page, IDisposable
     }
 
     private async void OnRefresh(object sender, RoutedEventArgs e) => await RefreshAsync(true);
-    private async void OnImport(object sender, RoutedEventArgs e) { if (OpenImport is not null) await OpenImport(); }
-    private async void OnOpenStatus(object sender, RoutedEventArgs e) { if (OpenStatus is not null) await OpenStatus(); }
+
+    private async void OnImport(object sender, RoutedEventArgs e)
+    {
+        await shell.Navigate(WorkspacePage.Import);
+    }
+
+    private async void OnOpenStatus(object sender, RoutedEventArgs e)
+    {
+        await shell.Navigate(WorkspacePage.Status);
+    }
+
     private void OnDailyExpanding(Expander sender, ExpanderExpandingEventArgs args) => DrawDays();
-    public void Dispose() { if (disposed) return; disposed = true; ViewModel.PropertyChanged -= OnState; ViewModel.Dispose(); }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        ViewModel.PropertyChanged -= OnState;
+        ViewModel.Dispose();
+    }
 }

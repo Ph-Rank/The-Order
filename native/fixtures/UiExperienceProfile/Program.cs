@@ -24,9 +24,8 @@ var ui = File.ReadAllBytes(Path.Combine(seed, "native-ui.payload.json"));
 if (Convert.ToHexString(SHA256.HashData(ui)) != manifest.RootElement.GetProperty("uiSha256").GetString())
     throw new InvalidOperationException("Synthetic UI seed identity mismatch.");
 using var store = NativeProfileStore.Open(new NativeProfileRequest(NativeProfileKind.Test, output), new NativeLibraryCodec());
-var writer = store.CreateLibraryPersistence();
-try { await writer.SaveAsync(writer.ReadMain()!, data); }
-finally { (writer as IDisposable)?.Dispose(); }
+using (var writer = store.CreateLibraryPersistence())
+    await writer.SaveAsync(data);
 store.WriteComponent("native-ui.json", ui);
 store.CheckpointBackups();
 Console.WriteLine(JsonSerializer.Serialize(new { store.Manifest.ProfileId, store.Manifest.ProfileKind, store.Root, credentialsCopied = false }));

@@ -46,7 +46,7 @@ public static class Program
     {
         var identity = new WindowsFilesystemIdentity(); var filesystem = new WindowsScanFilesystem();
         var scan = await new BoundedScanner(identity, filesystem).ScanAsync(root, []);
-        var reader = new WindowsRecognitionEvidence(new LocalEvidenceParser(), RecognitionFingerprint.Evidence, new ExecutableEvidenceParser());
+        var reader = new WindowsRecognitionEvidence(new LocalEvidenceParser());
         var index = new TitleIndex(() => File.OpenRead(indexPath));
         var rows = new List<object>();
         foreach (var candidate in scan.Candidates.OrderBy(c => c.Folder.StoredPath, StringComparer.Ordinal))

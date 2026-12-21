@@ -1,0 +1,45 @@
+<StackPanel
+  x:Class="TheOrder.WinUI.Views.BangumiRelatedView"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:views="using:TheOrder.WinUI.Views"
+  Spacing="12" AutomationProperties.AutomationId="RelatedWorks">
+  <TextBlock x:Name="heading" Style="{StaticResource SectionTitleStyle}" Text="关联作品"
+             AutomationProperties.AutomationId="BangumiRelatedExpander" />
+  <Border x:Name="filterTrack" Style="{StaticResource SegmentTrack}" HorizontalAlignment="Left">
+    <views:TagFlowPanel x:Name="filters" HorizontalSpacing="2" VerticalSpacing="2">
+      <ToggleButton x:Name="overview" Content="概览" Style="{StaticResource SegmentItem}" />
+      <ToggleButton x:Name="all" Content="全部" Style="{StaticResource SegmentItem}"
+                    AutomationProperties.AutomationId="RelatedWorksAll" />
+    </views:TagFlowPanel>
+  </Border>
+  <views:TagFlowPanel x:Name="actions" HorizontalSpacing="8" VerticalSpacing="6">
+    <views:LoadingMark x:Name="progress" Width="18" Height="18" />
+    <TextBlock x:Name="status" FontSize="13" TextWrapping="Wrap"
+               AutomationProperties.AutomationId="BangumiRelatedStatus" AutomationProperties.LiveSetting="Polite" />
+    <Button x:Name="cancel" Content="取消读取" MinHeight="32" AutomationProperties.AutomationId="BangumiRelatedCancel" />
+  </views:TagFlowPanel>
+
+  <StackPanel x:Name="groups" Spacing="16" />
+  <views:ScrollPageFooter x:Name="more" AutomationProperties.AutomationId="BangumiRelatedMore" />
+
+  <views:SmoothExpander x:Name="sources" Header="关联来源与关系说明" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="RelatedWorksSources">
+    <StackPanel x:Name="sourceBody" Spacing="8">
+      <TextBlock x:Name="missingSource" TextWrapping="Wrap" />
+      <TextBlock x:Name="catalogCount" TextWrapping="Wrap" />
+      <TextBlock x:Name="bangumiCount" TextWrapping="Wrap" />
+      <TextBlock x:Name="mergedCount" TextWrapping="Wrap" />
+      <TextBlock Text="关系以原站标注为准；“动画关联”不一定是直接改编。" TextWrapping="Wrap" Opacity="0.75" />
+      <TextBlock x:Name="semanticWarning" TextWrapping="Wrap" FontSize="13" />
+      <TextBlock x:Name="identityWarning" TextWrapping="Wrap" FontSize="13" />
+      <TextBlock x:Name="truncated" Text="来源关联较多，当前保留已取得的结果。" TextWrapping="Wrap" />
+      <TextBlock x:Name="unsupported" TextWrapping="Wrap" />
+      <views:ExternalLinkButton x:Name="original" Content="Bangumi 原作与关联"
+                                AutomationProperties.AutomationId="BangumiRelatedSource" />
+      <Button x:Name="reload" Content="刷新关联" MinHeight="32" AutomationProperties.AutomationId="BangumiRelatedReload" />
+      <views:SmoothExpander x:Name="rawSources" Header="详细证据" HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="RelatedWorksRawEvidence" />
+    </StackPanel>
+  </views:SmoothExpander>
+</StackPanel>

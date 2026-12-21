@@ -73,7 +73,7 @@ foreach($scenario in @('cold-reduced-motion','normal-and-toggle','animation-fail
         }else{
             Assert-That ($evidence.material.motionAllowed) 'Windows animations must be enabled for the positive/toggle and failure scenarios; this is not a passing run.'
         }
-        foreach($page in @('Statistics','Settings','Library')){
+        foreach($page in @('Statistics','Settings','Plugins','Library')){
             $evidence=Invoke-Check $process $control 'page' @{value=$page}
             Assert-Ready $evidence
             Assert-That ($evidence.visualScreen -eq $page) 'The requested page did not become current.'

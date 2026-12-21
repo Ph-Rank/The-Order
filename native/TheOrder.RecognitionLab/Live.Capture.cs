@@ -1,3 +1,5 @@
+using TheOrder.Application;
+using TheOrder.Domain;
 using System.Text.Json;
 using TheOrder.Infrastructure.Online;
 
@@ -17,7 +19,7 @@ public static partial class Live
         {
             var parts = request.RequestUri!.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length is not (4 or 5) || parts[0] != "v2" || parts[1] != "catalog" || parts[2] != "works"
-                || !RemoteWorkDto.ValidId(parts[3]) || parts.Length == 5 && parts[4] != "releases") throw new InvalidDataException("Unrecorded request");
+                || !CatalogIds.IsNextMoe(parts[3]) || parts.Length == 5 && parts[4] != "releases") throw new InvalidDataException("Unrecorded request");
             var file = Path.Combine(directory, parts[3] + (parts.Length == 5 ? "-releases.json" : "-work.json"));
             return new(System.Net.HttpStatusCode.OK) { Content = new StringContent(await File.ReadAllTextAsync(file, cancellation), System.Text.Encoding.UTF8, "application/json") };
         }
@@ -34,7 +36,7 @@ public static partial class Live
         foreach (var file in files.Order(StringComparer.Ordinal))
         {
             var id = Path.GetFileName(file).Replace("-work.json", "", StringComparison.Ordinal);
-            if (!RemoteWorkDto.ValidId(id)) throw new InvalidDataException("Invalid captured identity");
+            if (!CatalogIds.IsNextMoe(id)) throw new InvalidDataException("Invalid captured identity");
             cache["details|" + id] = JsonSerializer.Serialize(await catalog.DetailsAsync(id, true, default), Replay.Options);
             cache["releases|" + id] = JsonSerializer.Serialize(await catalog.ReleasesAsync(id, default), Replay.Options);
         }
@@ -49,7 +51,7 @@ public static partial class Live
         foreach (var file in Directory.EnumerateFiles(directory, "*-work.json"))
         {
             using var document = JsonDocument.Parse(await File.ReadAllTextAsync(file));
-            var work = new RemoteWorkDto(document.RootElement).Map(true, DateTimeOffset.UnixEpoch);
+            var work = NextMoeMetadata.Map(document.RootElement, true, DateTimeOffset.UnixEpoch);
             if (Path.GetFileName(file) != work.Id + "-work.json") throw new InvalidDataException("Captured work identity differs.");
             facts.Add(work.Id, work.CatalogIdentity!);
         }
@@ -61,10 +63,10 @@ public static partial class Live
     public static async Task<int> Capture(string ids, string directory)
     {
         var requested = ids.Split(',').Distinct(StringComparer.Ordinal).ToArray();
-        if (requested.Length is < 1 or > 8 || requested.Any(id => !RemoteWorkDto.ValidId(id))) return 2;
+        if (requested.Length is < 1 or > 8 || requested.Any(id => !CatalogIds.IsNextMoe(id))) return 2;
         Directory.CreateDirectory(directory);
-        using var network = new CatalogNetwork();
-        var transport = new CatalogTransport(network.Client, new EnvironmentCredential(), new Uri("https://api.nextmoe.dev/v2/"));
+        using var network = OnlineClients.CreateCatalog();
+        var transport = new CatalogTransport(network, new EnvironmentCredential(), new Uri("https://api.nextmoe.dev/v2/"));
         var receipts = new List<object>();
         foreach (var id in requested)
         {

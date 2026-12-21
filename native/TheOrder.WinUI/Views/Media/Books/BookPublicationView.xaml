@@ -1,0 +1,82 @@
+<StackPanel
+  x:Class="TheOrder.WinUI.Views.BookPublicationView"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:views="using:TheOrder.WinUI.Views"
+  Visibility="Collapsed" Spacing="10" AutomationProperties.AutomationId="BookPublication">
+  <StackPanel.Resources>
+    <Style x:Key="BookAction" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style x:Key="BookText" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="IsTextSelectionEnabled" Value="True" />
+    </Style>
+    <Style x:Key="BookNotice" TargetType="TextBlock" BasedOn="{StaticResource BookText}">
+      <Setter Property="MaxWidth" Value="960" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+  </StackPanel.Resources>
+
+  <!-- BookReadingView is attached first by the constructor. Both sections share the host scroll viewer. -->
+  <views:SmoothExpander x:Name="section" Header="书籍与出版资料" AutomationProperties.AutomationId="BookExpand"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+    <StackPanel Spacing="16">
+      <TextBlock x:Name="heading" Style="{StaticResource BookText}" FontSize="20" FontWeight="SemiBold" />
+      <TextBlock x:Name="identity" Style="{StaticResource BookText}" Opacity="0.75" />
+      <TextBlock x:Name="incoming" Style="{StaticResource BookText}" Opacity="0.75" />
+      <StackPanel x:Name="facts" Spacing="8" />
+      <TextBlock x:Name="chapterNotice" Style="{StaticResource BookText}" Opacity="0.75" />
+      <views:TagFlowPanel HorizontalSpacing="10" VerticalSpacing="8" MaximumItemWidth="340" CenterInlineItems="False">
+        <Button x:Name="back" Content="返回上一本" Style="{StaticResource BookAction}" AutomationProperties.AutomationId="BookBack" />
+        <Button x:Name="cancel" Content="取消读取" Style="{StaticResource BookAction}" />
+        <Button x:Name="reloadSaved" Content="刷新已保存版本" Style="{StaticResource BookAction}" />
+      </views:TagFlowPanel>
+      <TextBlock x:Name="message" Style="{StaticResource BookNotice}" FontSize="14" AutomationProperties.AutomationId="BookStatus" />
+
+      <views:SmoothExpander x:Name="relations" Header="系列与单行本" AutomationProperties.AutomationId="BookRelations"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+        <StackPanel Spacing="10">
+          <TextBlock x:Name="relationNotice" Style="{StaticResource BookNotice}" />
+          <Button x:Name="refreshRelations" Content="刷新关系" Style="{StaticResource BookAction}" />
+          <views:TagFlowPanel x:Name="relationCards" CardWidth="282" FillRow="True" MaximumItemWidth="340"
+                              HorizontalSpacing="10" VerticalSpacing="8" CenterInlineItems="False" />
+        </StackPanel>
+      </views:SmoothExpander>
+      <StackPanel x:Name="savedBody" Spacing="8" />
+
+      <views:SmoothExpander x:Name="ndl" Header="查找出版版本 · NDL" AutomationProperties.AutomationId="BookSearchSection"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+        <StackPanel Spacing="10">
+          <Grid x:Name="searchForm" ColumnDefinitions="2*,*,Auto" RowDefinitions="Auto,Auto"
+                ColumnSpacing="12" RowSpacing="10" Margin="0,0,0,10">
+            <TextBox x:Name="queryTitle" Header="原标题" PlaceholderText="书名" MaxLength="200"
+                     HorizontalAlignment="Stretch" AutomationProperties.AutomationId="BookSearchTitle" KeyDown="OnSearchKey" />
+            <TextBox x:Name="queryIsbn" Header="ISBN（可选）" PlaceholderText="输入 ISBN 精确查找" MaxLength="40"
+                     HorizontalAlignment="Stretch" AutomationProperties.AutomationId="BookSearchIsbn" KeyDown="OnSearchKey" />
+            <Button x:Name="search" Content="查找" Grid.Column="2" Style="{StaticResource BookAction}" VerticalAlignment="Bottom"
+                    AutomationProperties.AutomationId="BookSearch" />
+          </Grid>
+          <TextBlock x:Name="searchNotice" Style="{StaticResource BookNotice}" />
+          <views:TagFlowPanel x:Name="candidateCards" CardWidth="282" FillRow="True" MaximumItemWidth="340"
+                              HorizontalSpacing="10" VerticalSpacing="8" CenterInlineItems="False" />
+          <views:ScrollPageFooter x:Name="next" />
+        </StackPanel>
+      </views:SmoothExpander>
+
+      <StackPanel x:Name="previewBody" Spacing="10" />
+      <TextBlock x:Name="confirmation" Style="{StaticResource BookNotice}" />
+      <views:TagFlowPanel HorizontalSpacing="10" VerticalSpacing="8" MaximumItemWidth="340" CenterInlineItems="False">
+        <Button x:Name="confirm" Content="确认此出版版本" Style="{StaticResource AccentButtonStyle}"
+                MinHeight="32" HorizontalAlignment="Left" AutomationProperties.AutomationId="BookConfirm" />
+        <Button x:Name="refreshPreview" Content="刷新记录" Style="{StaticResource BookAction}" />
+      </views:TagFlowPanel>
+      <views:SmoothExpander x:Name="raw" Header="书目来源与原始字段" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+        <StackPanel x:Name="rawBody" Spacing="8" />
+      </views:SmoothExpander>
+    </StackPanel>
+  </views:SmoothExpander>
+</StackPanel>

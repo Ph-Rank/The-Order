@@ -1,6 +1,4 @@
 using System.Text;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -12,6 +10,7 @@ public sealed class UserGuideChapter(string title)
 {
     public string Title { get; } = title;
     internal StringBuilder Body { get; } = new();
+
     public override string ToString() => Title;
 }
 
@@ -98,7 +97,8 @@ public sealed partial class UserGuideView : UserControl
                 image.MaxWidth = bitmap.PixelWidth / 2d;
                 image.Source = bitmap;
             }
-            catch (Exception ex) when (ex is IOException or ArgumentException or System.Runtime.InteropServices.COMException)
+            catch (Exception ex) when (ex is IOException or ArgumentException or
+                System.Runtime.InteropServices.COMException)
             {
                 frame.Child = new TextBlock { Text = alternativeText, TextWrapping = TextWrapping.Wrap };
             }

@@ -5,13 +5,13 @@
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <NativePowerShellExecutable Condition="'$(NativePowerShellExecutable)' == ''">pwsh.exe</NativePowerShellExecutable>
     <UseWinUI>true</UseWinUI>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <DefineConstants Condition="'$(NativeProductionCandidate)' == 'true'">$(DefineConstants);NATIVE_PRODUCTION_CANDIDATE</DefineConstants>
     <DefineConstants Condition="'$(PlaygroundCandidate)' == 'true'">$(DefineConstants);PLAYGROUND_ISOLATED_CANDIDATE</DefineConstants>
     <DefineConstants Condition="'$(NativeMultilingualEnabled)' == 'true'">$(DefineConstants);NATIVE_MULTILINGUAL_ENABLED</DefineConstants>
     <WindowsPackageType>None</WindowsPackageType>
+    <NativePowerShellExecutable Condition="'$(NativePowerShellExecutable)' == ''">pwsh.exe</NativePowerShellExecutable>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
@@ -58,9 +58,6 @@
     <Content Include="../licenses/OPENMCDF-MPL-2.0.txt;../licenses/EXCELDATAREADER-MIT.txt" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../licenses/LITEDB-LICENSE.txt;../licenses/LEVELDB-LICENSE.txt;../licenses/SNAPPY-LICENSE.txt;../licenses/REINAMANAGER-LICENSE.txt;../licenses/LUNABOX-LICENSE.txt" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.12" />
     <ProjectReference Include="../TheOrder.Infrastructure/TheOrder.Infrastructure.csproj" />
     <ProjectReference Include="../TheOrder.Presentation/TheOrder.Presentation.csproj" />
     <ProjectReference Include="../TheOrder.Platform.Windows/TheOrder.Platform.Windows.csproj" />

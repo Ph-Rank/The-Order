@@ -1,447 +1,184 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Merge only into Playground-owned elements and presenters. This file is
-         deliberately independent from App.xaml and the library's visual tokens.
-         Default is WinUI's dark fallback. PlaygroundAppearance loads the common native
-         control aliases into each palette so locally themed controls resolve their own brushes.
-         Native editor, check and toggle templates retain IME and accessibility. -->
-    <ResourceDictionary.ThemeDictionaries>
-        <!-- Default supplies the same dark palette used by the native workspace. -->
-        <ResourceDictionary x:Key="Default">
-            <SolidColorBrush x:Key="PGCanvasBrush" Color="#191919" />
-            <SolidColorBrush x:Key="PGUserBubbleBrush" Color="#2B2B2B" />
-            <SolidColorBrush x:Key="PGSidebarBrush" Color="#181818" />
-            <SolidColorBrush x:Key="PGPanelBrush" Color="#1B1B1B" />
-            <SolidColorBrush x:Key="PGInputBrush" Color="#272727" />
-            <SolidColorBrush x:Key="PGComposerBorderBrush" Color="#3A3A3A" />
-            <SolidColorBrush x:Key="PGComposerFocusBrush" Color="#777777" />
-            <SolidColorBrush x:Key="PGSurfaceBrush" Color="#242424" />
-            <SolidColorBrush x:Key="PGHoverBrush" Color="#303030" />
-            <SolidColorBrush x:Key="PGPressedBrush" Color="#3A3A3A" />
-            <SolidColorBrush x:Key="PGBorderBrush" Color="#343434" />
-            <SolidColorBrush x:Key="PGTextBrush" Color="#E8E8E8" />
-            <SolidColorBrush x:Key="PGSecondaryBrush" Color="#999999" />
-            <SolidColorBrush x:Key="PGPrimaryBrush" Color="#EFEFEF" />
-            <SolidColorBrush x:Key="PGOnPrimaryBrush" Color="#191919" />
-            <SolidColorBrush x:Key="PGPrimaryHoverBrush" Color="#D7D7D7" />
-            <SolidColorBrush x:Key="PGPrimaryPressedBrush" Color="#BFBFBF" />
-            <SolidColorBrush x:Key="PGDisabledSurfaceBrush" Color="#242424" />
-            <SolidColorBrush x:Key="PGDisabledTextBrush" Color="#6F6F6F" />
-            <SolidColorBrush x:Key="PGFocusBrush" Color="#B8B8B8" />
-            <SolidColorBrush x:Key="PGSelectionBrush" Color="#303030" />
-            <SolidColorBrush x:Key="PGTextSelectionBrush" Color="#555555" />
-            <SolidColorBrush x:Key="PGHoverTextBrush" Color="#E8E8E8" />
-            <SolidColorBrush x:Key="PGInputBorderBrush" Color="Transparent" />
-            <SolidColorBrush x:Key="PGTransparentBrush" Color="Transparent" />
-            <Thickness x:Key="PGControlBorderThickness">0</Thickness>
-            <Thickness x:Key="PGTextControlBorderThickness">0</Thickness>
-            <Thickness x:Key="ButtonBorderThemeThickness">0</Thickness>
-            <Thickness x:Key="SplitButtonBorderThemeThickness">0</Thickness>
-            <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
-            <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
-            <Thickness x:Key="TextBoxTopHeaderMargin">0,0,0,6</Thickness>
-            <Thickness x:Key="PasswordBoxTopHeaderMargin">0,0,0,6</Thickness>
-            <CornerRadius x:Key="ListViewItemCornerRadius">10</CornerRadius>
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-            <x:Boolean x:Key="ListViewItemSelectionCheckMarkVisualEnabled">False</x:Boolean>
-        </ResourceDictionary>
-        <ResourceDictionary x:Key="Light">
-            <SolidColorBrush x:Key="PGCanvasBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="PGUserBubbleBrush" Color="#E8F3FC" />
-            <SolidColorBrush x:Key="PGComboHoverBrush" Color="#F7F7F7" />
-            <SolidColorBrush x:Key="PGSidebarBrush" Color="#FAFAFA" />
-            <SolidColorBrush x:Key="PGPanelBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="PGInputBrush" Color="#FCFCFC" />
-            <SolidColorBrush x:Key="PGComposerBorderBrush" Color="#DADCE0" />
-            <SolidColorBrush x:Key="PGComposerFocusBrush" Color="#86898E" />
-            <SolidColorBrush x:Key="PGSurfaceBrush" Color="#F2F2F2" />
-            <SolidColorBrush x:Key="PGHoverBrush" Color="#E9E9E9" />
-            <SolidColorBrush x:Key="PGPressedBrush" Color="#DDDDDD" />
-            <SolidColorBrush x:Key="PGBorderBrush" Color="#DEDEDE" />
-            <SolidColorBrush x:Key="PGTextBrush" Color="#242424" />
-            <SolidColorBrush x:Key="PGSecondaryBrush" Color="#686868" />
-            <SolidColorBrush x:Key="PGPrimaryBrush" Color="#262626" />
-            <SolidColorBrush x:Key="PGOnPrimaryBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="PGPrimaryHoverBrush" Color="#414141" />
-            <SolidColorBrush x:Key="PGPrimaryPressedBrush" Color="#555555" />
-            <SolidColorBrush x:Key="PGDisabledSurfaceBrush" Color="#F2F2F2" />
-            <SolidColorBrush x:Key="PGDisabledTextBrush" Color="#A3A3A3" />
-            <SolidColorBrush x:Key="PGFocusBrush" Color="#5F5F5F" />
-            <SolidColorBrush x:Key="PGSelectionBrush" Color="#E7E7E7" />
-            <SolidColorBrush x:Key="PGTextSelectionBrush" Color="#C9CDD1" />
-            <SolidColorBrush x:Key="PGHoverTextBrush" Color="#242424" />
-            <SolidColorBrush x:Key="PGInputBorderBrush" Color="Transparent" />
-            <SolidColorBrush x:Key="PGTransparentBrush" Color="Transparent" />
-            <Thickness x:Key="PGControlBorderThickness">0</Thickness>
-            <Thickness x:Key="PGTextControlBorderThickness">0</Thickness>
-            <Thickness x:Key="ButtonBorderThemeThickness">0</Thickness>
-            <Thickness x:Key="SplitButtonBorderThemeThickness">0</Thickness>
-            <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
-            <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
-            <Thickness x:Key="TextBoxTopHeaderMargin">0,0,0,6</Thickness>
-            <Thickness x:Key="PasswordBoxTopHeaderMargin">0,0,0,6</Thickness>
-            <CornerRadius x:Key="ListViewItemCornerRadius">10</CornerRadius>
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-            <x:Boolean x:Key="ListViewItemSelectionCheckMarkVisualEnabled">False</x:Boolean>
-        </ResourceDictionary>
-        <ResourceDictionary x:Key="HighContrast">
-            <SolidColorBrush x:Key="PGCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGUserBubbleBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGSidebarBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGPanelBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGInputBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGComposerBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="PGComposerFocusBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="PGTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="PGSecondaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="PGPrimaryBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGOnPrimaryBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
-            <SolidColorBrush x:Key="PGPrimaryHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGPrimaryPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGDisabledSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="PGDisabledTextBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
-            <SolidColorBrush x:Key="PGFocusBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="PGSelectionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGTextSelectionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="PGHoverTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
-            <SolidColorBrush x:Key="PGInputBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="PGTransparentBrush" Color="Transparent" />
-            <Thickness x:Key="PGControlBorderThickness">1</Thickness>
-            <Thickness x:Key="PGTextControlBorderThickness">1</Thickness>
-            <Thickness x:Key="ButtonBorderThemeThickness">1</Thickness>
-            <Thickness x:Key="SplitButtonBorderThemeThickness">1</Thickness>
-            <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
-            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
-            <Thickness x:Key="TextBoxTopHeaderMargin">0,0,0,6</Thickness>
-            <Thickness x:Key="PasswordBoxTopHeaderMargin">0,0,0,6</Thickness>
-            <CornerRadius x:Key="ListViewItemCornerRadius">10</CornerRadius>
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-            <x:Boolean x:Key="ListViewItemSelectionCheckMarkVisualEnabled">False</x:Boolean>
-        </ResourceDictionary>
-    </ResourceDictionary.ThemeDictionaries>
+<ResourceDictionary
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Chat owns the reading surfaces. WinUI supplies the control states,
+       contrast themes, focus rectangles and text editing behavior. -->
+  <ResourceDictionary.ThemeDictionaries>
+    <!-- Default supplies the same dark palette used by the native workspace. -->
+    <ResourceDictionary x:Key="Default">
+      <SolidColorBrush x:Key="PGCanvasBrush" Color="#25262A" />
+      <SolidColorBrush x:Key="PGUserBubbleBrush" Color="#383838" />
+      <SolidColorBrush x:Key="PGSidebarBrush" Color="#202124" />
+      <SolidColorBrush x:Key="PGPanelBrush" Color="#202124" />
+      <SolidColorBrush x:Key="PGInputBrush" Color="#303136" />
+      <SolidColorBrush x:Key="PGComposerBorderBrush" Color="#51535A" />
+      <SolidColorBrush x:Key="PGComposerFocusBrush" Color="{ThemeResource SystemAccentColorLight2}" />
+      <SolidColorBrush x:Key="PGSurfaceBrush" Color="#2D2F34" />
+      <SolidColorBrush x:Key="PGBorderBrush" Color="#3D3F44" />
+      <SolidColorBrush x:Key="PGTextBrush" Color="#F7F7F7" />
+      <SolidColorBrush x:Key="PGSecondaryBrush" Color="#B7BBC5" />
+      <SolidColorBrush x:Key="PGPrimaryBrush" Color="{ThemeResource SystemAccentColorLight2}" />
+      <SolidColorBrush x:Key="PGSelectionBrush" Color="#0FFFFFFF" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="PGCanvasBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="PGUserBubbleBrush" Color="#F2F2F2" />
+      <SolidColorBrush x:Key="PGSidebarBrush" Color="#F4F6F9" />
+      <SolidColorBrush x:Key="PGPanelBrush" Color="#F4F6F9" />
+      <SolidColorBrush x:Key="PGInputBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="PGComposerBorderBrush" Color="#C9CED7" />
+      <SolidColorBrush x:Key="PGComposerFocusBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+      <SolidColorBrush x:Key="PGSurfaceBrush" Color="#F0F2F6" />
+      <SolidColorBrush x:Key="PGBorderBrush" Color="#DFE3E9" />
+      <SolidColorBrush x:Key="PGTextBrush" Color="#1A1C20" />
+      <SolidColorBrush x:Key="PGSecondaryBrush" Color="#555C68" />
+      <SolidColorBrush x:Key="PGPrimaryBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+      <SolidColorBrush x:Key="PGSelectionBrush" Color="#09000000" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="HighContrast">
+      <SolidColorBrush x:Key="PGCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="PGUserBubbleBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="PGSidebarBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="PGPanelBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="PGInputBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="PGComposerBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="PGComposerFocusBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="PGSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="PGBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="PGTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="PGSecondaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="PGPrimaryBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="PGSelectionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+  <FontFamily x:Key="PGFontFamily">Segoe UI Variable, Segoe UI</FontFamily>
+  <FontFamily x:Key="PGIconFontFamily">Segoe Fluent Icons</FontFamily>
+  <Style x:Key="PGDivider" TargetType="Border">
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Margin" Value="0,1,0,1" />
+    <Setter Property="Background" Value="{ThemeResource PGBorderBrush}" />
+  </Style>
+  <Style x:Key="PGButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
 
-    <FontFamily x:Key="PGFontFamily">Segoe UI Variable, Segoe UI</FontFamily>
-    <FontFamily x:Key="PGIconFontFamily">Segoe Fluent Icons</FontFamily>
-    <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable, Segoe UI</FontFamily>
-    <x:Double x:Key="ControlContentThemeFontSize">13</x:Double>
+  <Style x:Key="PGGhostButton" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
 
-    <!-- Button chrome owns its state brushes, so a neutral send button never
-         falls back to a dark hover surface with its dark OnPrimary text. -->
-    <ControlTemplate x:Key="PGButtonTemplate" TargetType="Button">
-        <ContentPresenter x:Name="Plate"
-                          Content="{TemplateBinding Content}"
-                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                          ContentTransitions="{TemplateBinding ContentTransitions}"
-                          Padding="{TemplateBinding Padding}"
-                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                          Background="{TemplateBinding Background}"
-                          BackgroundSizing="OuterBorderEdge"
-                          BorderBrush="{TemplateBinding BorderBrush}"
-                          BorderThickness="{TemplateBinding BorderThickness}"
-                          CornerRadius="{TemplateBinding CornerRadius}"
-                          Foreground="{TemplateBinding Foreground}"
-                          FontFamily="{TemplateBinding FontFamily}"
-                          FontSize="{TemplateBinding FontSize}"
-                          FontWeight="{TemplateBinding FontWeight}"
-                          Control.IsTemplateFocusTarget="True">
-            <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup x:Name="CommonStates">
-                    <VisualState x:Name="Normal" />
-                    <VisualState x:Name="PointerOver">
-                        <VisualState.Setters>
-                            <Setter Target="Plate.Background" Value="{ThemeResource PGHoverBrush}" />
-                            <Setter Target="Plate.Foreground" Value="{ThemeResource PGHoverTextBrush}" />
-                        </VisualState.Setters>
-                    </VisualState>
-                    <VisualState x:Name="Pressed">
-                        <VisualState.Setters>
-                            <Setter Target="Plate.Background" Value="{ThemeResource PGPressedBrush}" />
-                            <Setter Target="Plate.Foreground" Value="{ThemeResource PGHoverTextBrush}" />
-                        </VisualState.Setters>
-                    </VisualState>
-                    <VisualState x:Name="Disabled">
-                        <VisualState.Setters>
-                            <Setter Target="Plate.Background" Value="{ThemeResource PGDisabledSurfaceBrush}" />
-                            <Setter Target="Plate.Foreground" Value="{ThemeResource PGDisabledTextBrush}" />
-                        </VisualState.Setters>
-                    </VisualState>
-                </VisualStateGroup>
-            </VisualStateManager.VisualStateGroups>
-        </ContentPresenter>
-    </ControlTemplate>
+  <Style x:Key="PGIconButton" TargetType="Button" BasedOn="{StaticResource PGGhostButton}">
+    <Setter Property="Width" Value="34" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontFamily" Value="{StaticResource PGIconFontFamily}" />
+    <Setter Property="FontSize" Value="16" />
+  </Style>
 
-    <ControlTemplate x:Key="PGPrimaryButtonTemplate" TargetType="Button">
-        <ContentPresenter x:Name="Plate"
-                          Content="{TemplateBinding Content}"
-                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                          ContentTransitions="{TemplateBinding ContentTransitions}"
-                          Padding="{TemplateBinding Padding}"
-                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                          Background="{TemplateBinding Background}"
-                          BackgroundSizing="OuterBorderEdge"
-                          BorderBrush="{TemplateBinding BorderBrush}"
-                          BorderThickness="{TemplateBinding BorderThickness}"
-                          CornerRadius="{TemplateBinding CornerRadius}"
-                          Foreground="{TemplateBinding Foreground}"
-                          FontFamily="{TemplateBinding FontFamily}"
-                          FontSize="{TemplateBinding FontSize}"
-                          FontWeight="{TemplateBinding FontWeight}"
-                          Control.IsTemplateFocusTarget="True">
-            <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup x:Name="CommonStates">
-                    <VisualState x:Name="Normal" />
-                    <VisualState x:Name="PointerOver">
-                        <VisualState.Setters>
-                            <Setter Target="Plate.Background" Value="{ThemeResource PGPrimaryHoverBrush}" />
-                            <Setter Target="Plate.Foreground" Value="{ThemeResource PGOnPrimaryBrush}" />
-                        </VisualState.Setters>
-                    </VisualState>
-                    <VisualState x:Name="Pressed">
-                        <VisualState.Setters>
-                            <Setter Target="Plate.Background" Value="{ThemeResource PGPrimaryPressedBrush}" />
-                            <Setter Target="Plate.Foreground" Value="{ThemeResource PGOnPrimaryBrush}" />
-                        </VisualState.Setters>
-                    </VisualState>
-                    <VisualState x:Name="Disabled">
-                        <VisualState.Setters>
-                            <Setter Target="Plate.Background" Value="{ThemeResource PGDisabledSurfaceBrush}" />
-                            <Setter Target="Plate.Foreground" Value="{ThemeResource PGDisabledTextBrush}" />
-                        </VisualState.Setters>
-                    </VisualState>
-                </VisualStateGroup>
-            </VisualStateManager.VisualStateGroups>
-        </ContentPresenter>
-    </ControlTemplate>
+  <Style x:Key="PGPrimaryActionButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
 
-    <Style x:Key="PGButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-        <Setter Property="Template" Value="{StaticResource PGButtonTemplate}" />
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="Normal" />
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="MinWidth" Value="0" />
-        <Setter Property="Padding" Value="12,6" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Background" Value="{ThemeResource PGSurfaceBrush}" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGBorderBrush}" />
-        <Setter Property="BorderThickness" Value="{ThemeResource PGControlBorderThickness}" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PGFocusBrush}" />
-        <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource PGCanvasBrush}" />
-        <Setter Property="FocusVisualPrimaryThickness" Value="2" />
-        <Setter Property="FocusVisualSecondaryThickness" Value="1" />
-        <Setter Property="FocusVisualMargin" Value="2" />
-    </Style>
-    <Style x:Key="PGGhostButton" TargetType="Button" BasedOn="{StaticResource PGButton}">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <Style x:Key="PGIconButton" TargetType="Button" BasedOn="{StaticResource PGGhostButton}">
-        <Setter Property="Width" Value="34" />
-        <Setter Property="Height" Value="34" />
-        <Setter Property="MinWidth" Value="34" />
-        <Setter Property="MinHeight" Value="34" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="CornerRadius" Value="17" />
-        <Setter Property="FontFamily" Value="{StaticResource PGIconFontFamily}" />
-        <Setter Property="FontSize" Value="16" />
-    </Style>
-    <Style x:Key="PGPrimaryActionButton" TargetType="Button" BasedOn="{StaticResource PGButton}">
-        <Setter Property="Template" Value="{StaticResource PGPrimaryButtonTemplate}" />
-        <Setter Property="Background" Value="{ThemeResource PGPrimaryBrush}" />
-        <Setter Property="Foreground" Value="{ThemeResource PGOnPrimaryBrush}" />
-        <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <Style x:Key="PGPrimaryButton" TargetType="Button" BasedOn="{StaticResource PGPrimaryActionButton}">
-        <Setter Property="Width" Value="40" />
-        <Setter Property="Height" Value="40" />
-        <Setter Property="MinHeight" Value="40" />
-        <Setter Property="MinWidth" Value="40" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="CornerRadius" Value="20" />
-        <Setter Property="FontFamily" Value="{StaticResource PGIconFontFamily}" />
-        <Setter Property="FontSize" Value="18" />
-    </Style>
+  <Style x:Key="PGPrimaryButton" TargetType="Button" BasedOn="{StaticResource PGPrimaryActionButton}">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontFamily" Value="{StaticResource PGIconFontFamily}" />
+    <Setter Property="FontSize" Value="16" />
+  </Style>
 
-    <!-- Dialog actions share geometry and states; only emphasis differs. -->
-    <Style x:Key="PGDialogAction" TargetType="Button" BasedOn="{StaticResource PGButton}">
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="MinHeight" Value="36" />
-        <Setter Property="Padding" Value="16,8" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style x:Key="PGDialogPrimaryAction" TargetType="Button" BasedOn="{StaticResource PGDialogAction}">
-        <Setter Property="Template" Value="{StaticResource PGPrimaryButtonTemplate}" />
-        <Setter Property="Background" Value="{ThemeResource PGPrimaryBrush}" />
-        <Setter Property="Foreground" Value="{ThemeResource PGOnPrimaryBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGPrimaryBrush}" />
-    </Style>
+  <Style x:Key="PGDialogAction" TargetType="Button" BasedOn="{StaticResource PGButton}">
+    <Setter Property="MinHeight" Value="36" />
+  </Style>
 
-    <!-- Keep the native editing, IME, selection, accessibility and context
-         commands. Only chrome resources and text metrics are replaced. -->
-    <Style x:Key="PGTextBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="PlaceholderForeground" Value="{ThemeResource PGSecondaryBrush}" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGInputBorderBrush}" />
-        <Setter Property="BorderThickness" Value="{ThemeResource PGTextControlBorderThickness}" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Padding" Value="10,6" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PGFocusBrush}" />
-        <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource PGInputBrush}" />
-        <Setter Property="FocusVisualPrimaryThickness" Value="1" />
-        <Setter Property="FocusVisualSecondaryThickness" Value="1" />
-        <Setter Property="FocusVisualMargin" Value="2" />
-    </Style>
-    <Style x:Key="PGPasswordBox" TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="Background" Value="{ThemeResource PGInputBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGInputBorderBrush}" />
-        <Setter Property="BorderThickness" Value="{ThemeResource PGTextControlBorderThickness}" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Padding" Value="10,6" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PGFocusBrush}" />
-        <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource PGInputBrush}" />
-        <Setter Property="FocusVisualMargin" Value="2" />
-    </Style>
-    <!-- NumberBox has an implicit native default style in the installed SDK,
-         not a public DefaultNumberBoxStyle key. Retain its own default template. -->
-    <Style x:Key="PGSlider" TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="MinWidth" Value="0" />
-    </Style>
-    <Style x:Key="PGNumberBox" TargetType="NumberBox">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="Background" Value="{ThemeResource PGInputBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGInputBorderBrush}" />
-        <Setter Property="BorderThickness" Value="{ThemeResource PGTextControlBorderThickness}" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Padding" Value="10,6" />
-    </Style>
-    <Style x:Key="PGListViewItem" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="MinHeight" Value="36" />
-        <Setter Property="MinWidth" Value="0" />
-        <Setter Property="Margin" Value="0,2" />
-        <Setter Property="Padding" Value="10,7" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PGFocusBrush}" />
-        <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource PGSidebarBrush}" />
-    </Style>
-    <Style x:Key="PGMessageListViewItem" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-        <Setter Property="MinHeight" Value="0" />
-        <Setter Property="MinWidth" Value="0" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="Margin" Value="0" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="IsTabStop" Value="False" />
-        <Setter Property="UseSystemFocusVisuals" Value="False" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ListViewItem">
-                    <ContentPresenter Content="{TemplateBinding Content}"
-                                      ContentTemplate="{TemplateBinding ContentTemplate}"
-                                      ContentTransitions="{TemplateBinding ContentTransitions}"
-                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                      Margin="{TemplateBinding Padding}" />
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-    <Style x:Key="PGConversationListViewItem" TargetType="ListViewItem" BasedOn="{StaticResource PGListViewItem}">
-        <Setter Property="MinHeight" Value="34" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="Margin" Value="0,1" />
-        <Setter Property="CornerRadius" Value="7" />
-    </Style>
-    <Style x:Key="PGCheckBox" TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="MinHeight" Value="30" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PGFocusBrush}" />
-        <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource PGPanelBrush}" />
-    </Style>
-    <Style x:Key="PGToggleSwitch" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="MinHeight" Value="28" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PGFocusBrush}" />
-        <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource PGPanelBrush}" />
-    </Style>
+  <Style x:Key="PGDialogPrimaryAction" TargetType="Button" BasedOn="{StaticResource PGPrimaryActionButton}">
+    <Setter Property="MinHeight" Value="36" />
+  </Style>
 
-    <Style x:Key="PGFlyoutPresenter" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
-        <Setter Property="Background" Value="{ThemeResource PGSurfaceBrush}" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="14" />
-        <Setter Property="Padding" Value="10" />
-    </Style>
-    <Style x:Key="PGDialog" TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
-        <Setter Property="Background" Value="{ThemeResource PGPanelBrush}" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource PGBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="16" />
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="PrimaryButtonStyle" Value="{StaticResource PGDialogPrimaryAction}" />
-        <Setter Property="SecondaryButtonStyle" Value="{StaticResource PGDialogAction}" />
-        <Setter Property="CloseButtonStyle" Value="{StaticResource PGDialogAction}" />
-    </Style>
+  <Style x:Key="PGTextBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
 
-    <Style x:Key="PGBodyTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="LineHeight" Value="23" />
-        <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
-        <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style x:Key="PGMetadataTextStyle" TargetType="TextBlock" BasedOn="{StaticResource PGBodyTextStyle}">
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="LineHeight" Value="18" />
-        <Setter Property="Foreground" Value="{ThemeResource PGSecondaryBrush}" />
-    </Style>
-    <Style x:Key="PGTitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource PGBodyTextStyle}">
-        <Setter Property="FontSize" Value="18" />
-        <Setter Property="LineHeight" Value="26" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
+  <Style x:Key="PGPasswordBox" TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+
+  <Style x:Key="PGSlider" TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+
+  <Style x:Key="PGNumberBox" TargetType="NumberBox">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+
+  <Style x:Key="PGListViewItem" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Margin" Value="0,2" />
+    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+
+  <!-- A transcript is selectable text, not a selectable list of rows. -->
+  <Style x:Key="PGMessageListViewItem"
+    TargetType="ListViewItem"
+    BasedOn="{StaticResource DefaultListViewItemStyle}">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="IsTabStop" Value="False" />
+    <Setter Property="UseSystemFocusVisuals" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ListViewItem">
+          <ContentPresenter
+            Content="{TemplateBinding Content}"
+            ContentTemplate="{TemplateBinding ContentTemplate}"
+            ContentTransitions="{TemplateBinding ContentTransitions}"
+            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+            Margin="{TemplateBinding Padding}" />
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="PGConversationListViewItem" TargetType="ListViewItem" BasedOn="{StaticResource PGListViewItem}">
+    <Setter Property="MinHeight" Value="40" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style x:Key="PGCheckBox" TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
+    <Setter Property="MinHeight" Value="32" />
+  </Style>
+
+  <Style x:Key="PGToggleSwitch" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+    <Setter Property="MinHeight" Value="32" />
+  </Style>
+
+  <Style x:Key="PGFlyoutPresenter" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+    <Setter Property="Padding" Value="10" />
+  </Style>
+
+  <Style x:Key="PGDialog" TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+    <Setter Property="PrimaryButtonStyle" Value="{StaticResource PGDialogPrimaryAction}" />
+    <Setter Property="SecondaryButtonStyle" Value="{StaticResource PGDialogAction}" />
+    <Setter Property="CloseButtonStyle" Value="{StaticResource PGDialogAction}" />
+  </Style>
+
+  <Style x:Key="PGBodyTextStyle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource PGFontFamily}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="LineHeight" Value="23" />
+    <Setter Property="Foreground" Value="{ThemeResource PGTextBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style x:Key="PGMetadataTextStyle" TargetType="TextBlock" BasedOn="{StaticResource PGBodyTextStyle}">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="LineHeight" Value="18" />
+    <Setter Property="Foreground" Value="{ThemeResource PGSecondaryBrush}" />
+  </Style>
 </ResourceDictionary>

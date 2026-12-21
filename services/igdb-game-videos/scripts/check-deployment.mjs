@@ -19,7 +19,7 @@ export async function validateDeployment(){
   assert.equal(c.env,undefined,"Never create an independent staging quota owner");assert.equal(c.routes,undefined);
   assert.equal(c.keep_vars,undefined,"An ordinary redeploy must restore the off switch, not preserve an enabled dashboard variable");
   assert.deepEqual(Object.keys(c.vars).filter(k=>/CLIENT|TOKEN|SECRET/.test(k)),[]);
-  const client=await readFile(join(repo,"native/TheOrder.Infrastructure/Online/IgdbServiceEndpoint.cs"),"utf8");
+  const client=await readFile(join(repo,"native/TheOrder.Infrastructure/Online/Media/IgdbServiceEndpoint.cs"),"utf8");
   assert(client.includes('PublicServiceUrl = "https://the-order-igdb-game-videos.zyx2251721565.workers.dev/"'));
   const server=await readFile(join(serviceRoot,"src/index.mjs"),"utf8");
   assert(server.includes('COORDINATOR = "single-app-quota-v1"'));assert(server.includes('idFromName(COORDINATOR)'));

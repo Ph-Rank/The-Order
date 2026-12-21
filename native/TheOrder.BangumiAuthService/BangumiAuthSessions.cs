@@ -59,7 +59,7 @@ public sealed class BangumiAuthSessions(BangumiAuthOptions options, HttpClient n
             {
                 Purge(); if (disposed) return new(503); if (sessions.Count >= 128) return new(429);
                 cleanup ??= time.CreateTimer(_ => { lock (gate) { if (!disposed) Purge(); } }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
-                var value = new Session(BangumiOAuthProtocol.RandomSecret(), BangumiOAuthProtocol.RandomSecret(), challenge, time.GetUtcNow().AddMinutes(3));
+                var value = new Session(OAuthProof.RandomSecret(), OAuthProof.RandomSecret(), challenge, time.GetUtcNow().AddMinutes(3));
                 sessions.Add(value.Id, value);
                 var url = "https://bgm.tv/oauth/authorize?client_id=" + Uri.EscapeDataString(options.AppId) + "&response_type=code&redirect_uri="
                     + Uri.EscapeDataString(options.Redirect.AbsoluteUri) + "&state=" + value.State;
@@ -80,7 +80,7 @@ public sealed class BangumiAuthSessions(BangumiAuthOptions options, HttpClient n
         lock (gate)
         {
             Purge();
-            if (!sessions.TryGetValue(id, out var value) || !BangumiOAuthProtocol.Same(value.Challenge, BangumiOAuthProtocol.Challenge(verifier))) return new(410);
+            if (!sessions.TryGetValue(id, out var value) || !OAuthProof.Same(value.Challenge, OAuthProof.Challenge(verifier))) return new(410);
             if (path == BangumiOAuthProtocol.Cancel) { Remove(value); return new(204); }
             if (value.Status == 202) return new(202);
             var credential = value.Credential; var status = value.Status;
@@ -94,7 +94,7 @@ public sealed class BangumiAuthSessions(BangumiAuthOptions options, HttpClient n
         Session? value;
         lock (gate)
         {
-            Purge(); value = sessions.Values.FirstOrDefault(x => BangumiOAuthProtocol.Same(x.State, state));
+            Purge(); value = sessions.Values.FirstOrDefault(x => OAuthProof.Same(x.State, state));
             if (value is null || value.Processing || value.Status != 202) return 410;
             if (denied) { value.Status = 403; return 200; }
             if (code.Length is < 8 or > 512 || code.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_'))) return 400;

@@ -1,308 +1,356 @@
 using System.Reflection;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using TheOrder.Application;
 using TheOrder.Infrastructure.Legacy;
 using TheOrder.Infrastructure.Online;
 using TheOrder.Infrastructure.Recognition;
 using TheOrder.Platform.Windows;
 using TheOrder.Presentation;
+using TheOrder.WinUI.Views;
 
 namespace TheOrder.WinUI.Startup;
 
-internal static class Composition
+// Process-wide resources are opened here, once, in dependency order. Window owns
+// the UI, Sessions owns the running engine. Neither is disposed a second time.
+internal sealed class Composition(NativeConfiguration config) : IAsyncDisposable
 {
-    public static async Task<NativeHost> CreateAsync(LanguageSettings languages, LanguagePreferencesStore languageStore,
-        ContentLanguageSettings contentLanguages, ContentLanguagePreferencesStore contentStore)
+    private readonly Stack<Func<ValueTask>> close = new();
+
+    private T Open<T>(T resource) where T : IDisposable
     {
-        var configuration = new ConfigurationBuilder().AddEnvironmentVariables("THE_ORDER_NATIVE_").Build();
-        var services = new ServiceCollection();
-        services.AddSingleton(languages);
-        services.AddSingleton<IPreferenceStore<LanguagePreference>>(_ => languageStore);
-        services.AddSingleton(contentLanguages);
-        services.AddSingleton<IPreferenceStore<ContentLanguagePreference>>(_ => contentStore);
-        var lifecycleLog = Program.Profile is { } profile ? new NativeLifecycleLog(profile) : null;
-        services.AddLogging(builder =>
+        close.Push(() =>
         {
-            builder.AddDebug().SetMinimumLevel(LogLevel.Information);
-            if (lifecycleLog is not null) builder.AddProvider(lifecycleLog);
+            resource.Dispose();
+            return ValueTask.CompletedTask;
         });
-        var nativeConfiguration = Program.Profile?.Configuration(configuration["DIAGNOSTICS"] == "1")
-            ?? new NativeConfiguration(configuration["DATA_DIR"], configuration["DIAGNOSTICS"] == "1");
-        services.AddSingleton(nativeConfiguration);
-        services.AddSingleton<IFeedbackCredentialStore, WindowsFeedbackCredentials>();
-        services.AddSingleton(p =>
-        {
-            var clientId = typeof(Composition).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-                .FirstOrDefault(item => item.Key == "GitHubFeedbackClientId")?.Value;
-            var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        return resource;
+    }
+
+    private T Drain<T>(T resource) where T : IAsyncDisposable
+    {
+        close.Push(resource.DisposeAsync);
+        return resource;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        List<Exception>? errors = null;
+        while (close.TryPop(out var release))
+            try
             {
-                Timeout = TimeSpan.FromSeconds(18), MaxResponseContentBufferSize = 65536
-            };
-            return new GitHubFeedbackClient(http, p.GetRequiredService<IFeedbackCredentialStore>(), clientId);
-        });
-        services.AddSingleton<GitHubUpdateFeed>();
-        var fixtureUpdates = Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test
-            && configuration["VISUAL_TEST"] == "1" && configuration["UPDATE_FIXTURE"] == "1";
-        services.AddSingleton<IAppUpdateFeed>(p => fixtureUpdates ? new SyntheticUpdates() : p.GetRequiredService<GitHubUpdateFeed>());
-        services.AddSingleton<WindowsUpdatePackages>();
-        services.AddSingleton<IAppUpdatePackages>(p => p.GetRequiredService<WindowsUpdatePackages>());
-        services.AddSingleton<IAppUpdateInstaller, WindowsUpdateInstaller>();
-        services.AddSingleton(p => new AppUpdateViewModel(p.GetRequiredService<IAppUpdateFeed>(), p.GetRequiredService<IAppUpdatePackages>(),
-            p.GetRequiredService<IAppUpdateInstaller>(), AppReleaseIdentity.Version, new UpdateChannelPreferencesStore(nativeConfiguration)));
-        services.AddSingleton<IPreferenceStore<MaterialPreference>, MaterialPreferencesStore>();
-        services.AddSingleton<ILibraryCodec, NativeLibraryCodec>();
-        services.AddSingleton<ITransactionalLibraryFactory, IsolatedLibraryFactory>();
-        services.AddSingleton<OfflineLibraryClient>();
-        services.AddSingleton<ILibraryBackupStore, WindowsLibraryBackupStore>();
-        services.AddSingleton<LibraryBackupService>();
-        services.AddSingleton<LibraryBackupViewModel>();
-        services.AddSingleton<ILibraryMigrationSource, WindowsIsolatedMigrationSource>();
-        services.AddSingleton<LibraryMigrationService>();
-        services.AddSingleton<TheOrder.Application.Migrations.IManagerArchiveWriter, TheOrder.Infrastructure.Migration.ManagerArchiveWriter>();
-        services.AddSingleton<TheOrder.Application.Migrations.IManagerExportSink, WindowsManagerExportSink>();
-        services.AddSingleton<TheOrder.Application.Migrations.LibraryManagerExportService>();
-        services.AddSingleton<IFilesystemIdentity, WindowsFilesystemIdentity>();
-        services.AddSingleton<LaunchPolicy>();
-        services.AddSingleton<IGlobalLaunchDefaultsStore, GlobalLaunchDefaultsStore>();
-        services.AddSingleton<GlobalLaunchSettings>();
-        services.AddSingleton<ILaunchLibrary>(p => p.GetRequiredService<OfflineLibraryClient>());
-        services.AddSingleton<ILaunchPositionStore, IsolatedLaunchPositionStore>();
-        services.AddSingleton<IGameProcessPlatform, WindowsGameProcesses>();
-        services.AddSingleton<IGuideFlowLayout,GuideDagreLayout>();
-        services.AddSingleton<ILocalDocumentParser, TheOrder.Infrastructure.LocalDocumentParser>();
-        services.AddSingleton<ILocalReadingLibrary, WindowsLocalReading>();
-        services.AddSingleton<WindowsWalkthroughSessions>();
-        services.AddSingleton<IGameGuideLaunch>(p => p.GetRequiredService<WindowsWalkthroughSessions>());
-        services.AddSingleton<WindowsSessionPowerEvents>();
-        services.AddSingleton(p => new AppSessionHost(async () =>
+                await release();
+            }
+            catch (Exception e)
+            {
+                (errors ??= []).Add(e);
+            }
+        if (errors is not null) throw new AggregateException(errors);
+    }
+
+    public static async Task<NativeHost> CreateAsync()
+    {
+        var profile = Program.Profile;
+        var diagnostics = Program.Flag("DIAGNOSTICS");
+        var config = profile?.Configuration(diagnostics) ?? new NativeConfiguration(Program.Option("DATA_DIR"), diagnostics);
+        var scope = new Composition(config);
+        try
         {
-            var client = p.GetRequiredService<OfflineLibraryClient>();
-            await client.LoadAsync(CancellationToken.None).ConfigureAwait(false);
-            if (!client.Capability.Loaded) throw new IOException(client.Capability.Message);
-            if (!client.Capability.CanEdit) return null;
-            return client.CreateSessionEngine(p.GetRequiredService<IFilesystemIdentity>(), p.GetRequiredService<IGameProcessPlatform>(),
-                p.GetRequiredService<ILaunchPositionStore>(), new WindowsSessionClock(), new WindowsSessionRecoveryTokens(nativeConfiguration), p.GetRequiredService<WindowsSessionPowerEvents>(), p.GetRequiredService<LaunchPolicy>(),
-                requireRecordingMinimum: true);
-        }, () => p.GetRequiredService<OfflineLibraryClient>().CurrentSnapshot, (id, cancellation) => p.GetRequiredService<WindowsWalkthroughSessions>().PrepareForGameAsync(id, cancellation)));
-        services.AddSingleton(p => new LaunchViewModel(p.GetRequiredService<ILaunchLibrary>(), p.GetRequiredService<AppSessionHost>()));
-        services.AddSingleton<IScanFilesystem, WindowsScanFilesystem>();
-        services.AddSingleton<BoundedScanner>();
-        services.AddSingleton<ILibrarySourcesStore, WindowsLibrarySourcesStore>();
-        services.AddSingleton<ISteamLibraryScanner>(p => new WindowsSteamLibraryScanner(p.GetRequiredService<IFilesystemIdentity>(),
-            p.GetRequiredService<BoundedScanner>(), p.GetRequiredService<ITitleIndex>()));
-        services.AddSingleton<LibrarySourcesService>();
-        services.AddSingleton<WindowsLibrarySourcesWatcher>();
-        services.AddSingleton<WindowsLocalResources>();
-        services.AddSingleton<LibraryExtrasClient>();
-        services.AddSingleton<MetadataSourceClient>();
-        services.AddSingleton<LaunchFileDiscovery>();
-        services.AddSingleton<IRasterCodec, WindowsRasterCodec>();
-        services.AddSingleton<OfflineFilesClient>();
-        services.AddSingleton<LocalCoverSources>();
-        services.AddSingleton<IsolatedCredentialStore>();
-        var fixtureOnline = nativeConfiguration.Diagnostics && configuration["ONLINE_FIXTURE"] == "1";
-        if (fixtureOnline)
-        {
-            services.AddSingleton(_ => new SyntheticOnline(configuration["ONLINE_SLOW_CONNECTION"] == "1", configuration["RECOGNITION_FIXTURE"] == "1", configuration["RECOGNITION_BOUNDARY_FIXTURE"] == "1"));
+            return await scope.StartAsync(profile);
         }
-        var fixtureCredentials = fixtureOnline && configuration["ONLINE_REAL_STORE"] != "1";
-        var fixturePersonal = fixtureOnline && Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test
-            && configuration["VISUAL_TEST"] == "1" && configuration["PERSONAL_FIXTURE"] == "1";
-        var readOnlyAcceptance = Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test && configuration["READ_ONLY_OAUTH_ACCEPTANCE"] == "1";
-        if (fixturePersonal) services.AddSingleton<SyntheticNextMoe>();
-        services.AddSingleton<INextMoeAuthStore, WindowsNextMoeAuthStore>();
-        services.AddSingleton<NextMoeAccountNetwork>();
-        services.AddSingleton<INextMoeOAuth>(p => fixturePersonal ? p.GetRequiredService<SyntheticNextMoe>() : new NextMoeOAuth(p.GetRequiredService<NextMoeAccountNetwork>().Client));
-        services.AddSingleton<IOAuthSystemBrowser, WindowsOAuthSystemBrowser>();
-        services.AddSingleton<IOAuthLogin>(p => fixturePersonal ? p.GetRequiredService<SyntheticNextMoe>() : new WindowsOAuthLogin(p.GetRequiredService<IOAuthSystemBrowser>()));
-        services.AddSingleton(p => new NextMoeAuthentication(
-            fixtureCredentials ? p.GetRequiredService<SyntheticOnline>() : p.GetRequiredService<IsolatedCredentialStore>(),
-            fixtureCredentials ? p.GetRequiredService<SyntheticOnline>() : p.GetRequiredService<IsolatedCredentialStore>(),
-            p.GetRequiredService<INextMoeAuthStore>(), p.GetRequiredService<INextMoeOAuth>(), p.GetRequiredService<IOAuthLogin>(),
-            catalogOnlyLogin: readOnlyAcceptance));
-        services.AddSingleton<ICredentialSettings>(p => p.GetRequiredService<NextMoeAuthentication>());
-        services.AddSingleton<ICredentialProvider>(p => p.GetRequiredService<NextMoeAuthentication>());
-        services.AddSingleton<INextMoeAccess>(p => p.GetRequiredService<NextMoeAuthentication>());
-        services.AddSingleton<NextMoeRateCoordinator>();
-        services.AddSingleton<CatalogNetwork>();
-        services.AddSingleton<ImageNetwork>();
-        services.AddSingleton<PublicArtworkNetwork>();
-        services.AddSingleton<BangumiAccessContext>();
-        services.AddSingleton<IBangumiCredentialStore, WindowsBangumiCredentialStore>();
-        HttpClient PersonalLibraryHttp(IServiceProvider p) => fixturePersonal ? p.GetRequiredService<SyntheticOnline>().Client : p.GetRequiredService<PublicArtworkNetwork>().Client;
-        services.AddSingleton<IDirectMetadataSource>(p => new DirectMetadataSources(PersonalLibraryHttp(p), p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IBangumiAccountProvider>(p => new BangumiAccountProvider(PersonalLibraryHttp(p)));
-        services.AddSingleton<IBangumiOAuthBrowser, WindowsBangumiOAuthBrowser>();
-        services.AddSingleton<IBangumiOAuth>(p => new BangumiOAuthProvider(p.GetRequiredService<PublicArtworkNetwork>().Client,
-            p.GetRequiredService<IBangumiOAuthBrowser>(), BangumiOAuthDefaults.Service));
-        services.AddSingleton<BangumiAuthorization>();
-        services.AddSingleton<BangumiSettingsViewModel>();
-        services.AddSingleton<IBangumiCollectionWriter>(p => new BangumiCollectionWriter(
-            PersonalLibraryHttp(p), p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IVndbCredentialStore, WindowsVndbCredentialStore>();
-        services.AddSingleton<IVndbAccountProvider>(p => new VndbAccountProvider(PersonalLibraryHttp(p)));
-        services.AddSingleton<ISiteLibraryReader>(p => new SiteLibraryReader(PersonalLibraryHttp(p)));
-        services.AddSingleton<SiteLibraryReadback>();
-        services.AddSingleton<VndbAuthorization>();
-        services.AddSingleton<VndbSettingsViewModel>();
-        services.AddSingleton(p => new BangumiRelationsProvider(p.GetRequiredService<PublicArtworkNetwork>().Client, access: p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IBangumiRelationsProvider>(p => p.GetRequiredService<BangumiRelationsProvider>());
-        services.AddSingleton<IRelatedSemanticReader>(p => p.GetRequiredService<BangumiRelationsProvider>());
-        services.AddSingleton(p => new BangumiSubjectDetailsProvider(p.GetRequiredService<PublicArtworkNetwork>().Client, access: p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IBangumiSubjectDetailsProvider>(p => p.GetRequiredService<BangumiSubjectDetailsProvider>());
-        services.AddSingleton<IBangumiSubjectDetailsCache, IsolatedBangumiSubjectDetailsCache>();
-        services.AddSingleton<IBangumiSubjectDetailsReader>(p => new BangumiSubjectDetailsService(p.GetRequiredService<IBangumiSubjectDetailsProvider>(), access: p.GetRequiredService<BangumiAccessContext>(), cache: p.GetRequiredService<IBangumiSubjectDetailsCache>()));
-        services.AddSingleton<IBangumiEpisodesProvider>(p => p.GetRequiredService<BangumiSubjectDetailsProvider>());
-        services.AddSingleton<IBangumiEpisodesReader>(p => new BangumiEpisodesService(p.GetRequiredService<IBangumiEpisodesProvider>(), access: p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IMusicBrainzProvider>(p => new MusicBrainzProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
-        // MusicBrainz is the sole remote outlet source. Historical personal
-        // iTunes links remain local user data; no catalog lookup is registered.
-        services.AddSingleton<IMusicBrainzEntityReader>(p => (IMusicBrainzEntityReader)p.GetRequiredService<IMusicBrainzProvider>());
-        services.AddSingleton<IMediaMetadataCache<MusicBrainzCacheValue>, IsolatedMusicBrainzCache>();
-        services.AddSingleton<IMediaIdentityDecisions, IsolatedMediaIdentityDecisions>();
-        services.AddSingleton<IGameVideoProvider>(p => new IgdbGameVideoProvider(p.GetRequiredService<PublicArtworkNetwork>().Client,
-            IgdbServiceEndpoint.Resolve(Program.Profile?.Manifest.ProfileKind, configuration["IGDB_SERVICE_URL"]),
-            Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test));
-        services.AddSingleton<IGameVideoCache, IsolatedGameVideoCache>();
-        services.AddSingleton<GameVideoReader>();
-        services.AddSingleton<IMusicBrainzReader, MusicBrainzService>();
-        services.AddSingleton<IAniListProvider>(p => new AniListProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
-        services.AddSingleton<IMediaMetadataCache<AniListCacheValue>, IsolatedAniListCache>();
-        services.AddSingleton<IBookOutletSupplementProvider>(p => new MangaDexBookLinksProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
-        services.AddSingleton<IAniListReader, AniListService>();
-        services.AddSingleton<IsolatedBookBibliographyStore>();
-        services.AddSingleton<IMediaMetadataCache<BookCacheValue>>(p => p.GetRequiredService<IsolatedBookBibliographyStore>());
-        services.AddSingleton<IBookPublicationBindings>(p => p.GetRequiredService<IsolatedBookBibliographyStore>());
-        services.AddSingleton<IBookBibliographyProvider>(p => new NdlBibliographyProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
-        services.AddSingleton<IBookBibliographyReader, BookBibliographyService>();
-        services.AddSingleton<IBangumiBookRelationsProvider>(p => p.GetRequiredService<BangumiRelationsProvider>());
-        services.AddSingleton<IBangumiBookRelationsReader>(p => new BangumiBookRelationsService(p.GetRequiredService<IBangumiBookRelationsProvider>(), p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IBangumiWatchDataProvider>(p => new BangumiWatchDataProvider(p.GetRequiredService<PublicArtworkNetwork>().Client));
-        services.AddSingleton<IBangumiWatchSnapshotStore, IsolatedWatchDataSnapshotStore>();
-        services.AddSingleton<IBangumiWatchLinksReader, BangumiWatchDataService>();
-        services.AddSingleton<IBangumiRelationsCache, IsolatedBangumiRelationsCache>();
-        services.AddSingleton(p => new BangumiRelationsService(p.GetRequiredService<IBangumiRelationsProvider>(), p.GetRequiredService<IBangumiRelationsCache>(), access: p.GetRequiredService<BangumiAccessContext>()));
-        services.AddSingleton<IBangumiRelationsReader>(p => p.GetRequiredService<BangumiRelationsService>());
-        // Explicit isolated Test images must not depend on the diagnostic text UI.
-        // Production/Development profiles never select this synthetic transport.
-        var performanceImages = Program.Profile?.Manifest.ProfileKind == NativeProfileKind.Test && configuration["PERFORMANCE_COVERS"] is not null;
-        if (performanceImages) services.AddSingleton<PerformanceImageFixture>();
-        services.AddSingleton(p => new CatalogTransport(fixtureOnline ? p.GetRequiredService<SyntheticOnline>().Client : p.GetRequiredService<CatalogNetwork>().Client, p.GetRequiredService<ICredentialProvider>(), new Uri("https://api.nextmoe.dev/v2/"), rate: fixtureOnline ? null : p.GetRequiredService<NextMoeRateCoordinator>()));
-        services.AddSingleton(p => new NextMoeCatalog(p.GetRequiredService<CatalogTransport>(), clock: fixtureOnline ? () => p.GetRequiredService<SyntheticOnline>().Now : null));
-        services.AddSingleton<IWalkthroughReader>(p => new NextMoeWalkthroughs(p.GetRequiredService<CatalogTransport>()));
-        services.AddSingleton<IOnlineCatalog>(p => p.GetRequiredService<NextMoeCatalog>());
-        services.AddSingleton<ICatalogReleaseReader>(p => p.GetRequiredService<NextMoeCatalog>());
-        services.AddSingleton<IEntityCatalog>(p => p.GetRequiredService<NextMoeCatalog>());
-        services.AddSingleton<IContentFilteredCatalog>(p => p.GetRequiredService<NextMoeCatalog>());
-        services.AddSingleton<ICatalogDiscovery>(p => p.GetRequiredService<NextMoeCatalog>());
-        services.AddSingleton<DiscoveryFeedViewModel>();
-        services.AddSingleton<CatalogBrowsePolicy>();
-        services.AddSingleton<CatalogBrowseClient>();
-        services.AddSingleton<IPreferenceStore<CatalogBrowsePreference>, CatalogBrowsePreferencesStore>();
-        services.AddSingleton<CatalogBrowseSettings>();
-        services.AddSingleton<OnlineCoverSelectionClient>();
-        services.AddSingleton<IRecognitionCatalog>(p => p.GetRequiredService<NextMoeCatalog>());
-        services.AddSingleton(p => p.GetRequiredService<NextMoeAuthentication>().AuthContext);
-        services.AddSingleton<IPersonalSyncStore, WindowsPersonalSyncStore>();
-        services.AddSingleton<IPersonalSyncLibrary>(p => p.GetRequiredService<OfflineLibraryClient>());
-        services.AddSingleton<INextMoePersonalApi>(p => {
-            INextMoePersonalApi api = fixturePersonal ? p.GetRequiredService<SyntheticNextMoe>() : new NextMoePersonalApi(p.GetRequiredService<CatalogNetwork>().Client,
-                p.GetRequiredService<INextMoeAccess>(), p.GetRequiredService<NextMoeRateCoordinator>());
-            return readOnlyAcceptance ? new ReadOnlyPersonalApi(api) : api;
-        });
-        services.AddSingleton<INextMoeCollectionWriter>(p => readOnlyAcceptance
-            ? new DisabledNextMoeCollectionWriter()
-            : fixturePersonal ? p.GetRequiredService<SyntheticNextMoe>()
-                : new NextMoePersonalApi(p.GetRequiredService<CatalogNetwork>().Client,
-                    p.GetRequiredService<INextMoeAccess>(), p.GetRequiredService<NextMoeRateCoordinator>()));
-        services.AddSingleton<PersonalSyncCoordinator>();
-        services.AddSingleton(p => new NextMoeSettingsViewModel(p.GetRequiredService<NextMoeAuthentication>(),
-            p.GetRequiredService<PersonalSyncCoordinator>(), automaticSyncEnabled: !readOnlyAcceptance));
-        services.AddSingleton<ILocalEvidenceParser, LocalEvidenceParser>();
-        services.AddSingleton<IExecutableEvidenceParser, ExecutableEvidenceParser>();
-        services.AddSingleton<IRecognitionEvidenceReader>(p => new WindowsRecognitionEvidence(p.GetRequiredService<ILocalEvidenceParser>(), RecognitionFingerprint.Evidence, p.GetRequiredService<IExecutableEvidenceParser>()));
-        services.AddSingleton<ITitleIndex>(_ => new TitleIndex(() => File.OpenRead(Path.Combine(AppContext.BaseDirectory, "data", "title-index.json.gz"))));
-        services.AddSingleton<IRecognitionRanker, ReleaseAwareRanking>();
-        services.AddSingleton<IRecognitionEngine, RecognitionEngine>();
-        services.AddSingleton<IRecognitionLibrarySource>(p => p.GetRequiredService<OfflineLibraryClient>());
-        services.AddSingleton<RecognitionQueue>();
-        services.AddSingleton<IRecognitionReviewStorage, IsolatedRecognitionReviewStorage>();
-        services.AddSingleton<IRecognitionReviewCodec, RecognitionReviewCodec>();
-        services.AddSingleton(p => new RecognitionReviewService(p.GetRequiredService<OfflineLibraryClient>(), p.GetRequiredService<RecognitionQueue>(),
-            p.GetRequiredService<IRecognitionReviewStorage>(), p.GetRequiredService<IRecognitionReviewCodec>(), p.GetRequiredService<IRecognitionEvidenceReader>(),
-            p.GetRequiredService<IRecognitionRanker>(), p.GetRequiredService<IRecognitionCatalog>(), p.GetRequiredService<OnlineAuthContext>(), RecognitionFingerprint.Identity));
-        services.AddSingleton<RecognitionViewModel>();
-        services.AddSingleton<IsolatedArtworkCache>();
-        services.AddSingleton<IRemoteArtworkCache>(p => p.GetRequiredService<IsolatedArtworkCache>());
-        services.AddSingleton<IsolatedHeroFrameCache>();
-        services.AddSingleton(p => new RemoteCoverSource(performanceImages ? p.GetRequiredService<PerformanceImageFixture>().Client : fixtureOnline ? p.GetRequiredService<SyntheticOnline>().Client : p.GetRequiredService<ImageNetwork>().Client,p.GetRequiredService<IRemoteArtworkCache>(),
-            fixtureOnline || performanceImages ? null : p.GetRequiredService<PublicArtworkNetwork>().Client));
-        services.AddSingleton<IRemoteCoverRegistry>(p => p.GetRequiredService<RemoteCoverSource>());
-        services.AddSingleton<IPersonalBannerStore, IsolatedPersonalBannerStore>();
-        services.AddSingleton(p => new CombinedCoverSources(p.GetRequiredService<LocalCoverSources>(), p.GetRequiredService<OfflineLibraryClient>(), p.GetRequiredService<IRemoteCoverRegistry>(), p.GetRequiredService<RemoteCoverSource>(), p.GetRequiredService<IPersonalBannerStore>()));
-        services.AddSingleton<OnlineLibraryClient>();
-        services.AddSingleton(p => new OnlineViewModel(p.GetRequiredService<CatalogBrowseClient>(),
-            p.GetRequiredService<ICredentialSettings>(), p.GetRequiredService<IRemoteCoverRegistry>(),
-            p.GetRequiredService<OnlineLibraryClient>(), p.GetRequiredService<WorkspaceViewModel>()));
-        services.AddSingleton<IsolatedThumbnailCache>();
-        services.AddSingleton<IThumbnailDiskCache>(p => p.GetRequiredService<IsolatedThumbnailCache>());
-        services.AddSingleton<ImageCacheStorage>();
-        services.AddSingleton<WindowsClosePreference>();
-        services.AddSingleton(new ImageOptions(MaximumEdge: ArtworkSizing.MaximumEdge));
-        services.AddSingleton<IImagePipeline, ImagePipeline>();
-        services.AddSingleton<ICatalogPresentationCache, IsolatedCatalogPresentationCache>();
-        services.AddSingleton<Func<IArtworkTextDetector>>(_ => () => new WindowsArtworkTextDetector());
-        if (!fixtureOnline && !performanceImages)
-            services.AddSingleton<IPublicArtworkSource>(p => new PublicArtworkSources(
-                new VndbArtworkSource(p.GetRequiredService<PublicArtworkNetwork>().Client,
-                    () => File.OpenRead(Path.Combine(AppContext.BaseDirectory, "data", "vndb-banner-hints.json"))),
-                new SteamArtworkSource(p.GetRequiredService<PublicArtworkNetwork>().Client, p.GetRequiredService<IImagePipeline>(), p.GetRequiredService<IRemoteCoverRegistry>())));
-        services.AddSingleton<CatalogPresentationService>();
-        services.AddSingleton<ICoverRecommendationSource>(p => p.GetRequiredService<CatalogPresentationService>());
-        services.AddSingleton<ICachedCoverRecommendationSource>(p => p.GetRequiredService<CatalogPresentationService>());
-        services.AddSingleton<FilesViewModel>();
-        var holdPreferences = nativeConfiguration.Diagnostics && configuration["HOLD_PREFERENCES"] == "1";
-        if (nativeConfiguration.Diagnostics)
+        catch
         {
-            services.AddSingleton(new SyntheticScenario(holdPreferences, configuration["HOLD_IMAGES"] == "1"));
-            services.AddSingleton<IOfflineFilesClient>(p => p.GetRequiredService<SyntheticScenario>().Wrap(p.GetRequiredService<OfflineFilesClient>()));
-            services.AddSingleton<IImageSourceProvider>(p => p.GetRequiredService<SyntheticScenario>().Wrap(p.GetRequiredService<CombinedCoverSources>()));
-            services.AddSingleton<IClientTextRules>(p => p.GetRequiredService<SyntheticScenario>().Wrap(new LegacyClientTextRules()));
-            services.AddSingleton<IUiPreferencesStore>(p => p.GetRequiredService<SyntheticScenario>().Wrap(new IsolatedUiPreferencesStore(nativeConfiguration)));
-            services.AddSingleton<IOfflineLibraryClient>(p => p.GetRequiredService<SyntheticScenario>().Wrap(p.GetRequiredService<OfflineLibraryClient>()));
+            await scope.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task<NativeHost> StartAsync(NativeProfileStore? profile)
+    {
+        // Resolve both languages before constructing any localized view or label.
+        var (languages, contentLanguages) = await OpenLanguagesAsync();
+
+        var log = profile is null ? null : new NativeLifecycleJournal(profile);
+        var scenario = config.Diagnostics ? Open(new SyntheticScenario()) : null;
+        var fixture = scenario?.Online;
+        var personal = scenario?.Personal;
+        var readOnly = Program.TestFlag("READ_ONLY_OAUTH_ACCEPTANCE");
+
+        // Local reads and writes share one opened library and one file identity policy.
+        var codec = profile?.LibraryCodec ?? new NativeLibraryCodec();
+        var library = Drain(new OfflineLibraryClient(ct => NativeProfileStore.OpenLibraryAsync(codec, config, ct),
+            new LegacyClientTextRules()));
+        var filesystem = new WindowsFilesystemIdentity();
+        var scan = new WindowsScanFilesystem();
+        var scanner = new BoundedScanner(filesystem, scan);
+        var index = Program.CreateTitleIndex();
+        var sources = new LibrarySourcesService(new WindowsLibrarySourcesStore(config), filesystem, scan, scanner,
+            new WindowsSteamLibraryScanner(filesystem, scanner, index), library);
+
+        var auth = CreateAuthentication(fixture, personal, readOnly);
+        var rate = new NextMoeRateCoordinator();
+        var catalogHttp = fixture is not null && personal is not null
+            ? fixture.Client
+            : Open(OnlineClients.CreateCatalog());
+        var transport = new CatalogTransport(fixture?.Client ?? catalogHttp, auth,
+            new Uri("https://api.nextmoe.dev/v2/"), rate: fixture is null ? rate : null);
+        var catalog = new NextMoeCatalog(transport, clock: fixture is null ? null : () => fixture.Now);
+        var policy = new CatalogBrowsePolicy();
+        var browse = new CatalogBrowseClient(catalog, policy);
+        var (nextMoe, writer) = OpenPersonalSync(library, catalog, catalogHttp, auth, rate, personal, readOnly);
+
+        // Fixed public APIs have a separate pool from arbitrary image URLs and credential-bearing catalog requests.
+        var publicHttp = Open(OnlineClients.CreateMedia());
+        var personalHttp = personal is null ? publicHttp : catalogHttp;
+        var access = new BangumiAccessContext();
+        var bangumi = new BangumiAuthorization(new WindowsBangumiCredentialStore(config),
+            new BangumiAccountProvider(personalHttp), access,
+            new BangumiOAuthProvider(publicHttp, new WindowsBangumiOAuthBrowser(), BangumiOAuthDefaults.Service));
+        var vndb = new VndbAuthorization(new WindowsVndbCredentialStore(config), new VndbAccountProvider(personalHttp));
+
+        var artwork = new IsolatedArtworkCache(config);
+        var thumbnails = new IsolatedThumbnailCache(config);
+        var frames = new IsolatedHeroFrameCache(config);
+        var raster = new WindowsRasterCodec();
+        var banners = Drain(new IsolatedPersonalBannerStore(config, raster));
+        var (images, presentations) = OpenArtwork(publicHttp, scenario,
+            artwork, thumbnails, banners, raster, catalog, auth.AuthContext);
+
+        var preferences = new IsolatedUiPreferencesStore(config);
+        var workspace = new WorkspaceViewModel(scenario?.Wrap(library) ?? library,
+            scenario?.Wrap(preferences) ?? preferences,
+            presentations, scenario is null ? null : scenario.DelayBatchInput);
+        if (scenario?.HoldPreferences != true) await workspace.PrepareStartupThemeAsync();
+
+        var online = new OnlineViewModel(browse, auth, new OnlineLibraryClient(library, catalog), workspace);
+        var decisions = new IsolatedMediaIdentityDecisions(config);
+        var catalogViews = CreateCatalogViews(publicHttp, access, browse, presentations,
+            images, library, online, decisions);
+        var recognition = CreateRecognition(library, workspace, decisions, index, catalog, auth.AuthContext);
+
+        IOfflineFilesClient files = new OfflineFilesClient(library, filesystem, scanner, raster);
+        if (scenario is not null) files = scenario.Wrap(files);
+
+        var fileEdits = new FilesViewModel(files, workspace);
+        var backups = new WindowsLibraryBackupStore(config, codec);
+        var (updates, installer) = OpenUpdates();
+
+        var walkthroughs = new NextMoeWalkthroughs(transport);
+        var guides = Drain(new WindowsWalkthroughSessions(library, walkthroughs, config, auth, new GuideDagreLayout(),
+            new WindowsLocalReading(filesystem, new TheOrder.Infrastructure.LocalDocumentParser())));
+        var launchPolicy = new LaunchPolicy();
+        var sessions = CreateSessions(library, filesystem, launchPolicy, guides);
+
+        var settings = new WindowSettings(new(config))
+        {
+            DataDirectory = config.DataDirectory ?? UiText.Get("未指定；不会访问正式书架"),
+            Languages = languages,
+            ContentLanguages = contentLanguages,
+            NextMoe = nextMoe,
+            Updates = updates,
+            Material = Drain(new MaterialPreferencesStore(config)),
+            Recognition = Drain(new RecognitionPreferencesStore(config)),
+            Bangumi = new(bangumi),
+            Vndb = new(vndb),
+            LaunchDefaults = new(Drain(new GlobalLaunchDefaultsStore(config)), launchPolicy, filesystem),
+            Browsing = new(Drain(new CatalogBrowsePreferencesStore(config)), policy),
+            Backups = new(new LibraryBackupService(library, backups), workspace)
+        };
+
+        await settings.LoadCloseActionAsync();
+
+        // Only the shell owns navigation. Construct each view directly with its own services.
+        DetailsPage CreateDetails(MainWindow shell) => new(shell, fileEdits, recognition, frames, catalogViews, banners,
+            new OnlineCoverSelectionClient(library, catalog, auth.AuthContext, presentations), nextMoe);
+        SettingsPage CreateSettings(MainWindow shell) => new(shell, online, recognition,
+            new LibraryMigrationService(library, new WindowsIsolatedMigrationSource(), backups),
+            backups,
+            new ImageCacheStorage(artwork, thumbnails, frames), guides, library, CreateFeedback);
+
+        var metadataSources = new MetadataSourceClient(library, new DirectMetadataSources(personalHttp, access));
+        var bangumiWriter = new BangumiCollectionWriter(personalHttp, access);
+        CollectionDialogs CreateCollections(MainWindow shell) => new(shell,
+            new CollectionBindingClient(library, catalog, metadataSources),
+            new SiteLibraryReadback(bangumi, vndb, new SiteLibraryReader(personalHttp), library.ReadSnapshot),
+            () => new(settings.Vndb, settings.Bangumi, nextMoe, bangumiWriter, writer, () => library.CurrentSnapshot));
+
+        var feedback = OpenFeedback();
+        FeedbackDialog CreateFeedback(XamlRoot root) => new(root, feedback, new(AppReleaseIdentity.Version,
+            Environment.OSVersion.Version.ToString(), (int)Math.Round(root.RasterizationScale * 100)),
+            log?.RecentWarnings() ?? "");
+
+        var window = new MainWindow(
+            workspace, config, library, settings, sessions,
+            fileEdits, new LaunchFileDiscovery(filesystem, scan), sources, new WindowsLocalResources(filesystem),
+            recognition, metadataSources, catalogViews, new DiscoveryFeedViewModel(catalog, policy, auth.AuthContext),
+            guides,
+            CreateDetails, CreateSettings, CreateCollections,
+            scenario);
+        return new(this, window, sessions, installer, log);
+    }
+
+    private (AppUpdateViewModel, WindowsUpdateInstaller) OpenUpdates()
+    {
+        var packages = new WindowsUpdatePackages(config);
+        var installer = new WindowsUpdateInstaller(config, packages);
+        var feed = Open(new GitHubUpdateFeed());
+        var updates = Open(new AppUpdateViewModel(Program.TestFlag("VISUAL_TEST") && Program.Flag("UPDATE_FIXTURE")
+            ? new SyntheticUpdates()
+            : feed,
+            packages, installer, AppReleaseIdentity.Version, new UpdateChannelPreferencesStore(config)));
+        return (updates, installer);
+    }
+
+    private async Task<(LanguageSettings, ContentLanguageSettings)> OpenLanguagesAsync()
+    {
+#if NATIVE_MULTILINGUAL_ENABLED
+        const bool languageSelection = true;
+#else
+        const bool languageSelection = false;
+#endif
+        var languages = Drain(new LanguageSettings(Drain(new LanguagePreferencesStore(config)),
+            WindowsUiLanguage.Current(), languageSelection));
+        await languages.InitializeAsync();
+        var contentLanguages = Drain(new ContentLanguageSettings(Drain(new ContentLanguagePreferencesStore(config))));
+        await contentLanguages.InitializeAsync();
+        return (languages, contentLanguages);
+    }
+
+    private NextMoeAuthentication CreateAuthentication(SyntheticOnline? fixture,
+        SyntheticNextMoe? personal, bool readOnly)
+    {
+        IApiKeyStore keys = fixture is not null && !Program.Flag("ONLINE_REAL_STORE")
+            ? fixture
+            : new IsolatedCredentialStore(config);
+        INextMoeOAuth oauth = personal is null ? new NextMoeOAuth(Open(NextMoeOAuth.CreateClient())) : personal;
+        IOAuthLogin browser = personal is null ? new WindowsOAuthLogin(new WindowsOAuthSystemBrowser()) : personal;
+        return new(keys, new WindowsNextMoeAuthStore(config), oauth, browser, catalogOnlyLogin: readOnly);
+    }
+
+    // A catalog replay need not impersonate a signed-in user. Both real and replayed
+    // accounts must honor the read-only acceptance mode, including automatic sync.
+    private (NextMoeSettingsViewModel, INextMoeCollectionWriter) OpenPersonalSync(
+        OfflineLibraryClient library, NextMoeCatalog catalog,
+        HttpClient http, NextMoeAuthentication auth, NextMoeRateCoordinator rate,
+        SyntheticNextMoe? personal, bool readOnly)
+    {
+        INextMoePersonalApi syncApi;
+        INextMoeCollectionWriter writer;
+        if (personal is null)
+        {
+            var api = new NextMoePersonalApi(http, auth, rate);
+            syncApi = api;
+            writer = api;
         }
         else
         {
-            services.AddSingleton<IOfflineFilesClient>(p => p.GetRequiredService<OfflineFilesClient>());
-            services.AddSingleton<IImageSourceProvider>(p => p.GetRequiredService<CombinedCoverSources>());
-            services.AddSingleton<IClientTextRules, LegacyClientTextRules>();
-            services.AddSingleton<IUiPreferencesStore, IsolatedUiPreferencesStore>();
-            services.AddSingleton<IOfflineLibraryClient>(p => p.GetRequiredService<OfflineLibraryClient>());
+            syncApi = personal;
+            writer = personal;
         }
-        services.AddSingleton<WorkspaceViewModel>();
-        services.AddSingleton<MainWindow>();
-        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-        // Resolution is confined to this composition root. Views and view models receive constructors.
-        // The synthetic hold is released from the window's diagnostics controls.
-        if (!holdPreferences) await provider.GetRequiredService<WorkspaceViewModel>().PrepareStartupThemeAsync();
-        var mainWindow = provider.GetRequiredService<MainWindow>();
-        mainWindow.ConfigureWalkthroughs(provider.GetRequiredService<IWalkthroughReader>(), provider.GetRequiredService<WindowsWalkthroughSessions>());
-        mainWindow.ConfigureFeedback(provider.GetRequiredService<GitHubFeedbackClient>(), lifecycleLog);
-        return new(provider, mainWindow, provider.GetRequiredService<AppSessionHost>(), provider.GetRequiredService<IAppUpdateInstaller>(), provider.GetRequiredService<ILogger<NativeHost>>());
-    }
-}
 
-internal sealed class NativeHost(ServiceProvider provider, MainWindow window, AppSessionHost sessions, IAppUpdateInstaller updates, ILogger<NativeHost> logger) : IAsyncDisposable
-{
-    public MainWindow Window { get; } = window;
-    public AppSessionHost Sessions { get; } = sessions;
-    public IAppUpdateInstaller Updates { get; } = updates;
-    public void LogFatal(Exception exception) => logger.LogCritical(exception, "Native client terminated: {ExceptionType}", exception.GetType().Name);
-    public void LogStarted() => logger.LogInformation("Native client started");
-    public void LogPageMotionFailure(Exception exception) => logger.LogWarning(
-        "Page transitions disabled; static content retained: {ExceptionType}, {HResult}",
-        exception.GetType().Name, $"0x{exception.HResult:X8}");
-    public async ValueTask DisposeAsync() { await Window.StopAsync(); await Sessions.DisposeAsync(); logger.LogInformation("Native client drained"); await provider.DisposeAsync(); }
+        if (readOnly)
+        {
+            syncApi = new ReadOnlyPersonalApi(syncApi);
+            writer = new DisabledNextMoeCollectionWriter();
+        }
+
+        var sync = new PersonalSyncCoordinator(auth, syncApi, new WindowsPersonalSyncStore(config), library, catalog);
+        return (Drain(new NextMoeSettingsViewModel(auth, sync, automaticSyncEnabled: !readOnly)), writer);
+    }
+
+    private (ImagePipeline, CatalogPresentationService) OpenArtwork(HttpClient publicHttp,
+        SyntheticScenario? scenario,
+        IsolatedArtworkCache artwork, IsolatedThumbnailCache thumbnails, IsolatedPersonalBannerStore banners,
+        WindowsRasterCodec raster, NextMoeCatalog catalog, OnlineAuthContext access)
+    {
+        var imageHttp = Program.IsTest && Program.Option("PERFORMANCE_COVERS") is not null
+            ? Open(new PerformanceImageFixture()).Client
+            : scenario?.Online?.Client;
+        var remote = new RemoteCoverSource(imageHttp ?? Open(RemoteCoverSource.CreateClient()),
+            artwork, imageHttp is null ? publicHttp : null);
+        var combined = new CombinedCoverSources(remote, banners);
+        var images = Drain(new ImagePipeline(scenario?.Wrap(combined) ?? combined, raster, thumbnails,
+            new ImageOptions(MaximumEdge: ArtworkSizing.MaximumEdge)));
+        var publicSources = imageHttp is null
+            ? new PublicArtworkSources(
+                new VndbArtworkSource(publicHttp, () =>
+                    File.OpenRead(Path.Combine(AppContext.BaseDirectory, "data", "vndb-banner-hints.json"))),
+                new SteamArtworkSource(publicHttp, images))
+            : null;
+        var presentations = new CatalogPresentationService(catalog, images, remote,
+            new IsolatedCatalogPresentationCache(config),
+            () => new WindowsArtworkTextDetector(), access, publicSources);
+        return (images, presentations);
+    }
+
+    private RecognitionViewModel CreateRecognition(OfflineLibraryClient library,
+        WorkspaceViewModel workspace, IMediaIdentityDecisions decisions,
+        TitleIndex index, NextMoeCatalog catalog, OnlineAuthContext access)
+    {
+        var evidence = new WindowsRecognitionEvidence(new LocalEvidenceParser());
+        var ranker = new ReleaseAwareRanking();
+        var queue = new RecognitionQueue(library,
+            new RecognitionEngine(index, evidence, ranker, catalog, access), access);
+        var reviews = new RecognitionReviewService(library, queue, new IsolatedRecognitionReviewStorage(config),
+            new RecognitionReviewCodec(), evidence, ranker, catalog, access);
+        return new(library, queue, reviews, catalog, access, workspace, decisions);
+    }
+
+    private AppSessionHost CreateSessions(OfflineLibraryClient library,
+        WindowsFilesystemIdentity filesystem, LaunchPolicy launchPolicy, WindowsWalkthroughSessions guides)
+    {
+        // Deferred until launch defaults are loaded. NativeHost drains this work
+        // before disposing the profile and the power-event subscription.
+        return new(OpenEngineAsync, () => library.CurrentSnapshot, guides.PrepareForGameAsync);
+
+        async Task<SessionEngine?> OpenEngineAsync()
+        {
+            await library.LoadAsync(CancellationToken.None).ConfigureAwait(false);
+            if (!library.Capability.Loaded) throw new IOException(library.Capability.Message);
+            if (!library.Capability.CanEdit) return null;
+
+            return library.CreateSessionEngine(filesystem, new WindowsGameProcesses(filesystem),
+                new IsolatedLaunchPositionStore(config), new WindowsSessionClock(),
+                new WindowsSessionRecoveryTokens(config), Open(new WindowsSessionPowerEvents()),
+                launchPolicy, requireRecordingMinimum: true);
+        }
+    }
+
+    private GitHubFeedbackClient OpenFeedback()
+    {
+        var clientId = typeof(Composition).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "GitHubFeedbackClientId")?.Value;
+        var feedbackHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        {
+            Timeout = TimeSpan.FromSeconds(18),
+            MaxResponseContentBufferSize = 65536
+        };
+        return Open(new GitHubFeedbackClient(feedbackHttp, new WindowsFeedbackCredentials(config), clientId));
+    }
+
+    private CatalogViews CreateCatalogViews(HttpClient http, BangumiAccessContext access,
+        CatalogBrowseClient browse, CatalogPresentationService presentations, ImagePipeline images,
+        OfflineLibraryClient library, OnlineViewModel online, IsolatedMediaIdentityDecisions decisions)
+    {
+        var relations = new BangumiRelationsProvider(http, access: access);
+        var subjects = new BangumiSubjectDetailsProvider(http, access: access);
+        var books = new IsolatedBookBibliographyStore(config);
+        // Historical iTunes links remain user data. MusicBrainz is the only remote outlet source.
+        var music = new MusicBrainzProvider(http);
+        var media = new RelatedMediaReaders(
+            new BangumiSubjectDetailsService(subjects, access: access,
+                cache: new IsolatedBangumiSubjectDetailsCache(config)),
+            new MusicBrainzService(music, decisions, new IsolatedMusicBrainzCache(decisions)), music,
+            new AniListService(new AniListProvider(http), decisions, new IsolatedAniListCache(decisions),
+                bookSupplementProvider: new MangaDexBookLinksProvider(http)),
+            Drain(new BangumiWatchDataService(new BangumiWatchDataProvider(http),
+                Drain(new IsolatedWatchDataSnapshotStore(config)))),
+            new BangumiEpisodesService(subjects, access: access),
+            new BookBibliographyService(new NdlBibliographyProvider(http), books, books),
+            new BangumiBookRelationsService(relations, access));
+        var kind = Program.Profile?.Manifest.ProfileKind;
+        var video = new IgdbGameVideoProvider(http,
+            IgdbServiceEndpoint.Resolve(kind, Program.Option("IGDB_SERVICE_URL")), kind == NativeProfileKind.Test);
+        return new(browse, presentations, images, library, online, media,
+            new BangumiRelationsService(relations, new IsolatedBangumiRelationsCache(config), access: access),
+            relations, access,
+            new GameVideoReader(video, new IsolatedGameVideoCache(config)), decisions);
+    }
 }

@@ -18,8 +18,8 @@ internal static class AuthenticationSmoke
         {
             using var profile = NativeProfileStore.Open(new(NativeProfileKind.Test, directory), new NativeLibraryCodec());
             var keys = new IsolatedCredentialStore(profile.Configuration());
-            using var account = new NextMoeAccountNetwork();
-            var auth = new NextMoeAuthentication(keys, keys, new WindowsNextMoeAuthStore(profile.Configuration()), new NextMoeOAuth(account.Client), new WindowsOAuthLogin(new WindowsOAuthSystemBrowser()));
+            using var account = NextMoeOAuth.CreateClient();
+            var auth = new NextMoeAuthentication(keys, new WindowsNextMoeAuthStore(profile.Configuration()), new NextMoeOAuth(account), new WindowsOAuthLogin(new WindowsOAuthSystemBrowser()));
             if ((await auth.StatusAsync(default)).Mode != NextMoeAccessMode.Anonymous) throw new InvalidOperationException("New profile must be anonymous.");
             using var client = new HttpClient(new Guard(receipt)) { Timeout = Timeout.InfiniteTimeSpan };
             var transport = new CatalogTransport(client, auth, new("https://api.nextmoe.dev/v2/"), rate: new NextMoeRateCoordinator());
@@ -60,7 +60,7 @@ internal static class AuthenticationSmoke
         var work = new WorkMetadata("86", "合成作品", "合成作品", [], null, null, null, null, "原创合成资料，用于隔离验收。", null, null, [], [], [], [], [], null, null, at);
         var entry = new LibraryEntry("synthetic-auth", "合成作品", true, work, [], null, "planned", 8.5, false, ["个人分类"], ["个人标签"], "本地合成笔记", 0, 0, [], at, null, null, null, new(false, null));
         using var writer = profile.CreateLibraryPersistence();
-        await writer.SaveAsync(writer.ReadMain()!, new NativeLibraryCodec().Encode([entry], at));
+        await writer.SaveAsync(profile.LibraryCodec.Encode([entry], at));
         return 0;
     }
 }

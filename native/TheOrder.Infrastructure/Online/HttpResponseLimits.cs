@@ -1,16 +1,45 @@
 using System.Globalization;
+using System.Net.Http.Headers;
 
 namespace TheOrder.Infrastructure.Online;
 
 internal static class HttpResponseLimits
 {
-    public static TimeSpan? ReadRetryAfter(HttpResponseMessage response, DateTimeOffset now)
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
+
+    // JsonDocument can defer string decoding. Reject malformed UTF-8 even in fields the mapper skips.
+    internal static JsonDocument ParseStrictJson(byte[] bytes, int maxDepth = 64)
     {
-        var value = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - now);
-        if (value is null && response.Headers.TryGetValues("Retry-After", out var values)
-            && double.TryParse(values.FirstOrDefault(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds)
-            && double.IsFinite(seconds) && seconds >= 0) value = TimeSpan.FromSeconds(Math.Min(seconds, 86400));
-        return value is null ? null : TimeSpan.FromSeconds(Math.Clamp(value.Value.TotalSeconds, 0, 86400));
+        _ = StrictUtf8.GetCharCount(bytes);
+        return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = maxDepth });
+    }
+
+    internal static async Task<byte[]> ReadBoundedAsync(HttpContent content, int maximum, CancellationToken cancellation)
+    {
+        try
+        {
+            return await ReadBodyAsync(content, maximum,
+                static () => new OnlineException(OnlineFailure.ResponseTooLarge), cancellation).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or HttpRequestException)
+        {
+            throw new OnlineException(OnlineFailure.InvalidResponse);
+        }
+    }
+
+    // Some catalog endpoints also send fractional seconds. Both the immediate
+    // retry budget and the per-account queue must interpret those identically.
+    public static TimeSpan? ReadRetryAfter(HttpResponseHeaders headers, DateTimeOffset now,
+        double fractionalLimit = 86400)
+    {
+        if (headers.RetryAfter is { } typed) return typed.Delta ?? typed.Date - now;
+        if (!headers.TryGetValues("Retry-After", out var values)
+            || !double.TryParse(values.FirstOrDefault(), NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out var seconds)
+            || !double.IsFinite(seconds) || seconds < 0)
+            return null;
+        seconds = Math.Min(seconds, fractionalLimit);
+        return seconds < TimeSpan.MaxValue.TotalSeconds ? TimeSpan.FromSeconds(seconds) : null;
     }
 
     public static async Task<byte[]> ReadBodyAsync(HttpContent content, int maximumBytes,
@@ -25,9 +54,11 @@ internal static class HttpResponseLimits
         while (true)
         {
             int available = maximumBytes + 1 - (int)output.Length;
-            int count = await input.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, available)), cancellation).ConfigureAwait(false);
+            int count = await input.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, available)),
+                cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
-            if (count == 0) return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
+            if (count == 0)
+                return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
             if (output.Length + count > maximumBytes) throw tooLarge();
             output.Write(buffer, 0, count);
         }

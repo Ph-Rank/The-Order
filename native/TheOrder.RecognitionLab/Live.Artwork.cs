@@ -15,7 +15,7 @@ public static partial class Live
         bool good=true;
         foreach(var url in urls)
         {
-            var key=source.Register(url,"probe");
+            var key = ImageAddress.Remote(url, "probe");
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
             try
             {

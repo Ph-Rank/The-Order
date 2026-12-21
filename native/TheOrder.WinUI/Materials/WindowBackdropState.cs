@@ -11,8 +11,16 @@ internal sealed class WindowBackdropState
     {
         if (effectsAllowed && micaSupported && Failure is null)
         {
-            try { mica(); UsingMica = true; return; }
-            catch (Exception exception) { Failure = exception.GetType().Name; }
+            try
+            {
+                mica();
+                UsingMica = true;
+                return;
+            }
+            catch (Exception exception)
+            {
+                Failure = exception.GetType().Name;
+            }
         }
         UsingMica = false;
         solid();

@@ -1,99 +1,314 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Page x:Class="TheOrder.WinUI.Views.InstallationsPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:app="using:TheOrder.Application" xmlns:p="using:TheOrder.Presentation" xmlns:views="using:TheOrder.WinUI.Views">
- <Grid x:Name="RootGrid" Padding="{StaticResource PagePadding}" RowSpacing="16" SizeChanged="OnPageSizeChanged">
-  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-  <TextBlock Style="{StaticResource PageTitleStyle}" Text="游戏文件与启动" />
-  <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.InstallationMessage, Mode=OneWay}" Visibility="{x:Bind ShowText(ViewModel.InstallationMessage), Mode=OneWay}" Style="{StaticResource BodyTextStyle}" TextWrapping="Wrap" AutomationProperties.AutomationId="InstallationNotice" AutomationProperties.LiveSetting="Polite" />
-  <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-   <StackPanel Spacing="16" MaxWidth="1040" HorizontalAlignment="Stretch">
-    <Border Style="{StaticResource SurfaceStyle}" Padding="20">
-     <StackPanel Spacing="12">
-      <TextBlock Style="{StaticResource SectionTitleStyle}" Text="这部作品的游戏文件夹" />
-      <ListView x:Name="InstallationList" ItemsSource="{x:Bind ViewModel.Installations.Rows, Mode=OneWay}" SelectionChanged="OnSelectionChanged" MaxHeight="230" SelectionMode="Single" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="Installations" AutomationProperties.Name="选择这部作品的游戏文件夹">
-       <ListView.ItemContainerStyle><Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}"><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style></ListView.ItemContainerStyle>
-       <ListView.ItemTemplate><DataTemplate x:DataType="app:InstallationRow"><StackPanel Padding="8,10" Spacing="4">
-        <TextBlock Text="{x:Bind Installation.Folder}" Style="{StaticResource CardTitleStyle}" TextAlignment="Left" TextWrapping="Wrap" />
-        <TextBlock Text="{x:Bind StatusText}" Style="{StaticResource BodyTextStyle}" TextWrapping="Wrap" />
-        <TextBlock Text="{x:Bind Installation.Executable}" Visibility="{x:Bind views:LibraryFormat.ShowText(Installation.Executable)}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
-        <TextBlock Text="{x:Bind PreferredText}" Visibility="{x:Bind views:LibraryFormat.ShowText(PreferredText)}" Style="{StaticResource MetadataTextStyle}" TextWrapping="Wrap" />
-       </StackPanel></DataTemplate></ListView.ItemTemplate>
-      </ListView>
-      <TextBlock x:Name="EmptyInstallations" Text="还未关联游戏文件夹。选择这部作品在电脑上的文件夹后，即可配置启动。" TextWrapping="Wrap" Visibility="Collapsed" />
-      <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8" MaximumItemWidth="10000">
-       <Button x:Name="AddInstallationButton" Click="OnAdd" Content="关联游戏文件夹" AutomationProperties.AutomationId="AddInstallation" />
-       <Button x:Name="EditInstallationButton" Click="OnEdit" Content="修改路径与启动设置" AutomationProperties.AutomationId="EditInstallation" />
-       <Button x:Name="PreferInstallationButton" Click="OnPrefer" Content="设为默认启动" AutomationProperties.AutomationId="PreferInstallation" />
-       <Button x:Name="RemoveInstallationButton" Click="OnRemove" Content="解除此文件夹关联" AutomationProperties.AutomationId="RemoveInstallation" />
-      </views:TagFlowPanel>
-      <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8" MaximumItemWidth="10000">
-       <Button x:Name="OpenGameFolderButton" Content="打开游戏文件夹" Click="OnOpenGameFolder" AutomationProperties.AutomationId="OpenGameFolder" />
-       <Button x:Name="OpenSaveFolderButton" Content="打开存档文件夹" Click="OnOpenSave" AutomationProperties.AutomationId="OpenSaveFolder" />
-      </views:TagFlowPanel>
-      <TextBlock x:Name="SaveNotice" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-     </StackPanel>
-    </Border>
-    <ContentControl HorizontalContentAlignment="Stretch" Visibility="{x:Bind Show(ViewModel.HasDraft), Mode=OneWay}" IsEnabled="{x:Bind Workspace.CanEdit, Mode=OneWay}">
-     <Border x:Name="DraftCard" Style="{StaticResource SurfaceStyle}" Padding="20">
-      <StackPanel Spacing="16">
-       <TextBlock x:Name="DraftHeading" Style="{StaticResource SectionTitleStyle}" Text="路径与启动设置" />
-       <Grid x:Name="FolderInputGrid" ColumnSpacing="8">
-        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <TextBox Text="{x:Bind ViewModel.Draft.Folder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="InstallationFolder" Header="游戏文件夹" PlaceholderText="选择包含游戏程序的文件夹" AutomationProperties.Name="游戏文件夹" />
-        <Button x:Name="FolderBrowseButton" Grid.Column="1" VerticalAlignment="Bottom" Click="OnFolder" Content="选择游戏文件夹" />
-       </Grid>
-       <Grid x:Name="ExecutableInputGrid" ColumnSpacing="8">
-        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <TextBox Text="{x:Bind ViewModel.Draft.Executable, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="InstallationExecutable" Header="启动文件" PlaceholderText="可在首次启动时选择" AutomationProperties.Name="游戏启动文件" />
-        <Button x:Name="ExecutableBrowseButton" Grid.Column="1" VerticalAlignment="Bottom" Click="OnExecutable" Content="选择启动文件" />
-       </Grid>
-       <CheckBox Content="默认从此文件夹启动" IsChecked="{x:Bind ViewModel.Draft.Preferred, Mode=TwoWay}" />
-       <CheckBox Content="通过 Steam 启动" IsChecked="{x:Bind ViewModel.Draft.UseSteam, Mode=TwoWay}" Visibility="{x:Bind ShowSteam(ViewModel.Draft.SteamAppId), Mode=OneWay}" />
-       <views:SmoothExpander x:Name="SaveFolderSection" Header="存档文件夹（可选）" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-        <StackPanel Spacing="12">
-         <StackPanel Spacing="8">
-          <Grid x:Name="SaveFolderInputGrid" ColumnSpacing="8">
-           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-           <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-           <TextBox x:Name="SaveFolderPath" Header="存档位置" PlaceholderText="未设置" Text="{x:Bind ViewModel.Draft.SaveFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="SaveFolderPath" />
-           <Button x:Name="SaveFolderBrowseButton" Grid.Column="1" VerticalAlignment="Bottom" Content="选择存档文件夹" Click="OnSaveFolder" />
-          </Grid>
-          <Button x:Name="FindSaveFolderButton" Content="在游戏目录中查找" Click="OnFindSave" HorizontalAlignment="Left" />
-         </StackPanel>
-         <TextBlock x:Name="SaveCandidates" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-         <StackPanel x:Name="SaveChoices" Spacing="8" Visibility="Collapsed" />
-        </StackPanel>
-       </views:SmoothExpander>
-       <views:SmoothExpander x:Name="LaunchHelpersSection" Header="{x:Bind ViewModel.Draft.HelpersSummary, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="GameLaunchOverrides">
-        <StackPanel Spacing="12">
-         <views:SelectedFirstComboBox Header="Locale Emulator · 日文转区" OptionIndex="{x:Bind ViewModel.Draft.LocaleMode, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="GameLocaleMode"><ComboBoxItem Content="跟随全局" /><ComboBoxItem Content="仅此游戏开启" /><ComboBoxItem Content="仅此游戏关闭" /></views:SelectedFirstComboBox>
-         <views:SelectedFirstComboBox Header="Magpie · 窗口缩放" OptionIndex="{x:Bind ViewModel.Draft.MagpieMode, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="GameMagpieMode"><ComboBoxItem Content="跟随全局" /><ComboBoxItem Content="仅此游戏开启" /><ComboBoxItem Content="仅此游戏关闭" /></views:SelectedFirstComboBox>
-         <views:SelectedFirstComboBox Header="后台静音" OptionIndex="{x:Bind ViewModel.Draft.MuteMode, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="GameMuteMode"><ComboBoxItem Content="跟随全局" /><ComboBoxItem Content="仅此游戏开启" /><ComboBoxItem Content="仅此游戏关闭" /></views:SelectedFirstComboBox>
-         <Button Content="全部恢复为跟随全局" Click="OnResetLaunchOverrides" HorizontalAlignment="Left" AutomationProperties.AutomationId="ResetGameLaunchOverrides" />
-         <TextBlock Text="{x:Bind ViewModel.Draft.LegacyToolsNotice, Mode=OneWay}" Visibility="{x:Bind ShowText(ViewModel.Draft.LegacyToolsNotice), Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
-        </StackPanel>
-       </views:SmoothExpander>
-       <views:SmoothExpander x:Name="AdvancedLaunchSection" Header="高级启动设置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-        <StackPanel Spacing="12">
-         <Grid x:Name="WorkingDirectoryInputGrid" ColumnSpacing="8">
-          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <TextBox Text="{x:Bind ViewModel.Draft.WorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="InstallationWorkingDirectory" Header="启动工作目录" PlaceholderText="留空使用启动文件所在文件夹" AutomationProperties.Name="启动工作目录，可留空" />
-          <Button x:Name="WorkingDirectoryBrowseButton" Grid.Column="1" VerticalAlignment="Bottom" Click="OnWorking" Content="选择工作目录" />
-         </Grid>
-         <CheckBox IsChecked="{x:Bind ViewModel.Draft.Administrator, Mode=TwoWay}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="以管理员身份启动，Windows 会请求授权"><TextBlock Text="以管理员身份启动（Windows 会请求授权）" TextWrapping="Wrap" /></CheckBox>
-         <CheckBox IsChecked="{x:Bind ViewModel.Draft.HighDpi, Mode=TwoWay}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="由游戏处理高分辨率缩放"><TextBlock Text="由游戏处理高分辨率缩放（DPI）" TextWrapping="Wrap" /></CheckBox>
-         <TextBlock Text="启动参数（可选）" ToolTipService.ToolTip="每框一项，空格不用加引号。" />
-         <ItemsControl ItemsSource="{x:Bind ViewModel.Draft.Arguments, Mode=OneWay}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="p:ArgumentDraft"><Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBox Text="{x:Bind Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="8192" AutomationProperties.Name="单项启动参数" /><Button Grid.Column="1" Tag="{x:Bind}" Click="OnRemoveArgument" Content="移除" AutomationProperties.Name="移除此启动参数" /></Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-         <Button Click="OnArgument" Content="添加一项参数" />
-        </StackPanel>
-       </views:SmoothExpander>
-       <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8" MaximumItemWidth="10000"><Button x:Name="SaveInstallationButton" Click="OnSave" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="SaveInstallation" Content="保存设置" /><Button Click="OnCancel" Content="放弃修改" AutomationProperties.AutomationId="CancelInstallation" /></views:TagFlowPanel>
+<Page x:Class="TheOrder.WinUI.Views.InstallationsPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:app="using:TheOrder.Application"
+  xmlns:p="using:TheOrder.Presentation"
+  xmlns:views="using:TheOrder.WinUI.Views">
+  <Grid x:Name="RootGrid"
+    Padding="{StaticResource PagePadding}"
+    RowSpacing="12"
+    SizeChanged="OnPageSizeChanged"
+    RowDefinitions="Auto,Auto,*">
+    <StackPanel Spacing="6">
+      <TextBlock Style="{StaticResource PageTitleStyle}" Text="游戏文件与启动" AutomationProperties.HeadingLevel="Level1" />
+      <TextBlock x:Name="GameNameText"
+        Style="{StaticResource SecondaryTextStyle}"
+        MaxLines="1" TextTrimming="CharacterEllipsis"
+        Visibility="Collapsed"
+        AutomationProperties.AutomationId="InstallationGameName" />
+    </StackPanel>
+    <TextBlock
+      Grid.Row="1"
+      Text="{x:Bind ViewModel.InstallationMessage, Mode=OneWay}"
+      Visibility="{x:Bind views:VisibilityFor.Text(ViewModel.InstallationMessage), Mode=OneWay}"
+      Style="{StaticResource BodyTextStyle}"
+      TextWrapping="Wrap"
+      AutomationProperties.AutomationId="InstallationNotice"
+      AutomationProperties.LiveSetting="Polite" />
+    <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+      <StackPanel Spacing="16" MaxWidth="1040" HorizontalAlignment="Stretch">
+        <Border Style="{StaticResource SurfaceStyle}" Padding="22">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <FontIcon Glyph="&#xE8B7;" Style="{StaticResource SectionGlyph}" />
+              <TextBlock Style="{StaticResource SectionTitleStyle}" Text="这部作品的游戏文件夹" />
+            </StackPanel>
+            <ListView x:Name="InstallationList"
+              ItemsSource="{x:Bind ViewModel.Installations.Rows, Mode=OneWay}"
+              SelectionChanged="OnSelectionChanged"
+              MaxHeight="230"
+              SelectionMode="Single"
+              HorizontalContentAlignment="Stretch"
+              AutomationProperties.AutomationId="Installations"
+              AutomationProperties.Name="选择这部作品的游戏文件夹">
+              <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                  <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                </Style>
+              </ListView.ItemContainerStyle>
+              <ListView.ItemTemplate>
+                <DataTemplate x:DataType="app:InstallationRow">
+                  <StackPanel Padding="8,10" Spacing="4">
+                    <TextBlock
+                      Text="{x:Bind Installation.Folder}"
+                      Style="{StaticResource CardTitleStyle}"
+                      TextAlignment="Left"
+                      TextWrapping="Wrap" />
+                    <TextBlock
+                      Text="{x:Bind StatusText}"
+                      Style="{StaticResource BodyTextStyle}"
+                      TextWrapping="Wrap" />
+                    <TextBlock
+                      Text="{x:Bind Installation.Executable}"
+                      Visibility="{x:Bind views:VisibilityFor.Text(Installation.Executable)}"
+                      Style="{StaticResource SecondaryTextStyle}"
+                      TextWrapping="Wrap" />
+                    <TextBlock
+                      Text="{x:Bind PreferredText}"
+                      Visibility="{x:Bind views:VisibilityFor.Text(PreferredText)}"
+                      Style="{StaticResource MetadataTextStyle}"
+                      TextWrapping="Wrap" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="EmptyInstallations" Style="{StaticResource SecondaryTextStyle}"
+              Text="还未关联游戏文件夹。选择这部作品在电脑上的文件夹后，即可配置启动。"
+              TextWrapping="Wrap"
+              Visibility="Collapsed" />
+            <!-- Folder management steps aside while a draft is open; opening folders stays available. -->
+            <views:TagFlowPanel x:Name="ManageActions"
+              HorizontalSpacing="8"
+              VerticalSpacing="8"
+              MaximumItemWidth="10000">
+              <Button x:Name="AddInstallationButton" Style="{StaticResource AccentButtonStyle}"
+                Click="OnAdd"
+                Content="关联游戏文件夹"
+                AutomationProperties.AutomationId="AddInstallation" />
+              <Button x:Name="EditInstallationButton"
+                Click="OnEdit"
+                Content="修改路径与启动设置"
+                AutomationProperties.AutomationId="EditInstallation" />
+              <Button x:Name="PreferInstallationButton"
+                Click="OnPrefer"
+                Content="设为默认启动"
+                AutomationProperties.AutomationId="PreferInstallation" />
+              <Button x:Name="RemoveInstallationButton"
+                Click="OnRemove"
+                Content="解除此文件夹关联"
+                AutomationProperties.AutomationId="RemoveInstallation" />
+            </views:TagFlowPanel>
+            <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8" MaximumItemWidth="10000">
+              <Button x:Name="OpenGameFolderButton" Style="{StaticResource CommandButtonStyle}"
+                Content="打开游戏文件夹"
+                Click="OnOpenGameFolder"
+                AutomationProperties.AutomationId="OpenGameFolder" />
+              <Button x:Name="OpenSaveFolderButton" Style="{StaticResource CommandButtonStyle}"
+                Content="打开存档文件夹"
+                Click="OnOpenSave"
+                AutomationProperties.AutomationId="OpenSaveFolder" />
+            </views:TagFlowPanel>
+            <TextBlock x:Name="SaveNotice"
+              TextWrapping="Wrap"
+              Visibility="Collapsed"
+              AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </Border>
+        <ContentControl
+          HorizontalContentAlignment="Stretch"
+          Visibility="{x:Bind ViewModel.HasDraft, Mode=OneWay}"
+          IsEnabled="{x:Bind Workspace.CanEdit, Mode=OneWay}">
+          <Border x:Name="DraftCard" Style="{StaticResource SurfaceStyle}" Padding="22">
+            <StackPanel Spacing="16">
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <FontIcon Glyph="&#xE768;" Style="{StaticResource SectionGlyph}" />
+                <TextBlock x:Name="DraftHeading" Style="{StaticResource SectionTitleStyle}" Text="路径与启动设置" />
+              </StackPanel>
+              <Grid x:Name="FolderInputGrid"
+                ColumnSpacing="8"
+                RowDefinitions="Auto,Auto"
+                ColumnDefinitions="*,Auto">
+                <TextBox
+                  Text="{x:Bind ViewModel.Draft.Folder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                  AutomationProperties.AutomationId="InstallationFolder"
+                  Header="游戏文件夹"
+                  PlaceholderText="选择包含游戏程序的文件夹"
+                  AutomationProperties.Name="游戏文件夹" />
+                <Button x:Name="FolderBrowseButton"
+                  Grid.Column="1"
+                  VerticalAlignment="Bottom" MinWidth="130"
+                  Click="OnFolder"
+                  Content="选择游戏文件夹" />
+              </Grid>
+              <Grid x:Name="ExecutableInputGrid"
+                ColumnSpacing="8"
+                RowDefinitions="Auto,Auto"
+                ColumnDefinitions="*,Auto">
+                <TextBox
+                  Text="{x:Bind ViewModel.Draft.Executable, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                  AutomationProperties.AutomationId="InstallationExecutable"
+                  Header="启动文件"
+                  PlaceholderText="可在首次启动时选择"
+                  AutomationProperties.Name="游戏启动文件" />
+                <Button x:Name="ExecutableBrowseButton"
+                  Grid.Column="1"
+                  VerticalAlignment="Bottom" MinWidth="130"
+                  Click="OnExecutable"
+                  Content="选择启动文件" />
+              </Grid>
+              <CheckBox Content="默认从此文件夹启动" IsChecked="{x:Bind ViewModel.Draft.Preferred, Mode=TwoWay}" />
+              <CheckBox
+                Content="通过 Steam 启动"
+                IsChecked="{x:Bind ViewModel.Draft.UseSteam, Mode=TwoWay}"
+                Visibility="{x:Bind ShowSteam(ViewModel.Draft.SteamAppId), Mode=OneWay}" />
+              <views:SmoothExpander x:Name="SaveFolderSection"
+                Header="存档文件夹（可选）"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="12">
+                  <StackPanel Spacing="8">
+                    <Grid x:Name="SaveFolderInputGrid"
+                      ColumnSpacing="8"
+                      RowDefinitions="Auto,Auto"
+                      ColumnDefinitions="*,Auto">
+                      <TextBox x:Name="SaveFolderPath"
+                        Header="存档位置"
+                        PlaceholderText="未设置"
+                        Text="{x:Bind ViewModel.Draft.SaveFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        AutomationProperties.AutomationId="SaveFolderPath" />
+                      <Button x:Name="SaveFolderBrowseButton"
+                        Grid.Column="1"
+                        VerticalAlignment="Bottom"
+                        Content="选择存档文件夹"
+                        Click="OnSaveFolder" />
+                    </Grid>
+                    <Button x:Name="FindSaveFolderButton"
+                      Content="在游戏目录中查找"
+                      Click="OnFindSave"
+                      HorizontalAlignment="Left" />
+                  </StackPanel>
+                  <TextBlock x:Name="SaveCandidates"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed"
+                    AutomationProperties.LiveSetting="Polite" />
+                  <StackPanel x:Name="SaveChoices" Spacing="8" Visibility="Collapsed" />
+                </StackPanel>
+              </views:SmoothExpander>
+
+              <views:SmoothExpander x:Name="LaunchHelpersSection"
+                Header="{x:Bind ViewModel.Draft.HelpersSummary, Mode=OneWay}"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch"
+                AutomationProperties.AutomationId="GameLaunchOverrides">
+                <StackPanel Spacing="12">
+                  <views:SelectedFirstComboBox
+                    Header="Locale Emulator · 日文转区"
+                    OptionIndex="{x:Bind ViewModel.Draft.LocaleMode, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="GameLocaleMode">
+                    <ComboBoxItem Content="跟随全局" />
+                    <ComboBoxItem Content="仅此游戏开启" />
+                    <ComboBoxItem Content="仅此游戏关闭" />
+                  </views:SelectedFirstComboBox>
+                  <views:SelectedFirstComboBox
+                    Header="Magpie · 窗口缩放"
+                    OptionIndex="{x:Bind ViewModel.Draft.MagpieMode, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="GameMagpieMode">
+                    <ComboBoxItem Content="跟随全局" />
+                    <ComboBoxItem Content="仅此游戏开启" />
+                    <ComboBoxItem Content="仅此游戏关闭" />
+                  </views:SelectedFirstComboBox>
+                  <views:SelectedFirstComboBox
+                    Header="后台静音"
+                    OptionIndex="{x:Bind ViewModel.Draft.MuteMode, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="GameMuteMode">
+                    <ComboBoxItem Content="跟随全局" />
+                    <ComboBoxItem Content="仅此游戏开启" />
+                    <ComboBoxItem Content="仅此游戏关闭" />
+                  </views:SelectedFirstComboBox>
+                  <Button
+                    Content="全部恢复为跟随全局"
+                    Click="OnResetLaunchOverrides"
+                    HorizontalAlignment="Left"
+                    AutomationProperties.AutomationId="ResetGameLaunchOverrides" />
+                  <TextBlock
+                    Text="{x:Bind ViewModel.Draft.LegacyToolsNotice, Mode=OneWay}"
+                    Visibility="{x:Bind views:VisibilityFor.Text(ViewModel.Draft.LegacyToolsNotice), Mode=OneWay}"
+                    Style="{StaticResource SecondaryTextStyle}"
+                    TextWrapping="Wrap" />
+                </StackPanel>
+              </views:SmoothExpander>
+
+              <views:SmoothExpander x:Name="AdvancedLaunchSection"
+                Header="高级启动设置"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="12">
+                  <Grid x:Name="WorkingDirectoryInputGrid"
+                    ColumnSpacing="8"
+                    RowDefinitions="Auto,Auto"
+                    ColumnDefinitions="*,Auto">
+                    <TextBox
+                      Text="{x:Bind ViewModel.Draft.WorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      AutomationProperties.AutomationId="InstallationWorkingDirectory"
+                      Header="启动工作目录"
+                      PlaceholderText="留空使用启动文件所在文件夹"
+                      AutomationProperties.Name="启动工作目录，可留空" />
+                    <Button x:Name="WorkingDirectoryBrowseButton"
+                      Grid.Column="1"
+                      VerticalAlignment="Bottom"
+                      Click="OnWorking"
+                      Content="选择工作目录" />
+                  </Grid>
+                  <CheckBox
+                    IsChecked="{x:Bind ViewModel.Draft.Administrator, Mode=TwoWay}"
+                    HorizontalContentAlignment="Stretch"
+                    AutomationProperties.Name="以管理员身份启动，Windows 会请求授权">
+                    <TextBlock Text="以管理员身份启动（Windows 会请求授权）" TextWrapping="Wrap" />
+                  </CheckBox>
+                  <CheckBox
+                    IsChecked="{x:Bind ViewModel.Draft.HighDpi, Mode=TwoWay}"
+                    HorizontalContentAlignment="Stretch"
+                    AutomationProperties.Name="由游戏处理高分辨率缩放">
+                    <TextBlock Text="由游戏处理高分辨率缩放（DPI）" TextWrapping="Wrap" />
+                  </CheckBox>
+                  <TextBlock Text="启动参数（可选）" ToolTipService.ToolTip="每框一项，空格不用加引号。" />
+                  <ItemsControl ItemsSource="{x:Bind ViewModel.Draft.Arguments, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="p:ArgumentDraft">
+                        <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto">
+                          <TextBox
+                            Text="{x:Bind Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            MaxLength="8192"
+                            AutomationProperties.Name="单项启动参数" />
+                          <Button
+                            Grid.Column="1"
+                            Tag="{x:Bind}"
+                            Click="OnRemoveArgument"
+                            Content="移除"
+                            AutomationProperties.Name="移除此启动参数" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button Click="OnArgument" Content="添加一项参数" />
+                </StackPanel>
+              </views:SmoothExpander>
+              <views:TagFlowPanel HorizontalSpacing="8" VerticalSpacing="8" MaximumItemWidth="10000">
+                <Button x:Name="SaveInstallationButton"
+                  Click="OnSave"
+                  Style="{StaticResource AccentButtonStyle}"
+                  AutomationProperties.AutomationId="SaveInstallation"
+                  Content="保存设置" />
+                <Button Click="OnCancel" Content="放弃修改" AutomationProperties.AutomationId="CancelInstallation" />
+              </views:TagFlowPanel>
+            </StackPanel>
+          </Border>
+        </ContentControl>
       </StackPanel>
-     </Border>
-    </ContentControl>
-   </StackPanel>
-  </ScrollViewer>
- </Grid>
+    </ScrollViewer>
+  </Grid>
 </Page>

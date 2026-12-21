@@ -125,7 +125,7 @@ public static partial class Program
             var operations = new List<object>();
             operations.Add(await Measure("profile-open", 1, 5, () => { using var p = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec); return Task.CompletedTask; }));
             using (var p = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec))
-            await using (var client = new OfflineLibraryClient(new IsolatedLibraryFactory(Codec, p.Configuration()), new LegacyClientTextRules()))
+            await using (var client = new OfflineLibraryClient(ct => NativeProfileStore.OpenLibraryAsync(Codec, p.Configuration(), ct), new LegacyClientTextRules()))
             {
                 Need((await client.LoadAsync(default)).Outcome == ClientOutcome.Success, "Load failed");
                 operations.Add(await Measure("first-query-index", 0, 1, async () => { Need((await client.QueryAsync(new(), default)).Items.Length == n, "Index count"); }));
@@ -134,8 +134,8 @@ public static partial class Program
                 operations.Add(await Measure("details-300", 1, 3, async () => { for (int i = 0; i < 300; i++) await client.DetailsAsync(Id($"game-{seed}-" + i % n).ToString(), default); }));
                 operations.Add(await Measure("metadata-edit", 1, 3, async () =>
                 {
-                    var d = await client.DetailsAsync(Id($"game-{seed}-1").ToString(), default); var v = d.Personal;
-                    Need((await client.SaveAsync(d, new(v.Name, v.Status, (v.Rating ?? 0).ToString(), v.Favorite, "edit " + Guid.NewGuid(), string.Join(", ", v.Categories), string.Join(", ", v.Tags)), default)).IsCommitted, "Edit rejected");
+                    var d = await client.DetailsAsync(Id($"game-{seed}-1").ToString(), default); var v = d.Entry;
+                    Need((await client.SaveAsync(d, new(v.Name, v.Status, (v.PersonalRating ?? 0).ToString(), v.Favorite, "edit " + Guid.NewGuid(), string.Join(", ", v.Categories), string.Join(", ", v.CustomTags)), default)).IsCommitted, "Edit rejected");
                 }));
             }
             operations.Add(await Measure("backup", 1, 3, () => { using var p = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec); p.CheckpointBackups(); return Task.CompletedTask; }));
@@ -186,7 +186,7 @@ public static partial class Program
             var entry = original with { Installations = [new(install, "D:\\SyntheticCheckpoint", "D:\\SyntheticCheckpoint\\fixture.exe", [], "D:\\SyntheticCheckpoint")], PreferredInstallationId = install, Sessions = original.Sessions.Add(open.Project(sessionId)), PlayCount = original.PlayCount + 1 };
             using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec);
             // Seed through the validated native persistence adapter; no process is launched.
-            using (var seed = owner.CreateLibraryPersistence()) await seed.SaveAsync(owner.ReadComponent("library.json")!, Codec.Encode([entry], Date));
+            using (var seed = owner.CreateLibraryPersistence()) await seed.SaveAsync(Codec.Encode([entry], Date));
             await using var library = TransactionalLibrary.Open(Codec, owner.CreateLibraryPersistence());
             var identity = (await library.CaptureLaunchAsync(entry.Id)).Identity;
             open = open with { WriterOwner = library.SessionWriterOwner, Revision = 1 };
@@ -210,9 +210,9 @@ public static partial class Program
         {
             string root = Path.Combine(output, "media-" + count); var identity = Generate(root, count, 0, covers);
             using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec);
-            await using var client = new OfflineLibraryClient(new IsolatedLibraryFactory(Codec, owner.Configuration()), new LegacyClientTextRules());
+            await using var client = new OfflineLibraryClient(ct => NativeProfileStore.OpenLibraryAsync(Codec, owner.Configuration(), ct), new LegacyClientTextRules());
             await client.LoadAsync(default); using var http = new HttpClient(new FixtureHandler(covers)); var remote = new RemoteCoverSource(http);
-            var source = new CombinedCoverSources(new LocalCoverSources(client), client, remote, remote);
+            var source = new CombinedCoverSources(remote);
             var passes = new List<object>();
             for (int pass = 0; pass < 3; pass++)
             {
@@ -220,7 +220,7 @@ public static partial class Program
                 var watch = Stopwatch.StartNew(); var resources = new List<object>();
                 for (int i = 0; i < count; i += 8)
                 {
-                    var requests = client.CurrentSnapshot!.Entries.Skip(i).Take(8).Select(e => pipe.LoadAsync(ImageSourceKeys.For(e), 256, default));
+                    var requests = client.CurrentSnapshot!.Entries.Skip(i).Take(8).Select(e => pipe.LoadAsync(ImageAddress.For(e), 256, default));
                     Need((await Task.WhenAll(requests)).All(r => r.Pixels is not null), "Unique decode failure");
                     if (i % 200 == 0) resources.Add(new { index = i, metrics = pipe.Metrics, resources = Resources() });
                 }
@@ -250,18 +250,18 @@ public static partial class Program
         Need(minutes > 0 && minutes <= 180, "Invalid duration");
         var root = Path.Combine(output, "soak-profile"); var identity = Generate(root, 10000, 0, covers);
         using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec);
-        await using var client = new OfflineLibraryClient(new IsolatedLibraryFactory(Codec, owner.Configuration()), new LegacyClientTextRules());
+        await using var client = new OfflineLibraryClient(ct => NativeProfileStore.OpenLibraryAsync(Codec, owner.Configuration(), ct), new LegacyClientTextRules());
         Need((await client.LoadAsync(default)).Outcome == ClientOutcome.Success, "Load failed");
         using var http = new HttpClient(new FixtureHandler(covers)); var remote = new RemoteCoverSource(http);
-        var source = new CombinedCoverSources(new LocalCoverSources(client), client, remote, remote);
+        var source = new CombinedCoverSources(remote);
         await using var pipeline = new ImagePipeline(source, new WindowsRasterCodec(), new IsolatedThumbnailCache(owner.Configuration()), new());
-        await using var vm = new WorkspaceViewModel(client, new IsolatedUiPreferencesStore(owner.Configuration()), owner.Configuration(), new LegacyClientTextRules());
+        await using var vm = new WorkspaceViewModel(client, new IsolatedUiPreferencesStore(owner.Configuration()));
         await vm.InitializeAsync();
         var duration = Stopwatch.StartNew(); long operations = 0; int round = 0; var samples = new List<object>();
         while (duration.Elapsed < TimeSpan.FromMinutes(minutes))
         {
             for (int i = 0; i < 10; i++) { await client.QueryAsync(Queries()[(round + i) % Queries().Length].Query, default); operations++; }
-            for (int i = 0; i < 12; i++) { int item = (round * 47 + i) % 10000; var entry = client.CurrentSnapshot!.Entries[item]; var result = await pipeline.LoadAsync(ImageSourceKeys.For(entry), 256, default); Need(result.Pixels is not null, "Soak decode failed"); operations++; }
+            for (int i = 0; i < 12; i++) { int item = (round * 47 + i) % 10000; var entry = client.CurrentSnapshot!.Entries[item]; var result = await pipeline.LoadAsync(ImageAddress.For(entry), 256, default); Need(result.Pixels is not null, "Soak decode failed"); operations++; }
             await vm.NavigateAsync(WorkspacePage.Details, client.CurrentSnapshot!.Entries[round % 10000].Id, () => Task.FromResult(UnsavedChoice.Discard));
             await vm.NavigateAsync(WorkspacePage.Library, null, () => Task.FromResult(UnsavedChoice.Discard)); operations += 2;
             var obsolete = vm.SetQueryAsync(new("obsolete")); var latest = vm.SetQueryAsync(new("合成作品")); await Task.WhenAll(obsolete, latest); Need(vm.Items.Count == 10000 && !vm.IsSearching, "Stale query overwrite"); operations += 2;

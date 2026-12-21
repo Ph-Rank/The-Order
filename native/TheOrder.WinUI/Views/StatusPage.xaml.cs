@@ -1,12 +1,22 @@
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Controls;
 
 namespace TheOrder.WinUI.Views;
 
 internal sealed record StatusAction(string Label, Func<Task> Invoke, string? AutomationId = null);
-internal sealed record StatusNotice(string Title, string Message, InfoBarSeverity Severity = InfoBarSeverity.Informational,
-    StatusAction? Action = null, StatusAction? SecondaryAction = null, bool RequiresAction = false, bool Dismissible = false)
+
+internal sealed record TaskCancellation(string Label, Action Cancel, string AutomationId)
+{
+    internal Task Invoke()
+    {
+        Cancel();
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed record StatusNotice(string Title, string Message,
+    InfoBarSeverity Severity = InfoBarSeverity.Informational,
+    StatusAction? Action = null, StatusAction? SecondaryAction = null, bool RequiresAction = false,
+    bool Dismissible = false)
 {
     public bool NeedsAttention => Severity == InfoBarSeverity.Error || RequiresAction;
 }
@@ -18,10 +28,19 @@ public sealed partial class StatusPage : Page
     private readonly Dictionary<string, MessageRow> active = [];
     private readonly Dictionary<string, TaskRow> running = [];
     private bool viewing;
+
     internal bool HasUnreadAttention { get; private set; }
     internal event Action? UnreadAttentionChanged;
 
-    public StatusPage() => InitializeComponent();
+    private readonly MainWindow shell;
+
+    internal StatusPage(MainWindow shell)
+    {
+        this.shell = shell;
+        InitializeComponent();
+        Observe(shell.Settings.Updates, OnAppUpdateState);
+        Observe(shell.Settings.Bangumi, OnBangumiStatus);
+    }
 
     internal void SetViewing(bool value)
     {
@@ -35,7 +54,9 @@ public sealed partial class StatusPage : Page
 
     internal void Post(StatusNotice notice)
     {
-        if (string.IsNullOrWhiteSpace(notice.Message) || history.Count > 0 && history[0].Unread && history[0].Notice == notice) return;
+        if (string.IsNullOrWhiteSpace(notice.Message) || history.Count > 0 && history[0].Unread &&
+            history[0].Notice == notice)
+            return;
         var row = AddNotice(notice);
         history.Insert(0, row);
         if (history.Count > HistoryLimit)
@@ -47,7 +68,11 @@ public sealed partial class StatusPage : Page
     }
 
     internal bool HasNotice(string key) => active.GetValueOrDefault(key) is { Dismissed: false };
-    internal string? NoticeTitle(string key) => active.GetValueOrDefault(key) is { Dismissed: false } row ? row.Notice.Title : null;
+
+    internal string? NoticeTitle(string key) => active.GetValueOrDefault(key) is { Dismissed: false } row
+        ? row.Notice.Title
+        : null;
+
     internal bool HasTask(string key) => running.ContainsKey(key);
 
     internal void SetNotice(string key, StatusNotice? notice)
@@ -71,7 +96,7 @@ public sealed partial class StatusPage : Page
         RefreshMessages();
     }
 
-    internal void SetTask(string key, string title, string detail, double? percent = null, StatusAction? cancel = null)
+    internal void SetTask(string key, string title, string detail, double? percent = null, TaskCancellation? cancel = null)
     {
         if (!running.TryGetValue(key, out var row))
         {
@@ -92,7 +117,14 @@ public sealed partial class StatusPage : Page
 
     private MessageRow AddNotice(StatusNotice notice)
     {
-        var bar = new InfoBar { IsOpen = true, IsClosable = false, Title = notice.Title, Message = notice.Message, Severity = notice.Severity };
+        var bar = new InfoBar
+        {
+            IsOpen = true,
+            IsClosable = false,
+            Title = notice.Title,
+            Message = notice.Message,
+            Severity = notice.Severity
+        };
         if (notice.Action is { } primary)
         {
             var actions = new TagFlowPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
@@ -101,6 +133,7 @@ public sealed partial class StatusPage : Page
             bar.Content = actions;
         }
         Messages.Children.Insert(0, bar);
+        if (viewing && IsLoaded) InteractionMotion.RevealContent(bar, .68f);
         return new(notice, bar, !viewing);
     }
 
@@ -124,10 +157,19 @@ public sealed partial class StatusPage : Page
         button.Click += async (_, _) =>
         {
             button.IsEnabled = false;
-            try { await action.Invoke(); }
+            try
+            {
+                await action.Invoke();
+            }
             catch (OperationCanceledException) { }
-            catch { Post(new("操作未完成", "请重试。", InfoBarSeverity.Error)); }
-            finally { button.IsEnabled = true; }
+            catch
+            {
+                Post(new("操作未完成", "请重试。", InfoBarSeverity.Error));
+            }
+            finally
+            {
+                button.IsEnabled = true;
+            }
         };
         return button;
     }
@@ -157,21 +199,28 @@ public sealed partial class StatusPage : Page
         private readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap };
         private readonly ProgressBar progress = new() { Maximum = 100, Height = 4 };
         private readonly ContentControl action = new() { Visibility = Visibility.Collapsed, IsTabStop = false };
-        private StatusAction? currentAction;
+        private TaskCancellation? currentAction;
+
         public StackPanel View { get; } = new() { Spacing = 8 };
 
         public TaskRow(string title)
         {
-            var heading = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+            var heading = new TextBlock
+            {
+                Text = title,
+                TextWrapping = TextWrapping.Wrap,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            };
             detail.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryTextStyle"];
             AutomationProperties.SetName(progress, title);
+            View.Margin = new Thickness(0, 12, 0, 0);
             View.Children.Add(heading);
             View.Children.Add(detail);
             View.Children.Add(progress);
             View.Children.Add(action);
         }
 
-        public void Update(string text, double? percent, StatusAction? cancel, Func<StatusAction, Button> createAction)
+        public void Update(string text, double? percent, TaskCancellation? cancel, Func<StatusAction, Button> createAction)
         {
             if (detail.Text != text) detail.Text = text;
             detail.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -179,7 +228,7 @@ public sealed partial class StatusPage : Page
             if (percent is { } value) progress.Value = Math.Clamp(value, 0, 100);
             if (currentAction == cancel) return;
             currentAction = cancel;
-            action.Content = cancel is null ? null : createAction(cancel);
+            action.Content = cancel is null ? null : createAction(new(cancel.Label, cancel.Invoke, cancel.AutomationId));
             action.Visibility = cancel is null ? Visibility.Collapsed : Visibility.Visible;
         }
     }

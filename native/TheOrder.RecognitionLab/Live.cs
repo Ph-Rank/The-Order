@@ -23,7 +23,7 @@ public static partial class Live
             var request = TheOrder.Platform.Windows.NativeProfilePaths.Select(NativeProfileKind.Development, "Test", directory);
             if (request.Kind != NativeProfileKind.Test) throw new InvalidOperationException("Test credential profile required");
             using var profile = TheOrder.Platform.Windows.NativeProfileStore.Open(request, new TheOrder.Infrastructure.Legacy.NativeLibraryCodec());
-            return await new TheOrder.Platform.Windows.IsolatedCredentialStore(new NativeConfiguration(profile.Root, false, profile)).ReadAsync(cancellation);
+            return await new TheOrder.Platform.Windows.IsolatedCredentialStore(profile.Configuration()).ReadAsync(cancellation);
         }
     }
 
@@ -89,8 +89,8 @@ public static partial class Live
 
     public static (IRecognitionCatalog Catalog, IDisposable Owner) Production()
     {
-        var network = new CatalogNetwork();
-        var transport = new CatalogTransport(network.Client, new EnvironmentCredential(), new Uri("https://api.nextmoe.dev/v2/"));
+        var network = OnlineClients.CreateCatalog();
+        var transport = new CatalogTransport(network, new EnvironmentCredential(), new Uri("https://api.nextmoe.dev/v2/"));
         return (new NextMoeCatalog(transport), network);
     }
 
@@ -103,7 +103,7 @@ public static partial class Live
         var request = TheOrder.Platform.Windows.NativeProfilePaths.Select(NativeProfileKind.Development, "Test", directory);
         if (request.Kind != NativeProfileKind.Test) { Console.Error.WriteLine("not a Test profile: " + request.Kind); return 2; }
         using var profile = TheOrder.Platform.Windows.NativeProfileStore.Open(request, new TheOrder.Infrastructure.Legacy.NativeLibraryCodec());
-        var store = new TheOrder.Platform.Windows.IsolatedCredentialStore(new NativeConfiguration(profile.Root, false, profile));
+        var store = new TheOrder.Platform.Windows.IsolatedCredentialStore(profile.Configuration());
         await store.SaveAsync(secret, CancellationToken.None);
         Console.WriteLine("stored in Test profile: " + await store.HasCredentialAsync(CancellationToken.None));
         return 0;

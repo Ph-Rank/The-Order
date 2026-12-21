@@ -54,8 +54,8 @@
   const sectionTitle = key => payload.sections[sectionIndex.get(key)]?.title || '路线';
   const edgeColor = edge => edge.kind === 'unlock' ? css('--muted') : palette()[(sectionIndex.get(edge.section) ?? 0) % palette().length];
   const edgeCaption = edge => edge.kind === 'unlock' ? '通关后解锁' : edge.choices ? `${edge.choices} 个选项` : edge.count ? `${edge.count} 个步骤` : '继续';
-  const endingWeight = node => node.kind==='collect'?0:node.kind!=='ending'?2:({heroine:3,true:3,good:3,normal:1,bad:1,after:0,cg:0,collect:0}[node.endingType]??2);
-  const nodeHeight = node => node.kind==='save'?48:node.kind==='ending'||node.kind==='collect'?[24,34,38,46][endingWeight(node)]:34;
+  // References inherit the destination's branch priority, but use a neutral caption.
+  const endingWeight = node => node.kind==='reference'?2:node.weight;
   const nodeCaption = node => node.label;
   const measure = document.createElement('canvas').getContext('2d');
   measure.font = '13px "Segoe UI","Microsoft YaHei UI",sans-serif';
@@ -161,35 +161,37 @@
     }
     for(const edge of activeEdges){ids.add(edge.from);ids.add(edge.to);}
     activeNodes=payload.graph.nodes.filter(n=>(!filter&&!$('hideCollections').checked)||ids.has(n.id));
-    const g=new dagre.graphlib.Graph({multigraph:true}).setGraph({rankdir:'TB',nodesep:28,ranksep:36,edgesep:12,marginx:24,marginy:24}).setDefaultEdgeLabel(()=>({}));
-    for(const node of activeNodes)g.setNode(node.id,{kind:node.kind,label:node.label,endingType:node.endingType,width:node.kind==='save'?Math.max(104,Math.min(360,(widthOf(nodeCaption(node))+16)/.66)):endingWeight(node)===0?Math.max(76,Math.min(160,widthOf(nodeCaption(node))*.82+22)):Math.max(endingWeight(node)===3?116:90,Math.min(230,widthOf(nodeCaption(node))+30)),height:nodeHeight(node)});
-    for(const edge of activeEdges)g.setEdge(edge.from,edge.to,{width:Math.max(edge.choices?90:72,widthOf(edgeCaption(edge))+28),height:edge.choices?28:24,labelpos:'c',labeloffset:0},edge.id);
-    const routedGraph=guideBuildRoutes(g,activeEdges),routes=new Map(routedGraph.edges.map(e=>[e.id,e]));bounds={width:routedGraph.width,height:routedGraph.height};
+    const routed=guideLayout(activeNodes.map(node=>{
+      const emphasis=endingWeight(node),text=widthOf(node.label);
+      const width=node.kind==='save'?Math.max(104,Math.min(360,(text+16)/.66))
+        :emphasis===0?Math.max(76,Math.min(160,text*.82+22)):Math.max(emphasis===3?116:90,Math.min(230,text+30));
+      return {...node,width};
+    }),activeEdges.map(edge=>({...edge,width:widthOf(edgeCaption(edge))+28})));
+    bounds={width:routed.width,height:routed.height};
     const edgeLayer=svg('g'),nodeLayer=svg('g');viewport.append(edgeLayer,nodeLayer);
     const firstOutgoing = new Map(), firstIncoming = new Map();
-    for(const edge of activeEdges) {
+    for(const [i,edge] of activeEdges.entries()) {
       if (edge.kind !== 'unlock') {
         if (!firstOutgoing.has(edge.from)) firstOutgoing.set(edge.from, edge);
         if (!firstIncoming.has(edge.to)) firstIncoming.set(edge.to, edge);
       }
-      const layout=g.edge({v:edge.from,w:edge.to,name:edge.id}),color=edgeColor(edge);
+      const route=routed.edges[i],color=edgeColor(edge);
       const marker=svg('marker',{id:'arrow-'+edge.id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'});
       marker.append(svg('path',{d:'M 0 1 L 9 5 L 0 9 z',fill:color}));$('defs').append(marker);
       const group=svg('g',{'data-edge':edge.id,class:filter&&edge.section!==filter?'dimmed':''});
-      const route=routes.get(edge.id);
       const d=path(route.points),line=svg('path',{d,class:'edge'+(edge.kind==='unlock'?' unlock':''),stroke:color,'marker-end':`url(#arrow-${edge.id})`});group.append(line);
       const hit=svg('path',{d,class:'edge-hit'});hit.addEventListener('click',()=>inspectEdge(edge));group.append(hit);
       edgeLayer.append(group);
       const midpoint=route.label;
       if(edge.kind!=='unlock')group.append(svg('path',{class:'choice-arrow',d:`M ${midpoint.x} ${midpoint.y-(edge.choices?14:12)-1} l -3.2 -7 h 6.4 z`,fill:color,'pointer-events':'none'}));
       const label=svg('g',{class:'edge-label',transform:`translate(${midpoint.x} ${midpoint.y})`});
-      if(edge.choices)label.append(svg('rect',{x:-layout.width/2,y:-14,width:layout.width,height:28,rx:2,stroke:color,'data-shape':'decision'}));
-      else label.append(svg('rect',{x:-layout.width/2,y:-12,width:layout.width,height:24,rx:6,stroke:color}));
+      label.append(svg('rect',{x:-route.width/2,y:-route.height/2,width:route.width,height:route.height,stroke:color,
+        ...(edge.choices?{rx:2,'data-shape':'decision'}:{rx:6})}));
       label.append(svg('text',{'text-anchor':'middle',dy:'0.35em'},edgeCaption(edge)));
       interactive(label,()=>inspectEdge(edge),`${sectionTitle(edge.section)}，${edgeCaption(edge)}，查看步骤`);group.append(label);
     }
-    for(const node of activeNodes) {
-      const layout=g.node(node.id),out=firstOutgoing.get(node.id),incoming=firstIncoming.get(node.id);
+    for(const [i,node] of activeNodes.entries()) {
+      const layout=routed.nodes[i],out=firstOutgoing.get(node.id),incoming=firstIncoming.get(node.id);
       const color=node.kind==='save'?css('--muted'):node.kind==='entry'||node.kind==='start'?palette()[2]:edgeColor(out||incoming||{section:'',kind:'route'});
       const emphasis=endingWeight(node),group=svg('g',{class:`node emphasis-${emphasis}`,'data-node':node.id,'data-ending-type':node.endingType||'',transform:`translate(${layout.x} ${layout.y})`});
       if(node.kind==='save'){

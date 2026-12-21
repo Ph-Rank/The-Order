@@ -6,7 +6,7 @@
     <IsPackable>false</IsPackable><IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../TheOrder.WinUI/PerformanceWeakObservation.cs" Link="Diagnostics/PerformanceWeakObservation.cs" />
+    <Compile Include="../TheOrder.WinUI/Diagnostics/PerformanceWeakObservation.cs" Link="Diagnostics/PerformanceWeakObservation.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0"><PrivateAssets>all</PrivateAssets></PackageReference>
@@ -23,9 +23,9 @@
     <Compile Include="../TheOrder.MigrationTool/MigrationReport.cs" Link="Fixtures/MigrationReport.cs" />
     <Compile Include="../TheOrder.RecognitionLab/ReviewSafeRanking.cs" Link="Fixtures/ReviewSafeRanking.cs" />
       <Compile Include="../TheOrder.WinUI/Materials/MaterialResources.cs" Link="Materials/MaterialResources.cs" />
-      <Compile Include="../TheOrder.WinUI/Materials/MaterialTreeProbe.cs" Link="Materials/MaterialTreeProbe.cs" />
+      <Compile Include="../TheOrder.WinUI/Diagnostics/MaterialTreeProbe.cs" Link="Materials/MaterialTreeProbe.cs" />
       <Compile Include="../TheOrder.WinUI/Materials/WindowBackdropState.cs" Link="Materials/WindowBackdropState.cs" />
-    <Compile Include="../TheOrder.WinUI/Materials/LensOptics.cs" Link="Materials/LensOptics.cs" />
+    <Compile Include="../TheOrder.WinUI/Diagnostics/Gallery/LensOptics.cs" Link="Materials/LensOptics.cs" />
     <None Include="../TheOrder.WinUI/Assets/Brand.png" Link="material-fixtures/Brand.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../TheOrder.WinUI/Resources/DesignTokens.xaml" Link="material-fixtures/DesignTokens.xaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../TheOrder.WinUI/Views/DetailsPage.xaml" Link="material-fixtures/DetailsPage.xaml" CopyToOutputDirectory="PreserveNewest" />

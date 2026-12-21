@@ -1,18 +1,15 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using TheOrder.Application;
 using TheOrder.Presentation;
 
 namespace TheOrder.WinUI.Views;
 
 public sealed partial class DiscoveryFeedView : UserControl
 {
-    private const double DaySide = 26;
-    private const double BadgeRadius = 6;
+    private const double DaySide = 27;
+    private const double BadgeRadius = 7;
     private const double MinimumCalendarCardWidth = 116;
     private const double MaximumCalendarCardWidth = 168;
     private const double CalendarListInsets = 28;
@@ -20,10 +17,11 @@ public sealed partial class DiscoveryFeedView : UserControl
     private readonly DiscoveryFeedViewModel viewModel;
     private readonly Func<string, string, Task> openWork;
     private readonly Dictionary<DateOnly, ToggleButton> dayButtons = new();
-    private int displayedResultRevision;
+    private ObservableCollection<DiscoveryRow>? displayedRows;
     private DiscoverySection displayedSection = DiscoverySection.Search;
-    private (DateOnly Month, DateOnly Today, int Revision, int Items)? displayedDays;
-    private (ReleaseCalendarWindow Window, DateOnly Month, DateOnly? Selected, int Revision, int Items, int Columns)? displayedBands;
+    private (DateOnly Month, DateOnly Today, ObservableCollection<DiscoveryRow> Rows, int Items)? displayedDays;
+    private (ReleaseCalendarWindow Window, DateOnly Month, DateOnly? Selected, ObservableCollection<DiscoveryRow> Rows,
+        int Items, int Columns)? displayedBands;
     private DateOnly? selectedDay;
     private ObservableCollection<DiscoveryCalendarBand> calendarBands = [];
 
@@ -32,11 +30,21 @@ public sealed partial class DiscoveryFeedView : UserControl
         this.viewModel = viewModel;
         this.openWork = openWork;
         InitializeComponent();
+        foreach (var source in DiscoveryRankingSource.All)
+        {
+            var choice = new ComboBoxItem { Content = UiText.Get(source.Label), Tag = source };
+            if (source == DiscoveryRankingSource.Consensus)
+                ToolTipService.SetToolTip(choice, UiText.Get("NextMoe 汇总各来源的评分。综合分采用偏差值，50 为基准。"));
+            RankingSourceBox.Options.Add(choice);
+        }
         ConfigureRankingFilters();
-        FeedPageFooter.LoadNext = () => viewModel.LoadAsync(true);
+        FeedPageFooter.LoadNext = viewModel.LoadMoreAsync;
         RailHost.Content = null;
-        DetachedHeaders.Children.Clear();
-        Loaded += (_, _) => { viewModel.PropertyChanged += OnStateChanged; Render(); };
+        Loaded += (_, _) =>
+        {
+            viewModel.PropertyChanged += OnStateChanged;
+            Render();
+        };
         Unloaded += (_, _) => viewModel.PropertyChanged -= OnStateChanged;
         FeedBody.SizeChanged += (_, _) =>
         {
@@ -57,7 +65,7 @@ public sealed partial class DiscoveryFeedView : UserControl
         if (displayedSection != section)
         {
             displayedSection = section;
-            displayedResultRevision = viewModel.ResultRevision;
+            displayedRows = viewModel.Items;
             var templateKey = section switch
             {
                 DiscoverySection.Calendar => "CalendarTemplate",
@@ -67,32 +75,36 @@ public sealed partial class DiscoveryFeedView : UserControl
             };
             FeedList.ItemsSource = null;
             FeedList.ItemTemplate = templateKey is null ? null : (DataTemplate)Resources[templateKey];
-            FeedList.ItemContainerStyle = (Style)Resources[section == DiscoverySection.Calendar ? "CalendarRow" : "FeedRow"];
+            FeedList.ItemContainerStyle = (Style)Resources[section == DiscoverySection.Calendar
+                ? "CalendarRow"
+                : "FeedRow"];
             FeedList.IsItemClickEnabled = section != DiscoverySection.Calendar;
-            RankingHeader.Visibility = Visible(section == DiscoverySection.Rankings);
-            FeedList.ItemsSource = section switch
-            {
-                DiscoverySection.Calendar => calendarBands,
-                DiscoverySection.Rankings or DiscoverySection.News => viewModel.Items,
-                _ => null
-            };
-            Heading.Text = UiText.Get(section switch
+            RankingHeader.Visibility = RankingFilters.Visibility = VisibilityFor.When(section == DiscoverySection.Rankings);
+            NewsFilters.Visibility = VisibilityFor.When(section == DiscoverySection.News);
+            CalendarFilters.Visibility = VisibilityFor.When(section == DiscoverySection.Calendar);
+            AutomationProperties.SetName(FeedList, UiText.Get(section switch
             {
                 DiscoverySection.Calendar => "发售月历",
                 DiscoverySection.Rankings => "评分榜",
                 DiscoverySection.News => "Galgame 资讯",
                 _ => ""
-            });
-            AutomationProperties.SetName(FeedList, Heading.Text);
+            }));
             ArrangeRail();
             if (section != DiscoverySection.Search) InteractionMotion.EnterPage(FeedBody);
         }
 
+        object? source = section switch
+        {
+            DiscoverySection.Calendar => calendarBands,
+            DiscoverySection.Rankings or DiscoverySection.News => viewModel.Items,
+            _ => null
+        };
+        if (FeedList.ItemsSource != source) FeedList.ItemsSource = source;
         UpdateRankingFilterCaption();
         var firstLoad = viewModel.Busy && !viewModel.LoadingMore;
         UpdateLoadingIndicator();
         Status.Text = firstLoad ? "" : viewModel.Message;
-        Status.Visibility = Visible(Status.Text.Length > 0);
+        Status.Visibility = VisibilityFor.When(Status.Text.Length > 0);
         ReloadButton.IsEnabled = !viewModel.Busy;
         var reload = UiText.Get(viewModel.Failed && !viewModel.CanLoadMore ? "重试" : "刷新");
         AutomationProperties.SetName(ReloadButton, reload);
@@ -100,9 +112,9 @@ public sealed partial class DiscoveryFeedView : UserControl
         if (section == DiscoverySection.Calendar) RenderCalendar();
         FeedPageFooter.Update(viewModel.PaginationCursor is { } cursor ? (section, cursor) : null,
             viewModel.Busy, viewModel.Failed);
-        if (!viewModel.Busy && displayedResultRevision != viewModel.ResultRevision)
+        if (!viewModel.Busy && displayedRows != viewModel.Items)
         {
-            displayedResultRevision = viewModel.ResultRevision;
+            displayedRows = viewModel.Items;
             if (viewModel.Items.Count > 0)
                 InteractionMotion.RevealContent(FeedList.ItemsPanelRoot as FrameworkElement ?? FeedList);
         }
@@ -110,24 +122,19 @@ public sealed partial class DiscoveryFeedView : UserControl
 
     private void ArrangeRail()
     {
-        var rail = displayedSection switch
-        {
-            DiscoverySection.Calendar => CalendarRail,
-            DiscoverySection.News => NewsRail,
-            _ => null
-        };
+        var rail = displayedSection == DiscoverySection.Calendar ? CalendarRail : null;
         var wide = rail is not null && FeedBody.ActualWidth >= 720;
         var aside = wide ? rail : null;
         var header = wide ? null : rail;
-        if (ReferenceEquals(RailHost.Content, aside) && ReferenceEquals(FeedHeader.Content, header)) return;
+        if (ReferenceEquals(RailHost.Content, aside) && ReferenceEquals(FeedHeader.Content, header))
+            return;
 
         RailHost.Content = null;
         FeedHeader.Content = null;
-        RailColumn.Width = new GridLength(wide ? displayedSection == DiscoverySection.News ? 190 : 282 : 0);
+        RailColumn.Width = new GridLength(wide ? 282 : 0);
         RailHost.Content = aside;
         FeedHeader.Content = header;
-        FeedHeader.Visibility = Visible(header is not null);
-        NewsRail.Orientation = wide ? Orientation.Vertical : Orientation.Horizontal;
+        FeedHeader.Visibility = VisibilityFor.When(header is not null);
     }
 
     private void UpdateLoadingIndicator()
@@ -140,11 +147,11 @@ public sealed partial class DiscoveryFeedView : UserControl
         var compact = loading && !large;
 
         if (large) FeedLoadingState.Margin = new Thickness(0, headerHeight, 0, 0);
-        FeedLoadingState.Visibility = FeedLoadingMark.Visibility = Visible(large);
+        FeedLoadingState.Visibility = FeedLoadingMark.Visibility = VisibilityFor.When(large);
         FeedLoadingMark.IsActive = large;
-        FeedProgress.Visibility = Visible(compact);
+        FeedProgress.Visibility = VisibilityFor.When(compact);
         FeedProgress.IsActive = compact;
-        ReloadIcon.Visibility = Visible(!compact);
+        ReloadIcon.Visibility = VisibilityFor.When(!compact);
     }
 
     private void RenderCalendar()
@@ -155,9 +162,9 @@ public sealed partial class DiscoveryFeedView : UserControl
         var month = viewModel.Month;
         CalendarPeriod.Text = year ? UiText.Format($"{month.Year} 年")
             : UiText.Format($"{month.Year} 年 {month.Month} 月");
-        MonthNavigator.Visibility = Visible(window != ReleaseCalendarWindow.Undated);
-        CalendarMonthGrid.Visibility = Visible(isMonth);
-        CalendarAllButton.Visibility = Visible(isMonth);
+        MonthNavigator.Visibility = VisibilityFor.When(window != ReleaseCalendarWindow.Undated);
+        CalendarMonthGrid.Visibility = VisibilityFor.When(isMonth);
+        CalendarAllButton.Visibility = VisibilityFor.When(isMonth);
         TodayButton.Visibility = MonthNavigator.Visibility;
         PreviousButton.IsEnabled = viewModel.CanStep(-1);
         NextButton.IsEnabled = viewModel.CanStep(1);
@@ -166,9 +173,10 @@ public sealed partial class DiscoveryFeedView : UserControl
         TodayButton.Content = UiText.Get(year ? "今年" : "本月");
         TodayButton.IsEnabled = month.Year != viewModel.Today.Year || !year && month.Month != viewModel.Today.Month;
         if (!isMonth || selectedDay is { } day && (day.Year != month.Year || day.Month != month.Month
-            || !viewModel.Items.Any(item => item.ReleaseDay == day))) selectedDay = null;
+            || !viewModel.Items.Any(item => item.ReleaseDay == day)))
+            selectedDay = null;
 
-        var key = (month, viewModel.Today, viewModel.ResultRevision, viewModel.Items.Count);
+        var key = (month, viewModel.Today, viewModel.Items, viewModel.Items.Count);
         if (isMonth && displayedDays != key)
         {
             displayedDays = key;
@@ -195,8 +203,13 @@ public sealed partial class DiscoveryFeedView : UserControl
         {
             var column = CalendarDays.ColumnDefinitions.Count;
             CalendarDays.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var text = new TextBlock { Text = UiText.Get(heading), FontSize = 11, TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 0, BadgeRadius, 2) };
+            var text = new TextBlock
+            {
+                Text = UiText.Get(heading),
+                FontSize = 11,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 0, BadgeRadius, 2)
+            };
             text.Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["MetadataTextStyle"];
             Grid.SetColumn(text, column);
             CalendarDays.Children.Add(text);
@@ -205,7 +218,8 @@ public sealed partial class DiscoveryFeedView : UserControl
         var first = (int)month.DayOfWeek;
         var days = DateTime.DaysInMonth(month.Year, month.Month);
         var weeks = (first + days + 6) / 7;
-        for (var week = 0; week < weeks; week++) CalendarDays.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var week = 0; week < weeks; week++)
+            CalendarDays.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         for (var index = 0; index < days; index++)
         {
             var day = month.AddDays(index);
@@ -220,8 +234,13 @@ public sealed partial class DiscoveryFeedView : UserControl
     private FrameworkElement CreateCalendarDay(DateOnly day, int count)
     {
         var layout = new Grid { Width = DaySide + BadgeRadius, Height = DaySide + BadgeRadius };
-        var date = new TextBlock { Text = day.Day.ToString(CultureInfo.CurrentCulture),
-            FontSize = 13, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var date = new TextBlock
+        {
+            Text = day.Day.ToString(CultureInfo.CurrentCulture),
+            FontSize = 13,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var frame = new Border
         {
             Style = (Style)Resources[day == viewModel.Today ? "CalendarTodayFrame" : "CalendarDayFrame"],
@@ -252,8 +271,7 @@ public sealed partial class DiscoveryFeedView : UserControl
             Width = 2 * BadgeRadius,
             Height = 2 * BadgeRadius,
             CornerRadius = new CornerRadius(BadgeRadius),
-            // Center the badge on the stroke centerlines, including fractional strokes.
-            Margin = new Thickness(0, frame.BorderThickness.Top / 2, frame.BorderThickness.Right / 2, 0),
+            Margin = new Thickness(0, 1, 1, 0),
             Child = new Viewbox
             {
                 StretchDirection = StretchDirection.DownOnly,
@@ -279,7 +297,8 @@ public sealed partial class DiscoveryFeedView : UserControl
         foreach (var (day, button) in dayButtons) button.IsChecked = day == selectedDay;
         CalendarAllButton.IsEnabled = selectedDay is not null;
         CalendarCount.Text = viewModel.Busy && viewModel.Items.Count == 0 ? "" : selectedDay is { } selected
-            ? UiText.Format($"{selected.Month}月{selected.Day}日 · {viewModel.Items.Count(item => item.ReleaseDay == selected)} 部")
+            ? UiText.Format($"{selected.Month}月{selected.Day}日 · {viewModel.Items
+                .Count(item => item.ReleaseDay == selected)} 部")
             : UiText.Format($"已载入 {viewModel.Items.Count} 部");
     }
 
@@ -292,11 +311,14 @@ public sealed partial class DiscoveryFeedView : UserControl
         var spacing = (double)Resources["CalendarCardSpacing"];
         var columns = Math.Clamp((int)Math.Floor((width + spacing) / (MinimumCalendarCardWidth + spacing)), 1, 7);
         var cardWidth = Math.Floor((width - (columns - 1) * spacing) / columns);
-        ((CalendarCardMetrics)Resources["CalendarCardMetrics"]).Width = Math.Clamp(cardWidth, 1, MaximumCalendarCardWidth);
+        ((CalendarCardMetrics)Resources["CalendarCardMetrics"]).Width = Math
+            .Clamp(cardWidth, 1, MaximumCalendarCardWidth);
 
-        var key = (viewModel.CalendarWindow, viewModel.Month, selectedDay, viewModel.ResultRevision, viewModel.Items.Count, columns);
+        var key = (viewModel.CalendarWindow, viewModel.Month, selectedDay, viewModel.Items,
+            viewModel.Items.Count, columns);
         if (displayedBands == key) return;
-        var updating = displayedBands is { } previous && previous.Window == key.CalendarWindow && previous.Month == key.Month
+        var updating = displayedBands is { } previous && previous.Window == key.CalendarWindow &&
+            previous.Month == key.Month
             && previous.Selected == key.selectedDay && previous.Columns == columns;
         displayedBands = key;
 
@@ -312,13 +334,16 @@ public sealed partial class DiscoveryFeedView : UserControl
         {
             calendarBands = new(bands);
             FeedList.ItemsSource = calendarBands;
-            if (bands.Length > 0) InteractionMotion.RevealContent(FeedList.ItemsPanelRoot as FrameworkElement ?? FeedList, .74f);
+            if (bands.Length > 0)
+                InteractionMotion.RevealContent(FeedList.ItemsPanelRoot as FrameworkElement ?? FeedList, .74f);
             return;
         }
         for (var index = 0; index < bands.Length; index++)
         {
-            if (index == calendarBands.Count) calendarBands.Add(bands[index]);
-            else if (calendarBands[index].Heading != bands[index].Heading || !calendarBands[index].Works.SequenceEqual(bands[index].Works))
+            if (index == calendarBands.Count)
+                calendarBands.Add(bands[index]);
+            else if (calendarBands[index].Heading != bands[index].Heading ||
+                !calendarBands[index].Works.SequenceEqual(bands[index].Works))
                 calendarBands[index] = bands[index];
         }
         while (calendarBands.Count > bands.Length) calendarBands.RemoveAt(calendarBands.Count - 1);
@@ -338,8 +363,6 @@ public sealed partial class DiscoveryFeedView : UserControl
         RenderCalendarBands();
     }
 
-    private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
-
     private async void OnCalendarWindow(object sender, SelectionChangedEventArgs e)
     {
         if (IsLoaded && CalendarWindowBox.OptionIndex >= 0)
@@ -348,8 +371,7 @@ public sealed partial class DiscoveryFeedView : UserControl
 
     private async void OnRankingSource(object sender, SelectionChangedEventArgs e)
     {
-        if (IsLoaded && RankingSourceBox.SelectedOption is ComboBoxItem { Tag: string key }
-            && Enum.TryParse<DiscoveryRankingSource>(key, out var source))
+        if (IsLoaded && RankingSourceBox.SelectedOption is ComboBoxItem { Tag: DiscoveryRankingSource source })
             await viewModel.SelectRankingSourceAsync(source);
     }
 
@@ -366,8 +388,11 @@ public sealed partial class DiscoveryFeedView : UserControl
     }
 
     private async void OnPrevious(object sender, RoutedEventArgs e) => await viewModel.StepAsync(-1);
+
     private async void OnNext(object sender, RoutedEventArgs e) => await viewModel.StepAsync(1);
+
     private async void OnToday(object sender, RoutedEventArgs e) => await viewModel.ReturnToCurrentMonthAsync();
+
     private async void OnReload(object sender, RoutedEventArgs e) => await viewModel.ReloadAsync();
 
     private async void OnCalendarWork(object sender, RoutedEventArgs e)
@@ -391,23 +416,31 @@ public sealed partial class DiscoveryFeedView : UserControl
     {
         viewModel.InvalidateIfStale();
         if (!viewModel.Items.Contains(item)) return;
-        if (!item.IsArticle) await openWork(item.Id, item.Title);
+        if (!item.IsArticle)
+            await openWork(item.Id, item.Title);
         else if (item.ArticleUri is { } uri)
         {
-            try { if (!await Windows.System.Launcher.LaunchUriAsync(uri)) viewModel.ReportLinkFailure(); }
-            catch (Exception) { viewModel.ReportLinkFailure(); }
+            try
+            {
+                if (!await Windows.System.Launcher.LaunchUriAsync(uri)) viewModel.ReportLinkFailure();
+            }
+            catch (Exception)
+            {
+                viewModel.ReportLinkFailure();
+            }
         }
     }
 
     public sealed record DiscoveryCalendarBand(string Heading, DiscoveryRow[] Works)
     {
-        public Visibility HeadingVisibility => Visible(Heading.Length != 0);
+        public Visibility HeadingVisibility => VisibilityFor.When(Heading.Length != 0);
     }
 }
 
 public sealed class CalendarCardMetrics : ObservableState
 {
     private double width = 124;
+
     public double Width
     {
         get => width;

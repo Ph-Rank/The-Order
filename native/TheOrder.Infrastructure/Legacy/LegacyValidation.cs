@@ -1,169 +1,304 @@
+using static TheOrder.Application.LibraryText;
 using System.Globalization;
-using System.Text.Json;
 using System.Text.RegularExpressions;
+using TheOrder.Domain;
 
 namespace TheOrder.Infrastructure.Legacy;
 
-// Read-only structural validation. No repair, deduplication, path access, image decode or writeback.
-internal static class LegacyValidation
+// One schema for raw display, legacy import and native storage. Validate the source before
+// trimming, deduplication or flooring. Recheck constraints affected by canonicalization
+// (empty identifiers, escaped URL length, absolute paths) at the field that changes.
+internal sealed class LegacyValidation(bool canonical = false, bool preservePathSpelling = false)
 {
-    private static void Fail(string field) => throw new InvalidDataException($"旧版书架字段 {field} 缺失或无效。原文件未修改。");
     private static JsonElement Field(JsonElement parent, string name)
     {
-        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(name, out var value)) { Fail(name); return default; }
+        if (parent.ValueKind != JsonValueKind.Object) Fail(name);
+        if (!parent.TryGetProperty(name, out var value)) Fail(name);
         return value;
     }
-    private static string Text(JsonElement e, string name, int max = 1000, bool empty = true)
+
+    private static string Text(JsonElement e, string name, int max = 1000, bool empty = true, bool canonical = false)
     {
-        if (e.ValueKind != JsonValueKind.String) { Fail(name); return ""; }
-        var s = LegacyJson.String(e);
-        if (s.Length > max || s.Contains('\0') || !empty && string.IsNullOrWhiteSpace(s)) Fail(name);
-        return s;
+        if (e.ValueKind != JsonValueKind.String) Fail(name);
+        return Validate(LegacyJson.String(e), name, max, empty, canonical);
     }
-    private static string S(JsonElement p, string n, int max = 1000, bool empty = true) => Text(Field(p, n), n, max, empty);
-    private static void NullableText(JsonElement p, string n, int max = 1000) { var v = Field(p, n); if (v.ValueKind != JsonValueKind.Null) Text(v, n, max); }
-    private static double Number(JsonElement e, string n, double max = 1e12)
+
+    private string Value(JsonElement e, string name, int max = 1000, bool empty = true) =>
+        Text(e, name, max, empty, canonical);
+
+    private string S(JsonElement p, string n, int max = 1000, bool empty = true) => Value(Field(p, n), n, max, empty);
+
+    private string? NullableText(JsonElement p, string n, int max) => Field(p, n).ValueKind == JsonValueKind.Null
+        ? null
+        : S(p, n, max);
+
+    private static double N(JsonElement p, string n, double max = 1e12)
     {
-        if (e.ValueKind != JsonValueKind.Number || !e.TryGetDouble(out var v) || !double.IsFinite(v) || v < 0 || v > max) { Fail(n); return 0; }
+        var e = Field(p, n);
+        if (e.ValueKind != JsonValueKind.Number) Fail(n);
+        if (!e.TryGetDouble(out var v) || !double.IsFinite(v) || v < 0 || v > max) Fail(n);
         return v;
     }
-    private static double N(JsonElement p, string n, double max = 1e12) => Number(Field(p, n), n, max);
-    private static void Boolean(JsonElement e, string n) { if (e.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) Fail(n); }
-    private static JsonElement.ArrayEnumerator Array(JsonElement p, string n, int max)
+
+    private static double? NullableNumber(JsonElement p, string n, double max = 1e12) =>
+        Field(p, n).ValueKind == JsonValueKind.Null ? null : N(p, n, max);
+
+    private static bool Boolean(JsonElement e, string n)
+    {
+        if (e.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) Fail(n);
+        return e.GetBoolean();
+    }
+
+    private static JsonElement Array(JsonElement p, string n, int max)
     {
         var e = Field(p, n);
         if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() > max) Fail(n);
-        return e.EnumerateArray();
-    }
-    private static void Strings(JsonElement p, string n, int max = 200) { foreach (var e in Array(p, n, max)) Text(e, n, 200, false); }
-    private static DateTimeOffset Date(JsonElement p, string n)
-    {
-        if (!DateTimeOffset.TryParse(S(p, n, 100, false), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d)) Fail(n);
-        return d;
-    }
-    private static void Url(JsonElement p, string n, bool optional = false)
-    {
-        if (optional && !p.TryGetProperty(n, out _)) return;
-        var e = Field(p, n);
-        if (e.ValueKind == JsonValueKind.Null) return;
-        var s = Text(e, n, 8192);
-        if (s.Length == 0) return;
-        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0) Fail(n);
-    }
-    private static string Id(JsonElement p, string n) => S(p, n, 300, false).Trim(LegacyLibraryCodec.Whitespace);
-    private static void UniqueIds(JsonElement.ArrayEnumerator rows, string field)
-    {
-        if (!rows.MoveNext()) return;
-        var first = Id(rows.Current, "id");
-        if (!rows.MoveNext()) return;
-        var seen = new HashSet<string>(StringComparer.Ordinal) { first };
-        do { if (!seen.Add(Id(rows.Current, "id"))) Fail(field); } while (rows.MoveNext());
-    }
-    private static string PathValue(JsonElement p, string n)
-    {
-        var s = S(p, n, 32768, false);
-        return LegacyPathIdentity.Create(s);
+        return e;
     }
 
-    public static void Validate(JsonElement root, CancellationToken cancellationToken, bool validateSessionTotals = true)
+    private static ImmutableArray<T> ReadArray<T>(JsonElement p, string n, int max, Func<JsonElement, T> read)
     {
-        if (S(root, "format") != "kun-gal-manager") Fail("format");
+        var array = Array(p, n, max);
+        if (array.GetArrayLength() == 0) return [];
+        var result = ImmutableArray.CreateBuilder<T>(array.GetArrayLength());
+        foreach (var e in array.EnumerateArray()) result.Add(read(e));
+        return result.MoveToImmutable();
+    }
+
+    private ImmutableArray<string> Strings(JsonElement p, string n, int max = LabelCount)
+    {
+        var list = ReadArray(p, n, max, e => Value(e, n, LabelLength, false));
+        return canonical && list.Length > 1 ? [.. list.Distinct(StringComparer.Ordinal)] : list;
+    }
+
+    private string Date(JsonElement p, string n) => Date(p, n, out _);
+
+    private string Date(JsonElement p, string n, out DateTimeOffset d)
+    {
+        var s = Text(Field(p, n), n, 100, false);
+        if (!DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out d))
+            Fail(n);
+        return canonical ? d.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture) : s;
+    }
+
+    private string? Url(JsonElement p, string n)
+    {
+        if (!p.TryGetProperty(n, out var e) || e.ValueKind == JsonValueKind.Null) return null;
+        var s = Text(e, n, 8192);
+        if (s.Length == 0) return canonical ? null : s;
+        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+            uri.UserInfo.Length != 0)
+            Fail(n);
+        if (!canonical) return s;
+        var url = (Trim(s) == s ? uri : new Uri(Trim(s))).AbsoluteUri;
+        if (url.Length > 8192) Fail(n);
+        return url;
+    }
+
+    internal ImmutableArray<LibraryEntry> Read(JsonElement root, CancellationToken cancellation = default,
+        bool validateSessionTotals = true)
+    {
+        if (Text(Field(root, "format"), "format") != "kun-gal-manager") Fail("format");
         if (N(root, "version") != 1) Fail("version");
-        var games = Array(root, "games", 10000);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        var duplicatePath = false;
-        UniqueIds(games, "games.id");
-        foreach (var g in games)
+        var normalizedPaths = canonical ? new HashSet<string>(StringComparer.Ordinal) : null;
+        return ReadArray(root, "games", 10000, g =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            S(g, "name", 2000, false);
-            if (g.TryGetProperty("nameIsCustom", out var custom)) Boolean(custom, "nameIsCustom");
-            if (S(g, "status") is not ("planned" or "playing" or "completed" or "paused" or "dropped")) Fail("status");
-            Boolean(Field(g, "favorite"), "favorite");
-            if (Field(g, "personalRating").ValueKind != JsonValueKind.Null) N(g, "personalRating", 10);
-            Strings(g, "categories"); Strings(g, "customTags"); S(g, "notes", 200000);
-            var total = Math.Floor(N(g, "totalPlaySeconds")); N(g, "playCount", 1e8);
-            Date(g, "addedAt"); if (Field(g, "lastPlayedAt").ValueKind != JsonValueKind.Null) Date(g, "lastPlayedAt");
-            var installs = Array(g, "installations", 100);
-            UniqueIds(installs, "installations.id");
-            foreach (var i in installs)
+            cancellation.ThrowIfCancellationRequested();
+            var id = S(g, "id", 300, false);
+            if (!ids.Add(Trim(id))) Fail("games.id");
+            var status = Text(Field(g, "status"), "status");
+            if (status is not ("planned" or "playing" or "completed" or "paused" or "dropped"))
+                Fail("status");
+            var installations = ReadArray(g, "installations", 100, i => Installation(i, paths, normalizedPaths));
+            UniqueIds(installations, i => i.Id, "installations.id");
+            var preferred = Field(g, "preferredInstallationId").ValueKind == JsonValueKind.Null
+                ? null
+                : S(g, "preferredInstallationId", 300, false);
+            if (preferred is not null && !installations.Any(i => Trim(i.Id) == Trim(preferred)))
+                Fail("preferredInstallationId");
+            var sessions = ReadArray(g, "sessions", 100000, Session);
+            UniqueIds(sessions, s => s.Id, "sessions.id");
+            var total = (long)N(g, "totalPlaySeconds");
+            if (validateSessionTotals && total < sessions.Sum(s => s.Seconds)) Fail("totalPlaySeconds");
+
+            var metadata = Field(g, "metadata") is { ValueKind: not JsonValueKind.Null } m ? Metadata(m) : null;
+            CoverChoice? choice = null;
+            if (g.TryGetProperty("coverChoice", out var selected))
             {
-                var folder = PathValue(i, "folderPath");
-                if (!paths.Add(folder)) duplicatePath = true;
-                if (Field(i, "executablePath").ValueKind != JsonValueKind.Null)
-                {
-                    var exe = PathValue(i, "executablePath");
-                    if (!LegacyPathIdentity.Contains(folder, exe) || !exe.EndsWith(".exe", StringComparison.Ordinal)) Fail("executablePath");
-                }
-                foreach (var a in Array(i, "arguments", 100)) Text(a, "arguments", 8192);
-                if (i.TryGetProperty("workingDirectory", out var working) && working.ValueKind != JsonValueKind.Null)
-                    if (!LegacyPathIdentity.Contains(folder, PathValue(i, "workingDirectory"))) Fail("workingDirectory");
-            }
-            if (Field(g, "preferredInstallationId").ValueKind != JsonValueKind.Null && !installs.Any(i => Id(i, "id") == Id(g, "preferredInstallationId"))) Fail("preferredInstallationId");
-            var sessions = Array(g, "sessions", 100000);
-            UniqueIds(sessions, "sessions.id");
-            double sum = 0;
-            foreach (var s in sessions)
-            {
-                if (Date(s, "endedAt") < Date(s, "startedAt")) Fail("endedAt");
-                var seconds = N(s, "seconds", 366 * 86400);
-                if (validateSessionTotals) sum += Math.Floor(seconds);
-            }
-            if (validateSessionTotals && total < sum) Fail("totalPlaySeconds");
-            var metadata = Field(g, "metadata");
-            if (metadata.ValueKind != JsonValueKind.Null) Metadata(metadata);
-            if (g.TryGetProperty("coverChoice", out var choice))
-            {
-                var workId = S(choice, "workId", 20, false);
-                if (!Regex.IsMatch(workId, "^[0-9]{1,20}$") || metadata.ValueKind == JsonValueKind.Null || Id(metadata, "id") != workId) Fail("coverChoice.workId");
-                Cover(Field(choice, "cover"));
+                var workId = Text(Field(selected, "workId"), "workId", 20, false);
+                if (!Regex.IsMatch(workId, "^[0-9]{1,20}$") || metadata is null || Trim(metadata.Id) != workId)
+                    Fail("coverChoice.workId");
+                choice = new(workId, Cover(Field(selected, "cover")));
                 if (g.TryGetProperty("localCover", out _)) Fail("localCover + coverChoice");
             }
-            if (g.TryGetProperty("localCover", out var local)) ValidateLocalCover(local);
-            if (g.TryGetProperty("nonPortraitCoverDisplay", out var mode) && mode.ValueKind != JsonValueKind.Null && Text(mode, "nonPortraitCoverDisplay") is not ("blur" or "plain" or "crop")) Fail("nonPortraitCoverDisplay");
-        }
-        if (duplicatePath) Fail("installations.folderPath");
+            bool specified = g.TryGetProperty("nonPortraitCoverDisplay", out var mode);
+            var display = specified && mode.ValueKind != JsonValueKind.Null
+                ? Text(mode, "nonPortraitCoverDisplay")
+                : null;
+            if (display is not (null or "blur" or "plain" or "crop")) Fail("nonPortraitCoverDisplay");
+            return new LibraryEntry(
+                Id: id,
+                Name: S(g, "name", 2000, false),
+                NameIsCustom: g.TryGetProperty("nameIsCustom", out var custom) ? Boolean(custom, "nameIsCustom") : null,
+                Metadata: metadata,
+                Installations: installations,
+                PreferredInstallationId: preferred,
+                Status: status,
+                PersonalRating: NullableNumber(g, "personalRating", 10),
+                Favorite: Boolean(Field(g, "favorite"), "favorite"),
+                Categories: Strings(g, "categories"),
+                CustomTags: Strings(g, "customTags"),
+                Notes: S(g, "notes", 200000),
+                TotalPlaySeconds: total,
+                PlayCount: (long)N(g, "playCount", 1e8),
+                Sessions: sessions,
+                AddedAt: Date(g, "addedAt"),
+                LastPlayedAt: Field(g, "lastPlayedAt").ValueKind == JsonValueKind.Null ? null : Date(g, "lastPlayedAt"),
+                LocalCover: g.TryGetProperty("localCover", out var local) ? ReadLocalCover(local) : null,
+                CoverChoice: choice,
+                CoverDisplay: new(specified, display));
+        });
     }
 
-    private static void Metadata(JsonElement m)
+    private static void UniqueIds<T>(ImmutableArray<T> rows, Func<T, string> id, string field)
     {
-        Id(m, "id"); S(m, "title", 2000, false); S(m, "originalTitle", 2000); Strings(m, "aliases");
-        S(m, "description", 200000); NullableText(m, "releaseDate", 100); NullableText(m, "releaseDatePrecision", 100);
-        Strings(m, "developers"); Strings(m, "tags", 1000); NullableText(m, "contentRating", 200); Date(m, "fetchedAt");
-        Url(m, "coverUrl", true); Url(m, "bannerUrl", true); Url(m, "webUrl", true);
-        foreach (var r in Array(m, "ratings", 30)) { S(r, "source", 100, false); N(r, "score", 100000); N(r, "scale", 100000); if (Field(r, "votes").ValueKind != JsonValueKind.Null) N(r, "votes"); }
-        foreach (var c in Array(m, "characters", 500)) { S(c, "id", 300); S(c, "name", 2000); S(c, "originalName", 2000); Url(c, "imageUrl", true); S(c, "role", 200); Strings(c, "voiceActors"); }
-        foreach (var r in Array(m, "references", 1000)) { S(r, "source", 100, false); Id(r, "id"); Url(r, "url", true); }
-        if (m.TryGetProperty("covers", out _)) foreach (var c in Array(m, "covers", 500)) Cover(c);
-        if (m.TryGetProperty("titleEvidence", out _)) foreach (var t in Array(m, "titleEvidence", 500)) { S(t, "text", 500, false); S(t, "kind", 100, false); Boolean(Field(t, "isMachine"), "isMachine"); NullableText(t, "language", 100); }
+        if (rows.Length < 2) return;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+            if (!seen.Add(Trim(id(row)))) Fail(field);
     }
 
-    private static void Cover(JsonElement c)
+    private Installation Installation(JsonElement i, HashSet<string> paths, HashSet<string>? normalizedPaths)
     {
-        if (!Regex.IsMatch(S(c, "id", 20, false), "^[0-9]{1,20}$")) Fail("covers.id");
-        Url(c, "url"); if (!S(c, "url", 8192).StartsWith("https://", StringComparison.OrdinalIgnoreCase)) Fail("covers.url");
-        foreach (var n in new[] { "width", "height", "votes" })
+        var folder = Text(Field(i, "folderPath"), "folderPath", 32768, false);
+        var exe = Field(i, "executablePath").ValueKind == JsonValueKind.Null
+            ? null
+            : Text(Field(i, "executablePath"), "executablePath", 32768, false);
+        var working = i.TryGetProperty("workingDirectory", out var dir) && dir.ValueKind != JsonValueKind.Null
+            ? Text(dir, "workingDirectory", 32768, false) : null;
+        var workingKey = working is null ? null : LegacyPathIdentity.Create(working);
+        var key = Check(folder, exe);
+        if (!paths.Add(key)) Fail("installations.folderPath");
+        if (normalizedPaths is not null)
         {
-            if (Field(c, n).ValueKind == JsonValueKind.Null) continue;
-            var value = N(c, n, n == "votes" ? 9007199254740991 : 65535);
-            if (value != Math.Floor(value) || n != "votes" && value < 1) Fail(n);
+            // Normalizing a root or a trailing segment can introduce a collision even
+            // when native storage keeps the spelling. Working directory stays literal.
+            var normalized = LegacyPathIdentity.Normalize(folder);
+            var target = exe is null ? null : LegacyPathIdentity.Normalize(exe);
+            if (normalized != folder || target != exe) key = Check(normalized, target);
+            if (!normalizedPaths.Add(key)) Fail("installations.folderPath");
+            if (!preservePathSpelling) (folder, exe) = (normalized, target);
         }
-        var sexual = Field(c, "sexual");
-        if (sexual.ValueKind != JsonValueKind.Null && Text(sexual, "sexual") is not ("safe" or "suggestive" or "explicit")) Fail("sexual");
+        return new(S(i, "id", 300, false), folder, exe, ReadArray(i, "arguments", 100, a => Text(a, "arguments", 8192)),
+            working);
+
+        string Check(string root, string? program)
+        {
+            if (root.Length > 32768) Fail("folderPath");
+            var folderKey = LegacyPathIdentity.Create(root);
+            if (program is not null)
+            {
+                var exeKey = LegacyPathIdentity.Create(program);
+                if (program.Length > 32768 || !LegacyPathIdentity.Contains(folderKey, exeKey) ||
+                    !exeKey.EndsWith(".exe", StringComparison.Ordinal))
+                    Fail("executablePath");
+            }
+            if (workingKey is not null && !LegacyPathIdentity.Contains(folderKey, workingKey))
+                Fail("workingDirectory");
+            return folderKey;
+        }
     }
 
-    private static void ValidateLocalCover(JsonElement local)
+    private PlaySession Session(JsonElement s)
+    {
+        var started = Date(s, "startedAt", out var start);
+        var ended = Date(s, "endedAt", out var end);
+        if (end < start) Fail("endedAt");
+        return new(S(s, "id", 300, false), started, ended, (long)N(s, "seconds", 366 * 86400));
+    }
+
+    internal WorkMetadata Metadata(JsonElement m)
+    {
+        if (m.ValueKind != JsonValueKind.Object) Fail("id");
+        ImmutableArray<WorkCover>? covers = m.TryGetProperty("covers", out _)
+            ? ReadArray(m, "covers", 500, Cover)
+            : null;
+        if (canonical && covers is { Length: > 1 } list)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var urls = new HashSet<string>(StringComparer.Ordinal);
+            var distinct = ImmutableArray.CreateBuilder<WorkCover>();
+            foreach (var cover in list)
+            {
+                if (ids.Contains(cover.Id) || urls.Contains(cover.Url)) continue;
+                ids.Add(cover.Id);
+                urls.Add(cover.Url);
+                distinct.Add(cover);
+            }
+            covers = distinct.ToImmutable();
+        }
+        return new(S(m, "id", 300, false), S(m, "title", 2000, false), S(m, "originalTitle", 2000),
+            Strings(m, "aliases"),
+            m.TryGetProperty("titleEvidence", out _) ? ReadArray(m, "titleEvidence", 500, t =>
+                new TitleEvidence(S(t, "text", 500, false), S(t, "kind", 100, false),
+                    Boolean(Field(t, "isMachine"), "isMachine"), NullableText(t, "language", 100))) : null,
+            Url(m, "coverUrl"), covers, Url(m, "bannerUrl"), S(m, "description", 200000),
+            NullableText(m, "releaseDate", 100), NullableText(m, "releaseDatePrecision", 100),
+            Strings(m, "developers"), Strings(m, "tags", 1000),
+            ReadArray(m, "ratings", 30, r => new SourceRating(S(r, "source", 100, false),
+                N(r, "score", 100000), N(r, "scale", 100000), NullableNumber(r, "votes"))),
+            ReadArray(m, "characters", 500, c => new WorkCharacter(S(c, "id", 300), S(c, "name", 2000),
+                S(c, "originalName", 2000), Url(c, "imageUrl"), S(c, "role", 200), Strings(c, "voiceActors"))),
+            ReadArray(m, "references", 1000,
+                r => new WorkReference(S(r, "source", 100, false), S(r, "id", 300, false), Url(r, "url"))),
+            Url(m, "webUrl"), NullableText(m, "contentRating", 200), Date(m, "fetchedAt"));
+    }
+
+    private WorkCover Cover(JsonElement c)
+    {
+        var id = Text(Field(c, "id"), "id", 20, false);
+        if (!Regex.IsMatch(id, "^[0-9]{1,20}$")) Fail("covers.id");
+        if (!Text(Field(c, "url"), "url", 8192).StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            Fail("covers.url");
+        long? Integer(string n)
+        {
+            var value = NullableNumber(c, n, n == "votes" ? 9007199254740991 : 65535);
+            if (!value.HasValue) return null;
+            if (value != Math.Floor(value.Value) || n != "votes" && value < 1) Fail(n);
+            return (long)value.Value;
+        }
+        var sexual = Field(c, "sexual") is { ValueKind: not JsonValueKind.Null } e ? Text(e, "sexual") : null;
+        if (sexual is not (null or "safe" or "suggestive" or "explicit")) Fail("sexual");
+        return new(id, Url(c, "url")!, (int?)Integer("width"), (int?)Integer("height"), Integer("votes"), sexual);
+    }
+
+    private static LocalCover ReadLocalCover(JsonElement local)
     {
         const string prefix = "data:image/jpeg;base64,";
-        var data = S(local, "dataUrl", prefix.Length + 174764, false);
+        var data = Text(Field(local, "dataUrl"), "dataUrl", prefix.Length + 174764, false);
         if (!data.StartsWith(prefix, StringComparison.Ordinal)) Fail("localCover.dataUrl");
         var encoded = data[prefix.Length..];
         byte[] bytes;
-        try { bytes = Convert.FromBase64String(encoded); } catch (FormatException) { Fail("localCover.base64"); return; }
-        if (bytes.Length > 128 * 1024 || Convert.ToBase64String(bytes) != encoded || bytes.Length < 4 || bytes[0] != 255 || bytes[1] != 216 || bytes[^2] != 255 || bytes[^1] != 217) Fail("localCover.jpeg");
-        var width = N(local, "width", 1600); var height = N(local, "height", 1600);
-        if (width < 1 || height < 1 || width != Math.Floor(width) || height != Math.Floor(height)) Fail("localCover.dimensions");
-        int position = 2, actualWidth = 0, actualHeight = 0; bool scan = false;
+        try
+        {
+            bytes = Convert.FromBase64String(encoded);
+        }
+        catch (FormatException)
+        {
+            Fail("localCover.base64");
+            throw;
+        }
+        if (bytes.Length > 128 * 1024 || Convert.ToBase64String(bytes) != encoded || bytes.Length < 4 ||
+            bytes[0] != 255 || bytes[1] != 216 || bytes[^2] != 255 || bytes[^1] != 217)
+            Fail("localCover.jpeg");
+        var width = N(local, "width", 1600);
+        var height = N(local, "height", 1600);
+        if (width < 1 || height < 1 || width != Math.Floor(width) || height != Math.Floor(height))
+            Fail("localCover.dimensions");
+        int position = 2, actualWidth = 0, actualHeight = 0;
+        bool scan = false;
         while (position + 4 <= bytes.Length)
         {
             if (bytes[position++] != 255) Fail("localCover.jpeg");
@@ -171,16 +306,22 @@ internal static class LegacyValidation
             if (position + 3 > bytes.Length) Fail("localCover.jpeg");
             var marker = bytes[position++];
             var length = (bytes[position] << 8) | bytes[position + 1];
-            if (length < 2 || position + length > bytes.Length || marker == 0 || marker is >= 208 and <= 216) Fail("localCover.jpeg");
+            if (length < 2 || position + length > bytes.Length || marker == 0 || marker is >= 208 and <= 216)
+                Fail("localCover.jpeg");
             if (marker is 192 or 193 or 194)
             {
                 if (length < 8) Fail("localCover.jpeg");
-                actualHeight = (bytes[position + 3] << 8) | bytes[position + 4]; actualWidth = (bytes[position + 5] << 8) | bytes[position + 6];
+                actualHeight = (bytes[position + 3] << 8) | bytes[position + 4];
+                actualWidth = (bytes[position + 5] << 8) | bytes[position + 6];
             }
-            if (marker == 218) { scan = true; break; }
+            if (marker == 218)
+            {
+                scan = true;
+                break;
+            }
             position += length;
         }
         if (!scan || actualWidth != width || actualHeight != height) Fail("localCover.dimensions");
-        // Phase 1 stores no new image and displays a placeholder. Full native codec/orientation validation is a later gate.
+        return new(data, actualWidth, actualHeight);
     }
 }

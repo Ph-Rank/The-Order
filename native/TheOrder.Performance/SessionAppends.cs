@@ -20,7 +20,7 @@ public static partial class Program
             var entry = original with { Installations = [new(installation, AppendPlatform.Folder, AppendPlatform.Executable, [], AppendPlatform.Folder)], PreferredInstallationId = installation };
             var input = Codec.Encode([entry], Date);
             using var owner = NativeProfileStore.Open(new(NativeProfileKind.Test, root), Codec);
-            using (var persistence = owner.CreateLibraryPersistence()) await persistence.SaveAsync(owner.ReadComponent("library.json")!, input);
+            using (var persistence = owner.CreateLibraryPersistence()) await persistence.SaveAsync(input);
             await using var library = TransactionalLibrary.Open(Codec, owner.CreateLibraryPersistence());
             var clock = new AppendClock(); var platform = new AppendPlatform();
             long beforeCount = library.Snapshot.Entries[0].PlayCount, beforeSeconds = library.Snapshot.Entries[0].TotalPlaySeconds;
@@ -30,13 +30,13 @@ public static partial class Program
                 launchOptions: new() { RunningPollInterval = TimeSpan.FromMilliseconds(5), PollInterval = TimeSpan.FromMilliseconds(5), HandoffWindow = TimeSpan.FromMilliseconds(50), CandidateSettle = TimeSpan.FromMilliseconds(10) }))
             {
                 await engine.InitializeAsync();
-                var preparation = await engine.PrepareAsync(entry.Id);
+                var preparation = await engine.PrepareAsync(new(entry.Id));
                 Need(preparation.Snapshot is not null, "Append launch preparation failed");
                 await engine.ConfirmPositionAsync(preparation.Snapshot!);
                 for (int round = 0; round < 4; round++)
                 {
                     clock.Advance(); long allocated = GC.GetTotalAllocatedBytes(); var watch = Stopwatch.StartNew();
-                    var launch = await engine.LaunchAsync(entry.Id);
+                    var launch = await engine.LaunchAsync(new(entry.Id));
                     await engine.DrainAsync(); watch.Stop();
                     if (round > 0) { times.Add(watch.Elapsed.TotalMilliseconds); allocations.Add(GC.GetTotalAllocatedBytes() - allocated); }
                     Write(Path.Combine(output, "native-append-progress.json"), new { history = count, round, launch.Outcome, launch.Message, engineError = engine.Snapshot.Error,
@@ -98,14 +98,14 @@ public static partial class Program
         private State? current;
         public int Starts, Handles;
         public void EndSyntheticProcess() { if (current is not null) current.Alive = false; }
-        public IObservedProcess Start(LaunchSnapshot snapshot, CancellationToken cancellation)
+        public IObservedProcess Start(LaunchSnapshot snapshot, CancellationToken cancellation, OpenGameGuide? openGuide = null)
         {
             cancellation.ThrowIfCancellationRequested(); Starts++;
             current = new(new(1000 + Starts, DateTimeOffset.Parse(Date).ToFileTime() + Starts, Executable, new("synthetic-volume", Executable)));
             return new Observation(this, current);
         }
         public IObservedProcess? Attach(ProcessIdentity identity) => current is { Alive: true } state && state.Identity == identity ? new Observation(this, state) : null;
-        public ProcessTreeObservation Descendants(ImmutableArray<ProcessObservation> ancestors, int maximumProcesses, int maximumCandidates) => new([], true);
+        public ProcessTreeObservation Descendants(ImmutableArray<ProcessObservation> ancestors, int maximumProcesses, int maximumCandidates, IProcessLifetimeScope? launchScope = null) => new([], true);
         public ImmutableArray<ProcessIdentity> FindExisting(PathObservation executable, int maximumProcesses) => [];
         public ProcessPresence RevalidateExternal(ProcessIdentity identity) => current is { Alive: true } state && state.Identity == identity ? ProcessPresence.Active : ProcessPresence.Inactive;
         private sealed class Observation : IObservedProcess

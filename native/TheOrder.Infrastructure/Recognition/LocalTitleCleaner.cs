@@ -6,7 +6,8 @@ namespace TheOrder.Infrastructure.Recognition;
 // resolved against catalog releases by ReleaseAwareRanking. Pure and bounded.
 public static class LocalTitleCleaner
 {
-    private const string Format = @"(?:ダウンロード版|ＤＬ版|DL版|パッケージ版|通常版|初回(?:限定|生産)?版|(?:完全生産|数量|期間)?限定版|豪華(?:限定)?版|廉価版|新装版|普及版|特装版|プレミアム版|"
+    private const string Format =
+        @"(?:ダウンロード版|ＤＬ版|DL版|パッケージ版|通常版|初回(?:限定|生産)?版|(?:完全生産|数量|期間)?限定版|豪華(?:限定)?版|廉価版|新装版|普及版|特装版|プレミアム版|"
         + @"抱き枕カバー(?:付き?)?(?:版)?|(?:(?:download|digital|steam|physical|regular|standard|limited|censored|uncensored|collector'?s|us|jp|eu|asia|english|japanese|chinese)\s+)+edition|"
         + @"(?:简体|繁体|簡體|繁體|官方)?中文(?:硬盘)?版|官中版?|汉化(?:硬盘|整合|完整)?版|免安装(?:版)?|硬盘版|绿色版|直装版|解压即玩|(?:含)?全CG存档|(?:无|無)(?:修正?|码)版?|步兵版)";
     private static readonly string[] Trailing = [
@@ -33,9 +34,11 @@ public static class LocalTitleCleaner
         }
         return title;
     }
+
     private static string Bitness(string value)
     {
-        var result = TitleMatching.Rx(@"(?:[\s._-]*(?:x64|x86|win64|win32|amd64)|(?<=[\p{L}\d])[._-]?(?:64|32))$", true).Replace(value, "").Trim();
+        var result = TitleMatching.Rx(@"(?:[\s._-]*(?:x64|x86|win64|win32|amd64)|(?<=[\p{L}\d])[._-]?(?:64|32))$", true)
+            .Replace(value, "").Trim();
         return TitleMatching.IndexKey(result).Length >= 3 ? result : value;
     }
 
@@ -47,7 +50,8 @@ public static class LocalTitleCleaner
         do
         {
             previous = result;
-            foreach (var pattern in Trailing) result = TitleMatching.Rx(pattern, true).Replace(result, "").Trim();
+            foreach (var pattern in Trailing)
+                result = TitleMatching.Rx(pattern, true).Replace(result, "").Trim();
         } while (result != previous && ++rounds < 6);
         // Never reduce a title to nothing or to an uninformative fragment.
         return TitleMatching.IndexKey(result).Length >= 2 ? result : value.Trim();

@@ -1,134 +1,825 @@
-<?xml version="1.0" encoding="utf-8"?><Page x:Class="TheOrder.WinUI.Views.LibraryPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:app="using:TheOrder.Application" xmlns:views="using:TheOrder.WinUI.Views" xmlns:l="using:TheOrder.WinUI.Localization">
- <Page.Resources>
-  <Style x:Key="ContinueCardStyle" TargetType="Border"><Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" /><Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="16" /></Style>
-  <Style x:Key="CardContainerStyle" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}"><Setter Property="Margin" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="VerticalContentAlignment" Value="Stretch" /></Style>
-  <Style x:Key="CollectionRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}"><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="MinHeight" Value="56" /><Setter Property="Padding" Value="12,0,12,0" /></Style>
-  <DataTemplate x:Key="CardTemplate" x:DataType="app:GameSummary">
-   <Border Margin="8,8,8,16" Padding="0" Background="Transparent" Tag="{x:Bind Id}" ContextRequested="OnCardContextRequested" AutomationProperties.Name="{x:Bind views:LibraryFormat.CardName(Name, StatusText, LastPlayedText)}">
-    <Grid RowSpacing="9"><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="48" /></Grid.RowDefinitions>
-     <Border CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource StrokeBrush}" BorderThickness="1"><Grid><views:CoverPresenter SourceKey="{x:Bind CoverKey}" ImageCornerRadius="7" /></Grid></Border>
-      <TextBlock Grid.Row="1" Text="{x:Bind Name}" TextAlignment="Center" HorizontalAlignment="Stretch" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}" />
-    </Grid>
-   </Border>
-  </DataTemplate>
-  <DataTemplate x:Key="RowTemplate" x:DataType="app:GameSummary">
-   <Grid MinHeight="68" ColumnSpacing="16" Background="Transparent" Tag="{x:Bind Id}" SizeChanged="OnRowSizeChanged" ContextRequested="OnCardContextRequested" AutomationProperties.Name="{x:Bind views:LibraryFormat.CardName(Name, StatusText, LastPlayedText)}">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="42" /><ColumnDefinition Width="*" /><ColumnDefinition Width="84" /><ColumnDefinition Width="68" /><ColumnDefinition Width="88" /><ColumnDefinition Width="104" /></Grid.ColumnDefinitions>
-    <Border Width="42" Height="56" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource StrokeBrush}" BorderThickness="1" VerticalAlignment="Center"><Grid><views:CoverPresenter SourceKey="{x:Bind CoverKey}" ImageCornerRadius="3" /></Grid></Border>
-    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-     <TextBlock Text="{x:Bind Name}" FontSize="15" Foreground="{ThemeResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{x:Bind Name}" />
-     <TextBlock Text="{x:Bind views:LibraryFormat.RowSubtitle(Labels, InstallationCount, Favorite)}" Visibility="{x:Bind views:LibraryFormat.ShowRowSubtitle(Labels, InstallationCount, Favorite)}" Style="{StaticResource MetadataTextStyle}" TextTrimming="CharacterEllipsis" MaxLines="1" />
-     <TextBlock Text="{x:Bind views:LibraryFormat.CompactRowMeta(StatusText, Rating, PlaySeconds, LastPlayedText)}" Visibility="Collapsed" Style="{StaticResource MetadataTextStyle}" TextTrimming="CharacterEllipsis" MaxLines="1" />
-    </StackPanel>
-    <TextBlock Grid.Column="2" Text="{x:Bind StatusText}" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-    <TextBlock Grid.Column="3" Text="{x:Bind views:LibraryFormat.Rating(Rating)}" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Right" />
-    <TextBlock Grid.Column="4" Text="{x:Bind views:LibraryFormat.PlayTime(PlaySeconds)}" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Right" />
-    <TextBlock Grid.Column="5" Text="{x:Bind LastPlayedText}" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" MaxLines="1" />
-   </Grid>
-  </DataTemplate>
- </Page.Resources>
- <Grid x:Name="LibraryCanvas" SizeChanged="OnLibrarySizeChanged" KeyDown="OnPageKeyDown">
-  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-  <!-- Header: title + count, then sort · filter · view · select · import (labels collapse below 900). -->
-  <Grid x:Name="HeaderRow" Padding="32,0,24,8" ColumnSpacing="16"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-   <StackPanel x:Name="HeaderIdentity" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-    <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="{l:Localized Key='书架'}" />
-    <TextBlock x:Name="CountText" Text="{x:Bind ViewModel.CountText, Mode=OneWay}" Style="{StaticResource MetadataTextStyle}" VerticalAlignment="Bottom" Margin="0,0,0,6" AutomationProperties.AutomationId="LibraryStatus" />
-   </StackPanel>
-   <StackPanel x:Name="HeaderCommands" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-     <Button x:Name="SearchButton" CornerRadius="8" AutomationProperties.AutomationId="OpenLibrarySearch" AutomationProperties.Name="{l:Localized Key='搜索书架'}" ToolTipService.ToolTip="{l:Localized Key='搜索书架（Ctrl+F）'}">
-      <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock x:Name="SearchLabel" Text="{l:Localized Key='搜索'}" /></StackPanel>
-      <Button.Flyout><Flyout x:Name="SearchFlyout" FlyoutPresenterStyle="{StaticResource OrderDropDownPanelStyle}" ShouldConstrainToRootBounds="True" Placement="BottomEdgeAlignedRight" Opened="OnSearchOpened"><AutoSuggestBox x:Name="LibrarySearch" Width="300" QueryIcon="Find" TextChanged="OnSearchChanged" QuerySubmitted="OnSearchSubmitted" AutomationProperties.AutomationId="LibrarySearch" PlaceholderText="{l:Localized Key='搜索书架'}" AutomationProperties.Name="{l:Localized Key='搜索书架，支持名称、原名、标签、开发商及安装目录'}" /></Flyout></Button.Flyout>
-     </Button>
-    <views:SelectedFirstComboBox x:Name="SortButton" Width="134" AutomationProperties.AutomationId="LibrarySort"
-                                OptionChanged="OnSortChoice" AutomationProperties.Name="{l:Localized Key='作品排序'}" PlaceholderText="{l:Localized Key='最近添加'}">
-     <ComboBoxItem Tag="added" Content="{l:Localized Key='最近添加'}" />
-     <ComboBoxItem Tag="recent" Content="{l:Localized Key='最近游玩'}" />
-     <ComboBoxItem Tag="name" Content="{l:Localized Key='名称'}" />
-     <ComboBoxItem Tag="rating" Content="{l:Localized Key='我的评分'}" />
-     <ComboBoxItem Tag="playtime" Content="{l:Localized Key='游玩时长'}" />
-    </views:SelectedFirstComboBox>
-    <Button x:Name="FilterButton" CornerRadius="8" AutomationProperties.AutomationId="LibraryFilters" AutomationProperties.Name="{l:Localized Key='展开作品筛选'}">
-     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock x:Name="FilterLabel" Text="{l:Localized Key='筛选'}" /><InfoBadge x:Name="FilterBadge" Visibility="Collapsed" Value="0" Style="{ThemeResource AttentionValueInfoBadgeStyle}" /></StackPanel>
-     <Button.Flyout><Flyout x:Name="FilterFlyout" FlyoutPresenterStyle="{StaticResource OrderDropDownPanelStyle}" ShouldConstrainToRootBounds="True" Placement="BottomEdgeAlignedRight" Opening="OnFilterOpening">
-      <Grid x:Name="FilterPanel" Width="300" Height="520" MaxHeight="520" RowSpacing="12"><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-       <ScrollViewer x:Name="FilterBody" AutomationProperties.AutomationId="FilterBody" VerticalScrollBarVisibility="Auto"><StackPanel Spacing="12" Padding="0,0,12,0">
-        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{l:Localized Key='筛选作品'}" />
-        <views:SelectedFirstComboBox x:Name="ViewChoice" HorizontalAlignment="Stretch" OptionChanged="OnFilter" AutomationProperties.AutomationId="LibraryView" Header="{l:Localized Key='作品范围'}" AutomationProperties.Name="{l:Localized Key='作品范围'}"><ComboBoxItem Tag="all" Content="{l:Localized Key='全部作品'}" /><ComboBoxItem Tag="local" Content="{l:Localized Key='本地游戏'}" /><ComboBoxItem Tag="wishlist" Content="{l:Localized Key='愿望单'}" /><ComboBoxItem Tag="unmatched" Content="{l:Localized Key='缺资料'}" /><ComboBoxItem Tag="unconfigured" Content="{l:Localized Key='待设启动程序'}" /></views:SelectedFirstComboBox>
-        <views:SelectedFirstComboBox x:Name="StatusChoice" HorizontalAlignment="Stretch" OptionChanged="OnFilter" AutomationProperties.AutomationId="StatusFilter" Header="{l:Localized Key='游玩状态'}" AutomationProperties.Name="{l:Localized Key='按游玩状态筛选'}"><ComboBoxItem Tag="all" Content="{l:Localized Key='全部状态'}" /><ComboBoxItem Tag="completed" Content="{l:Localized Key='玩过'}" /><ComboBoxItem Tag="playing" Content="{l:Localized Key='在玩'}" /><ComboBoxItem Tag="wish" Content="{l:Localized Key='想玩'}" /><ComboBoxItem Tag="paused" Content="{l:Localized Key='搁置'}" /><ComboBoxItem Tag="dropped" Content="{l:Localized Key='放弃'}" /><ComboBoxItem Tag="planned" Content="{l:Localized Key='未设置'}" /></views:SelectedFirstComboBox>
-        <TextBox x:Name="CategoryFilter" TextChanged="OnFilterText" AutomationProperties.AutomationId="CategoryFilter" Header="{l:Localized Key='分类'}" PlaceholderText="{l:Localized Key='输入完整分类名称'}" AutomationProperties.Name="{l:Localized Key='按完整分类名称筛选'}" />
-        <TextBox x:Name="TagFilter" TextChanged="OnFilterText" AutomationProperties.AutomationId="TagFilter" Header="{l:Localized Key='个人标签'}" PlaceholderText="{l:Localized Key='输入完整标签名称'}" AutomationProperties.Name="{l:Localized Key='按完整个人标签筛选'}" />
-        <views:SelectedFirstComboBox x:Name="MinimumChoice" HorizontalAlignment="Stretch" OptionChanged="OnFilter" AutomationProperties.AutomationId="RatingFilter" Header="{l:Localized Key='个人评分'}" AutomationProperties.Name="{l:Localized Key='按个人评分筛选'}"><ComboBoxItem Tag="" Content="{l:Localized Key='全部评分'}" /><ComboBoxItem Tag="0" Content="{l:Localized Key='已评分'}" /><ComboBoxItem Tag="6" Content="{l:Localized Key='评分 ≥ 6'}" /><ComboBoxItem Tag="8" Content="{l:Localized Key='评分 ≥ 8'}" /></views:SelectedFirstComboBox>
-        <CheckBox x:Name="FavoriteFilter" Checked="OnFavoriteFilter" Unchecked="OnFavoriteFilter" AutomationProperties.AutomationId="FavoriteFilter" Content="{l:Localized Key='只看收藏'}" />
-        <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,4" />
-        <views:SelectedFirstComboBox x:Name="SavedChoice" HorizontalAlignment="Stretch" OptionsSource="{x:Bind ViewModel.SavedFilters, Mode=OneWay}" DisplayMemberPath="Name" OptionChanged="OnSavedFilter" AutomationProperties.AutomationId="SavedFilters" Header="{l:Localized Key='常用筛选'}" PlaceholderText="{l:Localized Key='选择保存的筛选'}" AutomationProperties.Name="{l:Localized Key='应用常用筛选'}" />
-       </StackPanel></ScrollViewer>
-       <StackPanel x:Name="FilterFooter" Grid.Row="1" Orientation="Horizontal" Spacing="8"><Button Style="{StaticResource AccentButtonStyle}" Click="OnFinishFilter" AutomationProperties.AutomationId="FinishFilter" Content="{l:Localized Key='完成'}" AutomationProperties.Name="{l:Localized Key='完成筛选，条件已即时应用'}" /><Button Click="OnSaveFilter" IsEnabled="{x:Bind ViewModel.CanManageFilters, Mode=OneWay}" Content="{l:Localized Key='保存筛选'}" AutomationProperties.Name="{l:Localized Key='保存当前筛选条件'}" /><Button Click="OnClear" Content="{l:Localized Key='清除条件'}" AutomationProperties.Name="{l:Localized Key='清除全部筛选条件'}" /></StackPanel>
+<?xml version="1.0" encoding="utf-8"?>
+<Page x:Class="TheOrder.WinUI.Views.LibraryPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:p="using:TheOrder.Presentation"
+  xmlns:views="using:TheOrder.WinUI.Views"
+  xmlns:l="using:TheOrder.WinUI.Localization">
+  <Page.Resources>
+    <Style x:Key="StatusCaption" TargetType="TextBlock" BasedOn="{StaticResource BodyTextStyle}">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
+
+    <Style x:Key="CardContainerStyle" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+      <Setter Property="Margin" Value="3" />
+      <Setter Property="CornerRadius" Value="{StaticResource OverlayCornerRadius}" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    </Style>
+
+    <Style x:Key="CollectionRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="MinHeight" Value="56" />
+      <Setter Property="Padding" Value="12,0,12,0" />
+    </Style>
+
+    <Style x:Key="PosterFrame" TargetType="Border">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource StrokeBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style x:Key="PosterTitle" TargetType="TextBlock">
+      <Setter Property="TextAlignment" Value="Center" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+      <Setter Property="MaxLines" Value="2" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style x:Key="FolderActionStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+      <Setter Property="IsTabStop" Value="False" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    </Style>
+
+    <DataTemplate x:Key="FolderCardTemplate" x:DataType="views:ShelfFolderCard">
+      <Button Style="{StaticResource FolderActionStyle}"
+        Tag="{x:Bind Folder}" Click="OnOpenFolder" ContextRequested="OnFolderContext"
+        AllowDrop="True" DragOver="OnFolderDragOver" Drop="OnFolderDrop"
+        AutomationProperties.AutomationId="ShelfFolder" AutomationProperties.Name="{x:Bind Name}"
+        ToolTipService.ToolTip="{x:Bind FolderTip}" AutomationProperties.HelpText="{x:Bind ItemCountLabel}">
+        <Grid Margin="5,5,5,6" RowSpacing="9" RowDefinitions="*,41">
+          <FontIcon Glyph="&#xE8B7;" FontSize="96" HorizontalAlignment="Center" VerticalAlignment="Center"
+            Foreground="{ThemeResource ShelfFolderIconBrush}" />
+          <TextBlock Grid.Row="1" Style="{StaticResource PosterTitle}" Text="{x:Bind Name}" />
+        </Grid>
+      </Button>
+    </DataTemplate>
+
+    <DataTemplate x:Key="FolderRowTemplate" x:DataType="views:ShelfFolderCard">
+      <Button Style="{StaticResource FolderActionStyle}"
+        Tag="{x:Bind Folder}" Click="OnOpenFolder" ContextRequested="OnFolderContext"
+        AllowDrop="True" DragOver="OnFolderDragOver" Drop="OnFolderDrop"
+        AutomationProperties.AutomationId="ShelfFolder" AutomationProperties.Name="{x:Bind Name}"
+        ToolTipService.ToolTip="{x:Bind FolderTip}" AutomationProperties.HelpText="{x:Bind ItemCountLabel}">
+        <views:LibraryColumns MinHeight="68">
+          <FontIcon Glyph="&#xE8B7;" FontSize="32" Width="42" VerticalAlignment="Center"
+            Foreground="{ThemeResource ShelfFolderIconBrush}" />
+          <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Name}" FontSize="15" FontWeight="SemiBold"
+            Foreground="{ThemeResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+        </views:LibraryColumns>
+      </Button>
+    </DataTemplate>
+
+    <!-- A folder is a destination. Its button fills the same slot, without a game selection checkbox. -->
+    <Style x:Key="FolderCardStyle" TargetType="GridViewItem" BasedOn="{StaticResource CardContainerStyle}">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="GridViewItem">
+            <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{StaticResource FolderCardTemplate}" />
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="FolderRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource CollectionRowStyle}">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListViewItem">
+            <ContentPresenter x:Name="FolderRow" Padding="{TemplateBinding Padding}"
+              Content="{TemplateBinding Content}" ContentTemplate="{StaticResource FolderRowTemplate}">
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="MultiSelectStates">
+                  <VisualState x:Name="MultiSelectDisabled" />
+                  <VisualState x:Name="MultiSelectEnabled">
+                    <VisualState.Setters>
+                      <Setter Target="FolderRow.Padding" Value="40,0,12,0" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+            </ContentPresenter>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <DataTemplate x:Key="CardTemplate" x:DataType="p:ShelfItem">
+      <Border
+        Margin="5,5,5,6" Padding="0"
+        Background="Transparent"
+        Tag="{x:Bind Id}"
+        ContextRequested="OnCardContextRequested"
+        AutomationProperties.Name="{x:Bind views:LibraryFormat.CardName(Game.Name, Game.StatusText, Game.LastPlayedText)}">
+        <Grid RowSpacing="9" RowDefinitions="*,41" Background="Transparent">
+          <Border Style="{StaticResource PosterFrame}">
+            <views:CoverPresenter SourceKey="{x:Bind CoverKey, Mode=OneWay}" ImageCornerRadius="7" />
+          </Border>
+          <TextBlock Grid.Row="1" Style="{StaticResource PosterTitle}" Text="{x:Bind Game.Name}"
+            ToolTipService.ToolTip="{x:Bind Game.Name}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+
+    <DataTemplate x:Key="RowTemplate" x:DataType="p:ShelfItem">
+      <views:LibraryColumns
+        MinHeight="68"
+        Background="Transparent"
+        Tag="{x:Bind Id}"
+        ContextRequested="OnCardContextRequested"
+        AutomationProperties.Name="{x:Bind views:LibraryFormat.CardName(Game.Name, Game.StatusText, Game.LastPlayedText)}">
+        <Border
+          Width="42" Height="56"
+          CornerRadius="4"
+          Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+          BorderBrush="{ThemeResource StrokeBrush}"
+          BorderThickness="1"
+          VerticalAlignment="Center">
+          <Grid>
+            <views:CoverPresenter SourceKey="{x:Bind CoverKey, Mode=OneWay}" ImageCornerRadius="3" />
+          </Grid>
+        </Border>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+          <TextBlock
+            Text="{x:Bind Game.Name}"
+            FontSize="15" FontWeight="SemiBold"
+            Foreground="{ThemeResource TextPrimaryBrush}"
+            TextTrimming="CharacterEllipsis" MaxLines="1"
+            ToolTipService.ToolTip="{x:Bind Game.Name}" />
+          <Grid ColumnDefinitions="Auto,*"
+            Visibility="{x:Bind views:LibraryFormat.ShowRowSubtitle(Game.Labels, Game.InstallationCount, Game.Favorite)}">
+            <FontIcon Glyph="&#xEB52;" FontSize="12" Margin="0,0,6,0" Foreground="{ThemeResource TextSecondaryBrush}"
+              Visibility="{x:Bind Game.Favorite}" AutomationProperties.Name="{l:Localized Key='收藏'}" />
+            <TextBlock Grid.Column="1" Text="{x:Bind views:LibraryFormat.RowSubtitle(Game.Labels, Game.InstallationCount)}"
+              Style="{StaticResource MetadataTextStyle}"
+              TextTrimming="CharacterEllipsis" MaxLines="1" />
+          </Grid>
+          <TextBlock x:Name="CompactMetadata"
+            Text="{x:Bind views:LibraryFormat.CompactRowMeta(Game.StatusText, Game.Rating, Game.PlaySeconds, Game.LastPlayedText)}"
+            Visibility="Collapsed"
+            Style="{StaticResource MetadataTextStyle}"
+            TextTrimming="CharacterEllipsis" MaxLines="1" />
+        </StackPanel>
+        <TextBlock Grid.Column="2" Text="{x:Bind Game.StatusText}"
+          Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center"
+          TextTrimming="CharacterEllipsis" MaxLines="1" />
+        <TextBlock Grid.Column="3"
+          Text="{x:Bind views:LibraryFormat.Rating(Game.Rating)}"
+          Style="{StaticResource BodyTextStyle}" FontWeight="SemiBold"
+          VerticalAlignment="Center" HorizontalAlignment="Right" />
+        <TextBlock
+          Grid.Column="4"
+          Text="{x:Bind views:LibraryFormat.PlayTime(Game.PlaySeconds)}"
+          Style="{StaticResource SecondaryTextStyle}"
+          VerticalAlignment="Center" HorizontalAlignment="Right" />
+        <TextBlock
+          Grid.Column="5"
+          Text="{x:Bind Game.LastPlayedText}"
+          Style="{StaticResource SecondaryTextStyle}"
+          VerticalAlignment="Center" HorizontalAlignment="Right"
+          TextTrimming="CharacterEllipsis" MaxLines="1" />
+      </views:LibraryColumns>
+    </DataTemplate>
+  </Page.Resources>
+  <Grid x:Name="LibraryCanvas"
+    SizeChanged="OnLibrarySizeChanged"
+    KeyDown="OnPageKeyDown"
+    RowDefinitions="Auto,Auto,Auto,*,Auto">
+    <!-- Library-wide actions stay with search. View and selection commands sit beside the status tabs. -->
+    <Grid x:Name="HeaderRow"
+      Padding="32,0,32,12"
+      ColumnSpacing="16"
+      RowDefinitions="Auto,Auto"
+      ColumnDefinitions="*,Auto">
+      <Grid x:Name="HeaderIdentity" ColumnDefinitions="Auto,*,Auto" HorizontalAlignment="Left" VerticalAlignment="Center">
+        <StackPanel x:Name="FolderBreadcrumb" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0" Visibility="Collapsed">
+          <Button Style="{StaticResource SubtleButtonStyle}" Click="OnShelfHome" Padding="0,3,4,3"
+            AllowDrop="True" DragOver="OnFolderDragOver" Drop="OnFolderDrop"
+            AutomationProperties.AutomationId="ShelfHome" AutomationProperties.Name="{l:Localized Key='返回书架首页'}">
+            <TextBlock Style="{StaticResource PageTitleStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+              Text="{l:Localized Key='书架'}" />
+          </Button>
+          <FontIcon Glyph="&#xE76C;" FontSize="14" />
+          <StackPanel x:Name="AncestorCrumb" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+            <Button x:Name="AncestorCommand" Style="{StaticResource SubtleButtonStyle}" Padding="6,4"
+              AutomationProperties.AutomationId="ShelfAncestors" Click="OnEarlierFolders"
+              AutomationProperties.Name="{l:Localized Key='转到上层文件夹'}" ToolTipService.ToolTip="{l:Localized Key='转到上层文件夹'}">
+              <FontIcon Glyph="&#xE712;" FontSize="16" />
+            </Button>
+            <FontIcon Glyph="&#xE76C;" FontSize="14" />
+          </StackPanel>
+          <StackPanel x:Name="ParentCrumb" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+            <Button x:Name="ParentCommand" Style="{StaticResource SubtleButtonStyle}" Padding="0,3,4,3"
+              Click="OnParentFolder" AllowDrop="True" DragOver="OnFolderDragOver" Drop="OnFolderDrop"
+              AutomationProperties.AutomationId="ShelfParent">
+              <TextBlock x:Name="ParentLabel" Style="{StaticResource PageTitleStyle}" MaxWidth="108"
+                TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Button>
+            <FontIcon Glyph="&#xE76C;" FontSize="14" />
+          </StackPanel>
+        </StackPanel>
+        <TextBlock x:Name="ShelfHeading" Grid.Column="1" Style="{StaticResource PageTitleStyle}" Text="{l:Localized Key='书架'}"
+          VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+        <TextBlock x:Name="CountText" Grid.Column="2"
+          Text="{x:Bind ViewModel.CountText, Mode=OneWay}"
+          Style="{StaticResource MetadataTextStyle}"
+          VerticalAlignment="Bottom"
+          Margin="12,0,0,6"
+          AutomationProperties.AutomationId="LibraryStatus" />
+        <TextBlock x:Name="SelectionCountText" Grid.Column="2"
+          Style="{StaticResource BodyStrongTextBlockStyle}" Visibility="Collapsed"
+          VerticalAlignment="Bottom" Margin="12,0,0,5"
+          AutomationProperties.AutomationId="LibrarySelectionCount"
+          AutomationProperties.LiveSetting="Polite"
+          Text="{l:Localized Key='已选择 0 项'}" />
       </Grid>
-     </Flyout></Button.Flyout>
-    </Button>
-    <StackPanel Orientation="Horizontal" Spacing="2">
-     <ToggleButton x:Name="GridModeButton" Width="40" Click="OnGrid" AutomationProperties.AutomationId="GridMode" AutomationProperties.Name="{l:Localized Key='网格视图'}" ToolTipService.ToolTip="{l:Localized Key='网格视图'}"><FontIcon Glyph="" FontSize="14" /></ToggleButton>
-     <ToggleButton x:Name="ListModeButton" Width="40" Click="OnList" AutomationProperties.AutomationId="ListMode" AutomationProperties.Name="{l:Localized Key='列表视图'}" ToolTipService.ToolTip="{l:Localized Key='列表视图'}"><FontIcon Glyph="" FontSize="14" /></ToggleButton>
-    </StackPanel>
-    <ToggleButton x:Name="SelectButton" Click="OnSelectToggle" AutomationProperties.AutomationId="SelectionMode" AutomationProperties.Name="{l:Localized Key='选择作品'}" ToolTipService.ToolTip="{l:Localized Key='选择作品（Ctrl+单击）'}">
-     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock x:Name="SelectLabel" Text="{l:Localized Key='选择'}" /></StackPanel>
-    </ToggleButton>
-    <Button x:Name="ImportButton" Click="OnImport" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="OpenImport" AutomationProperties.Name="{l:Localized Key='导入本地游戏目录'}">
-     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock x:Name="ImportLabel" Text="{l:Localized Key='导入游戏'}" /></StackPanel>
-    </Button>
-    <Button x:Name="PendingReviewButton" Visibility="Collapsed" Click="OnPendingReview" AutomationProperties.AutomationId="OpenPendingReview" Content="{l:Localized Key='待核对'}" />
-    <Button x:Name="LibraryMore" CornerRadius="8" Width="40" Style="{StaticResource SubtleButtonStyle}" AutomationProperties.AutomationId="LibraryMore" AutomationProperties.Name="{l:Localized Key='更多书架操作'}"><FontIcon Glyph="" FontSize="14" />
-     <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True" MenuFlyoutPresenterStyle="{StaticResource OrderDropDownMenuStyle}"><MenuFlyoutItem x:Name="MoreSelect" Click="OnMoreSelect" Visibility="Collapsed" Text="{l:Localized Key='选择作品'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="MoreImport" Click="OnImport" Visibility="Collapsed" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Text="{l:Localized Key='导入游戏'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem Click="OnReload" IsEnabled="{x:Bind ViewModel.CanReload, Mode=OneWay}" AutomationProperties.AutomationId="ReloadLibrary" Text="{l:Localized Key='重新读取书架'}"><MenuFlyoutItem.Icon><FontIcon Glyph="" /></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
-    </Button>
-   </StackPanel>
+      <StackPanel x:Name="HeaderCommands"
+        Grid.Column="1"
+        Orientation="Horizontal" Spacing="8"
+        VerticalAlignment="Center">
+        <AutoSuggestBox x:Name="LibrarySearch"
+          Width="312"
+          VerticalAlignment="Center"
+          QueryIcon="Find"
+          TextChanged="OnSearchChanged"
+          QuerySubmitted="OnSearchSubmitted"
+          AutomationProperties.AutomationId="LibrarySearch"
+          PlaceholderText="{l:Localized Key='搜索书架'}"
+          AutomationProperties.Name="{l:Localized Key='搜索书架，支持名称、原名、标签、开发商及安装目录'}"
+          ToolTipService.ToolTip="{l:Localized Key='搜索书架（Ctrl+F）'}" />
+        <StackPanel x:Name="BrowseActions" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button x:Name="FolderCommand" Style="{StaticResource CommandButtonStyle}"
+            Click="OnNewFolder" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+            AutomationProperties.Name="{l:Localized Key='新建文件夹'}" ToolTipService.ToolTip="{l:Localized Key='新建文件夹'}"
+            AutomationProperties.AutomationId="LibraryFolders">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <FontIcon Glyph="&#xE8F4;" FontSize="16" />
+              <TextBlock x:Name="FolderLabel" Text="{l:Localized Key='新建文件夹'}" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="AddToCurrent" Visibility="Collapsed" Click="OnAddToFolder"
+            AutomationProperties.AutomationId="AddToCurrentFolder" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+            AutomationProperties.Name="{l:Localized Key='添加作品'}" ToolTipService.ToolTip="{l:Localized Key='添加作品'}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <FontIcon Glyph="&#xE710;" FontSize="16" />
+              <TextBlock x:Name="AddToCurrentLabel" Text="{l:Localized Key='添加作品'}" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="ImportButton"
+            MinHeight="34"
+            Click="OnImport"
+            IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+            AutomationProperties.AutomationId="OpenImport"
+            AutomationProperties.Name="{l:Localized Key='导入本地游戏目录'}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <FontIcon Glyph="&#xE710;" FontSize="14" />
+              <TextBlock x:Name="ImportLabel" Text="{l:Localized Key='导入游戏'}" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="PendingReviewButton"
+            Visibility="Collapsed"
+            Click="OnPendingReview"
+            AutomationProperties.AutomationId="OpenPendingReview"
+            Content="{l:Localized Key='待核对'}" />
+          <Button x:Name="LibraryMore"
+            Width="36"
+            Style="{StaticResource CommandButtonStyle}"
+            AutomationProperties.AutomationId="LibraryMore"
+            AutomationProperties.Name="{l:Localized Key='更多书架操作'}">
+            <FontIcon Glyph="&#xE712;" FontSize="14" />
+            <Button.Flyout>
+              <MenuFlyout
+                Placement="BottomEdgeAlignedRight"
+                ShouldConstrainToRootBounds="True"
+                MenuFlyoutPresenterStyle="{StaticResource OrderDropDownMenuStyle}">
+                <MenuFlyoutItem x:Name="RenameCurrentFolder" Visibility="Collapsed"
+                  Text="{l:Localized Key='重命名文件夹'}" Click="OnRenameCurrentFolder"
+                  AutomationProperties.AutomationId="RenameShelfFolder" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <MenuFlyoutItem x:Name="MoveCurrentFolder" Visibility="Collapsed"
+                  Text="{l:Localized Key='移动文件夹'}" Click="OnMoveCurrentFolder"
+                  AutomationProperties.AutomationId="MoveShelfFolder" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <MenuFlyoutItem x:Name="DeleteCurrentFolder" Visibility="Collapsed"
+                  Text="{l:Localized Key='删除文件夹'}" Click="OnDeleteCurrentFolder"
+                  AutomationProperties.AutomationId="DeleteShelfFolder" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                <MenuFlyoutItem Text="游玩统计" Click="OnStatistics">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE9D9;" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="自动发现游戏（文件夹 / Steam）" Click="OnSources">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem x:Name="MoreSelect"
+                  Click="OnMoreSelect"
+                  Visibility="Collapsed"
+                  Text="{l:Localized Key='选择作品'}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE762;" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem x:Name="MoreImport"
+                  Click="OnImport"
+                  Visibility="Collapsed"
+                  IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+                  Text="{l:Localized Key='导入游戏'}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE8B5;" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem
+                  Click="OnReload"
+                  IsEnabled="{x:Bind ViewModel.CanReload, Mode=OneWay}"
+                  AutomationProperties.AutomationId="ReloadLibrary"
+                  Text="{l:Localized Key='重新读取书架'}">
+                  <MenuFlyoutItem.Icon>
+                    <FontIcon Glyph="&#xE72C;" />
+                  </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+        <StackPanel x:Name="SelectionFinish" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center"
+          Visibility="Collapsed">
+          <TextBlock x:Name="SelectionHint"
+            Style="{StaticResource MetadataTextStyle}"
+            VerticalAlignment="Center"
+            Text="{l:Localized Key='Shift+单击选择范围 · Esc 退出'}" />
+          <Button x:Name="SelectionDoneButton"
+            Style="{StaticResource AccentButtonStyle}"
+            VerticalAlignment="Center"
+            Click="OnSelectionDone"
+            AutomationProperties.AutomationId="SelectionDone"
+            Content="{l:Localized Key='完成'}"
+            AutomationProperties.Name="{l:Localized Key='完成选择'}" />
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+    <Grid x:Name="StatusRow" Grid.Row="1" Padding="22,0,32,14"
+      ColumnSpacing="8" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+      <ScrollViewer x:Name="StatusViewport"
+        HorizontalScrollMode="Enabled"
+        HorizontalScrollBarVisibility="Auto"
+        VerticalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Disabled"
+        ZoomMode="Disabled"
+        IsTabStop="False">
+        <SelectorBar x:Name="StatusBar" VerticalAlignment="Center"
+          SelectionChanged="OnStatusBarChanged"
+          AutomationProperties.AutomationId="LibraryStatusBar"
+          AutomationProperties.Name="{l:Localized Key='按游玩状态筛选'}">
+          <SelectorBarItem x:Name="FolderTab" Visibility="Collapsed" Padding="8,10,8,7"
+            AutomationProperties.AutomationId="LibraryFolderView"
+            AutomationProperties.Name="{l:Localized Key='按文件夹浏览'}"
+            ToolTipService.ToolTip="{l:Localized Key='按文件夹浏览'}">
+            <SelectorBarItem.Child>
+              <FontIcon Glyph="&#xE8B7;" FontSize="16" Margin="6,8,6,6"
+                Foreground="{ThemeResource ShelfFolderIconBrush}" />
+            </SelectorBarItem.Child>
+          </SelectorBarItem>
+        </SelectorBar>
+      </ScrollViewer>
+      <StackPanel x:Name="ViewCommands" Grid.Column="1"
+        Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <views:SelectedFirstComboBox x:Name="SortButton"
+          Width="128"
+          AutomationProperties.AutomationId="LibrarySort"
+          OptionChanged="OnChoice"
+          AutomationProperties.Name="{l:Localized Key='作品排序'}"
+          PlaceholderText="{l:Localized Key='最近添加'}" />
+        <Button x:Name="FilterButton"
+          Style="{StaticResource CommandButtonStyle}"
+          AutomationProperties.AutomationId="LibraryFilters"
+          AutomationProperties.Name="{l:Localized Key='展开作品筛选'}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE71C;" FontSize="14" />
+            <TextBlock x:Name="FilterLabel" Text="{l:Localized Key='筛选'}" />
+            <InfoBadge x:Name="FilterBadge"
+              Visibility="Collapsed"
+              Value="0"
+              Style="{ThemeResource AttentionValueInfoBadgeStyle}" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout x:Name="FilterFlyout"
+              FlyoutPresenterStyle="{StaticResource OrderDropDownPanelStyle}"
+              ShouldConstrainToRootBounds="True"
+              Placement="BottomEdgeAlignedRight"
+              Opening="OnFilterOpening">
+              <Grid x:Name="FilterPanel"
+                Width="334" Height="398" MaxHeight="398"
+                RowSpacing="12"
+                RowDefinitions="*,Auto">
+                <ScrollViewer x:Name="FilterBody"
+                  AutomationProperties.AutomationId="FilterBody"
+                  VerticalScrollBarVisibility="Auto">
+                  <StackPanel Spacing="12" Padding="0,0,12,0">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                      <FontIcon Glyph="&#xE71C;" Style="{StaticResource SectionGlyph}" FontSize="17" />
+                      <TextBlock Style="{StaticResource PanelTitleStyle}" Text="{l:Localized Key='筛选作品'}" />
+                    </StackPanel>
+                    <views:SelectedFirstComboBox x:Name="ViewChoice"
+                      HorizontalAlignment="Stretch"
+                      OptionChanged="OnChoice"
+                      AutomationProperties.AutomationId="LibraryView"
+                      Header="{l:Localized Key='作品范围'}"
+                      AutomationProperties.Name="{l:Localized Key='作品范围'}" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                      <AutoSuggestBox x:Name="CategoryFilter"
+                        TextChanged="OnLabelFilterChanged"
+                        QuerySubmitted="OnLabelFilterSubmitted"
+                        GotFocus="OnLabelFilterFocus"
+                        AutomationProperties.AutomationId="CategoryFilter"
+                        Header="{l:Localized Key='分类'}"
+                        PlaceholderText="{l:Localized Key='选择或输入分类'}"
+                        AutomationProperties.Name="{l:Localized Key='按完整分类名称筛选'}" />
+                      <AutoSuggestBox x:Name="TagFilter" Grid.Column="1"
+                        TextChanged="OnLabelFilterChanged"
+                        QuerySubmitted="OnLabelFilterSubmitted"
+                        GotFocus="OnLabelFilterFocus"
+                        AutomationProperties.AutomationId="TagFilter"
+                        Header="{l:Localized Key='个人标签'}"
+                        PlaceholderText="{l:Localized Key='选择或输入标签'}"
+                        AutomationProperties.Name="{l:Localized Key='按完整个人标签筛选'}" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                      <views:SelectedFirstComboBox x:Name="MinimumChoice"
+                        HorizontalAlignment="Stretch"
+                        OptionChanged="OnChoice"
+                        AutomationProperties.AutomationId="RatingFilter"
+                        Header="{l:Localized Key='个人评分'}"
+                        AutomationProperties.Name="{l:Localized Key='按个人评分筛选'}" />
+                      <CheckBox x:Name="FavoriteFilter" Grid.Column="1" VerticalAlignment="Bottom"
+                        Checked="OnFavoriteFilter"
+                        Unchecked="OnFavoriteFilter"
+                        AutomationProperties.AutomationId="FavoriteFilter"
+                        Content="{l:Localized Key='只看收藏'}" />
+                    </Grid>
+                    <Border Height="1" Background="{ThemeResource DividerBrush}" Margin="0,4" />
+                    <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto">
+                      <views:SelectedFirstComboBox x:Name="SavedChoice"
+                        HorizontalAlignment="Stretch"
+                        OptionsSource="{x:Bind ViewModel.SavedFilters, Mode=OneWay}"
+                        OptionChanged="OnSavedFilter"
+                        AutomationProperties.AutomationId="SavedFilters"
+                        Header="{l:Localized Key='常用筛选'}"
+                        PlaceholderText="{l:Localized Key='选择保存的筛选'}"
+                        AutomationProperties.Name="{l:Localized Key='应用常用筛选'}" />
+                      <Button x:Name="DeleteSavedFilterButton"
+                        Grid.Column="1"
+                        Width="36"
+                        Padding="0"
+                        VerticalAlignment="Bottom"
+                        Click="OnDeleteSavedFilter"
+                        IsEnabled="False"
+                        AutomationProperties.AutomationId="DeleteSavedFilter"
+                        AutomationProperties.Name="{l:Localized Key='删除所选的常用筛选'}"
+                        ToolTipService.ToolTip="{l:Localized Key='删除所选的常用筛选'}">
+                        <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                      </Button>
+                    </Grid>
+                  </StackPanel>
+                </ScrollViewer>
+                <Grid x:Name="FilterFooter" Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"
+                  BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerBrush}" Padding="0,12,0,0">
+                  <Button Grid.Column="2" MinWidth="76"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Click="OnFinishFilter"
+                    AutomationProperties.AutomationId="FinishFilter"
+                    Content="{l:Localized Key='完成'}"
+                    AutomationProperties.Name="{l:Localized Key='完成筛选，条件已即时应用'}" />
+                  <Button Grid.Column="1"
+                    Click="OnSaveFilter"
+                    IsEnabled="{x:Bind ViewModel.CanManageFilters, Mode=OneWay}"
+                    Content="{l:Localized Key='保存筛选'}"
+                    AutomationProperties.Name="{l:Localized Key='保存当前筛选条件'}" />
+                  <Button Style="{StaticResource CommandButtonStyle}"
+                    Click="OnClear"
+                    Content="{l:Localized Key='清除条件'}"
+                    AutomationProperties.Name="{l:Localized Key='清除全部筛选条件'}" />
+                </Grid>
+              </Grid>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <ToggleButton x:Name="SelectButton"
+          Background="Transparent" BorderBrush="Transparent"
+          MinHeight="34" Padding="10,4"
+          Click="OnSelectToggle"
+          AutomationProperties.AutomationId="SelectionMode"
+          AutomationProperties.Name="{l:Localized Key='选择作品'}"
+          ToolTipService.ToolTip="{l:Localized Key='选择作品（Ctrl+单击）'}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE762;" FontSize="14" />
+            <TextBlock x:Name="SelectLabel" Text="{l:Localized Key='选择'}" />
+          </StackPanel>
+        </ToggleButton>
+        <Border Width="1" Height="18" Margin="4,0" Background="{ThemeResource DividerBrush}" />
+        <Border Style="{StaticResource SegmentTrack}">
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <ToggleButton x:Name="GridModeButton"
+              Width="38" Padding="0" Style="{StaticResource SegmentItem}"
+              Click="OnLayoutClick"
+              AutomationProperties.AutomationId="GridMode"
+              AutomationProperties.Name="{l:Localized Key='网格视图'}"
+              ToolTipService.ToolTip="{l:Localized Key='网格视图'}">
+              <FontIcon Glyph="&#xF0E2;" FontSize="15" />
+            </ToggleButton>
+            <ToggleButton x:Name="ListModeButton"
+              Width="38" Padding="0" Style="{StaticResource SegmentItem}"
+              Click="OnLayoutClick"
+              AutomationProperties.AutomationId="ListMode"
+              AutomationProperties.Name="{l:Localized Key='列表视图'}"
+              ToolTipService.ToolTip="{l:Localized Key='列表视图'}">
+              <FontIcon Glyph="&#xE8FD;" FontSize="15" />
+            </ToggleButton>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+      <views:TagFlowPanel x:Name="SelectionContext" Grid.Column="1" Visibility="Collapsed"
+        VerticalAlignment="Center" HorizontalSpacing="4" VerticalSpacing="6" MaximumItemWidth="320">
+        <Button x:Name="SelectAllButton"
+          Style="{StaticResource SubtleButtonStyle}"
+          Click="OnSelectAll"
+          AutomationProperties.AutomationId="SelectAll">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE8B3;" FontSize="14" />
+            <TextBlock Text="{l:Localized Key='全选'}" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="RecognizeSelectedButton"
+          Style="{StaticResource SubtleButtonStyle}"
+          Click="OnRecognize"
+          IsEnabled="False"
+          AutomationProperties.AutomationId="RecognizeSelected"
+          AutomationProperties.Name="{l:Localized Key='识别所选作品'}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE721;" FontSize="14" />
+            <TextBlock Text="{l:Localized Key='识别所选'}" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="FolderSelectionButton"
+          Style="{StaticResource SubtleButtonStyle}"
+          Click="OnFolderSelection"
+          IsEnabled="False"
+          AutomationProperties.AutomationId="FolderSelection"
+          AutomationProperties.Name="{l:Localized Key='移动到文件夹'}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+            <TextBlock Text="{l:Localized Key='移动到文件夹'}" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="BatchEditButton"
+          Style="{StaticResource SubtleButtonStyle}"
+          Click="OnBatch"
+          IsEnabled="False"
+          AutomationProperties.AutomationId="BatchEdit"
+          AutomationProperties.Name="{l:Localized Key='批量编辑所选作品'}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE70F;" FontSize="14" />
+            <TextBlock Text="{l:Localized Key='批量编辑'}" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="RemoveSelectedButton"
+          Style="{StaticResource SubtleButtonStyle}"
+          Click="OnRemoveSelected"
+          IsEnabled="False"
+          AutomationProperties.AutomationId="RemoveSelected"
+          AutomationProperties.Name="移除所选作品">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE74D;" FontSize="14" />
+            <TextBlock Text="移除所选" />
+          </StackPanel>
+        </Button>
+      </views:TagFlowPanel>
+    </Grid>
+
+    <!-- Active conditions: one chip each (× removes it) + 清除全部. Present only while filters are active. -->
+    <Grid x:Name="ActiveFilterRegion"
+      Grid.Row="2"
+      Visibility="Collapsed"
+      Padding="32,0,24,8"
+      ColumnSpacing="8"
+      ColumnDefinitions="*,Auto">
+      <ScrollViewer
+        HorizontalScrollBarVisibility="Hidden"
+        HorizontalScrollMode="Enabled"
+        VerticalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="FilterChips"
+          Orientation="Horizontal" Spacing="8"
+          AutomationProperties.AutomationId="ActiveFilterSummary"
+          AutomationProperties.Name="{l:Localized Key='当前筛选条件'}" />
+      </ScrollViewer>
+      <HyperlinkButton
+        Grid.Column="1"
+        Click="OnClear"
+        Content="{l:Localized Key='清除全部'}"
+        AutomationProperties.Name="{l:Localized Key='清除全部筛选条件'}" />
+    </Grid>
+
+    <Grid x:Name="BooksViewport" Grid.Row="3" RowDefinitions="Auto,Auto,*">
+      <ScrollViewer x:Name="ListSpotlight" MaxHeight="200" HorizontalContentAlignment="Stretch"
+        HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" />
+      <ProgressBar
+        Grid.RowSpan="3"
+        IsIndeterminate="True"
+        Height="2"
+        VerticalAlignment="Top"
+        Canvas.ZIndex="1"
+        Visibility="{x:Bind ViewModel.IsSearching, Mode=OneWay}"
+        AutomationProperties.Name="{l:Localized Key='正在更新书架'}" />
+      <!-- Sticky column headers match the poster/metadata rows; secondary columns hide on narrow viewports. -->
+      <views:LibraryColumns x:Name="ListHeader" Grid.Row="1"
+        Height="36"
+        Margin="24,0,24,0" Padding="12,0,12,0"
+        BorderBrush="{ThemeResource DividerBrush}"
+        BorderThickness="0,0,0,1"
+        Visibility="Collapsed">
+        <HyperlinkButton x:Name="HeaderNameButton"
+          Grid.Column="1"
+          Tag="name"
+          Click="OnHeaderSort"
+          Padding="0"
+          Foreground="{ThemeResource TextSecondaryBrush}"
+          AutomationProperties.Name="{l:Localized Key='按名称排序'}">
+          <TextBlock x:Name="HeaderName"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{l:Localized Key='名称'}" />
+        </HyperlinkButton>
+        <TextBlock x:Name="HeaderStatus"
+          Grid.Column="2"
+          Style="{StaticResource CaptionTextBlockStyle}"
+          Foreground="{ThemeResource TextSecondaryBrush}"
+          VerticalAlignment="Center"
+          Text="{l:Localized Key='状态'}" />
+        <HyperlinkButton x:Name="HeaderRatingButton"
+          Grid.Column="3"
+          Tag="rating"
+          Click="OnHeaderSort"
+          Padding="0"
+          HorizontalAlignment="Right"
+          Foreground="{ThemeResource TextSecondaryBrush}"
+          AutomationProperties.Name="{l:Localized Key='按我的评分排序'}">
+          <TextBlock x:Name="HeaderRating"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{l:Localized Key='评分'}" />
+        </HyperlinkButton>
+        <HyperlinkButton x:Name="HeaderPlayTimeButton"
+          Grid.Column="4"
+          Tag="playtime"
+          Click="OnHeaderSort"
+          Padding="0"
+          HorizontalAlignment="Right"
+          Foreground="{ThemeResource TextSecondaryBrush}"
+          AutomationProperties.Name="{l:Localized Key='按游玩时长排序'}">
+          <TextBlock x:Name="HeaderPlayTime"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{l:Localized Key='游玩时长'}" />
+        </HyperlinkButton>
+        <HyperlinkButton x:Name="HeaderLastPlayedButton"
+          Grid.Column="5"
+          Tag="recent"
+          Click="OnHeaderSort"
+          Padding="0"
+          HorizontalAlignment="Right"
+          Foreground="{ThemeResource TextSecondaryBrush}"
+          AutomationProperties.Name="{l:Localized Key='按最近游玩排序'}">
+          <TextBlock x:Name="HeaderLastPlayed"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{l:Localized Key='最近游玩'}" />
+        </HyperlinkButton>
+      </views:LibraryColumns>
+
+      <!-- Bounded viewport; ItemsWrapGrid / ItemsStackPanel stay virtualized; the inactive source remains null. -->
+      <GridView x:Name="GameGrid"
+        Grid.Row="2"
+        Padding="24,0,24,24"
+        SelectionMode="None"
+        IsItemClickEnabled="True"
+        ItemClick="OnItemClick"
+        ItemTemplate="{StaticResource CardTemplate}"
+        PreviewKeyDown="OnItemsPreviewKey"
+        SelectionChanged="OnItemSelectionChanged"
+        SizeChanged="OnGridSizeChanged"
+        AutomationProperties.AutomationId="LibraryGrid"
+        AutomationProperties.Name="{l:Localized Key='游戏网格'}">
+        <GridView.ItemContainerStyleSelector>
+          <views:ShelfStyleSelector Game="{StaticResource CardContainerStyle}" Folder="{StaticResource FolderCardStyle}" />
+        </GridView.ItemContainerStyleSelector>
+        <GridView.Header>
+          <Border x:Name="ContinueHost"
+            Style="{StaticResource SurfaceStyle}"
+            Margin="8,2,8,12"
+            AutomationProperties.AutomationId="ContinueBanner"
+            AutomationProperties.Name="{l:Localized Key='继续游玩'}">
+            <Grid x:Name="ContinueContent" Padding="16,12" ColumnSpacing="16"
+              ColumnDefinitions="Auto,*">
+              <views:CoverPresenter x:Name="ContinueCover"
+                Width="66" Height="88" VerticalAlignment="Center" ImageCornerRadius="4" />
+              <Grid x:Name="ContinueInfo" Grid.Column="1" ColumnSpacing="16" VerticalAlignment="Center"
+                RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                  <TextBlock x:Name="ContinueTitle"
+                    Style="{StaticResource SectionTitleStyle}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                  <TextBlock x:Name="ContinueMeta" Style="{StaticResource SecondaryTextStyle}" />
+                </StackPanel>
+                <StackPanel x:Name="ContinueActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Style="{StaticResource AccentButtonStyle}" Padding="14,4"
+                    Click="OnContinuePlay"
+                    AutomationProperties.AutomationId="ContinuePlay"
+                    AutomationProperties.Name="{l:Localized Key='继续游戏'}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <FontIcon Glyph="&#xE768;" FontSize="14" />
+                      <TextBlock Text="{l:Localized Key='继续游戏'}" />
+                    </StackPanel>
+                  </Button>
+                  <Button Content="{l:Localized Key='详情'}" Padding="14,4"
+                    Click="OnContinueDetails"
+                    AutomationProperties.AutomationId="ContinueDetails" />
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+        </GridView.Header>
+        <GridView.ItemsPanel>
+          <ItemsPanelTemplate>
+            <ItemsWrapGrid Orientation="Horizontal" Loaded="OnWrapGridLoaded" />
+          </ItemsPanelTemplate>
+        </GridView.ItemsPanel>
+      </GridView>
+      <ListView x:Name="GameList"
+        Grid.Row="2"
+        Visibility="Collapsed"
+        Padding="24,0,24,24"
+        SelectionMode="None"
+        IsItemClickEnabled="True"
+        ItemClick="OnItemClick"
+        ItemTemplate="{StaticResource RowTemplate}"
+        PreviewKeyDown="OnItemsPreviewKey"
+        SelectionChanged="OnItemSelectionChanged"
+        AutomationProperties.AutomationId="LibraryList"
+        AutomationProperties.Name="{l:Localized Key='游戏列表'}">
+        <ListView.ItemContainerStyleSelector>
+          <views:ShelfStyleSelector Game="{StaticResource CollectionRowStyle}" Folder="{StaticResource FolderRowStyle}" />
+        </ListView.ItemContainerStyleSelector>
+      </ListView>
+      <StackPanel
+        Grid.Row="2"
+        HorizontalAlignment="Center" VerticalAlignment="Center"
+        MaxWidth="460"
+        Spacing="16"
+        Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}"
+        AutomationProperties.AutomationId="LibraryEmpty">
+        <StackPanel Spacing="6">
+          <TextBlock Text="{x:Bind ViewModel.EmptyText, Mode=OneWay}"
+            Style="{StaticResource EmptyStateTextStyle}" FontSize="20" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock x:Name="ImportHint" Text="{l:Localized Key='导入只记录位置，不移动游戏文件。'}"
+            Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" />
+        </StackPanel>
+        <Button x:Name="EmptyImport" Padding="16,5" AutomationProperties.AutomationId="OpenImport"
+          Style="{StaticResource AccentButtonStyle}"
+          HorizontalAlignment="Center"
+          Click="OnImport"
+          IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+          AutomationProperties.Name="{l:Localized Key='导入游戏'}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE710;" FontSize="14" />
+            <TextBlock Text="{l:Localized Key='导入游戏'}" />
+          </StackPanel>
+        </Button>
+        <TextBlock x:Name="FolderHint" Visibility="Collapsed" TextAlignment="Center" TextWrapping="Wrap"
+          Style="{StaticResource SecondaryTextStyle}" Text="{l:Localized Key='从书架选择作品，或将作品拖到文件夹上。'}" />
+        <Button x:Name="EmptyAdd" Visibility="Collapsed" Padding="16,5" HorizontalAlignment="Center"
+          Style="{StaticResource AccentButtonStyle}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
+          AutomationProperties.AutomationId="AddToShelfFolder" Click="OnAddToFolder"
+          Content="{l:Localized Key='添加作品'}" />
+        <Button x:Name="EmptyClear" Padding="16,5"
+          HorizontalAlignment="Center"
+          Click="OnClear"
+          Content="{l:Localized Key='清除筛选'}" />
+      </StackPanel>
+      <views:LoadingMark
+        Grid.Row="2"
+        Width="32" Height="32"
+        IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
+        HorizontalAlignment="Center" VerticalAlignment="Center"
+        AutomationProperties.Name="{l:Localized Key='正在加载书架'}" />
+    </Grid>
+    <TextBlock
+      Grid.Row="4"
+      x:Name="DiagnosticsText"
+      Visibility="Collapsed"
+      FontSize="11"
+      Margin="24,0"
+      AutomationProperties.AutomationId="VirtualizationProbe" />
   </Grid>
-  <!-- Active conditions: one chip each (× removes it) + 清除全部. Present only while filters are active. -->
-  <Grid x:Name="ActiveFilterRegion" Grid.Row="1" Visibility="Collapsed" Padding="32,0,24,8" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-   <ScrollViewer HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-    <StackPanel x:Name="FilterChips" Orientation="Horizontal" Spacing="8" AutomationProperties.AutomationId="ActiveFilterSummary" AutomationProperties.Name="{l:Localized Key='当前筛选条件'}" />
-   </ScrollViewer>
-   <HyperlinkButton Grid.Column="1" Click="OnClear" Content="{l:Localized Key='清除全部'}" AutomationProperties.Name="{l:Localized Key='清除全部筛选条件'}" />
-  </Grid>
-  <!-- Selection mode bar (replaces the header actions while selecting). -->
-  <Grid x:Name="SelectionContext" Grid.Row="2" Visibility="Collapsed" Margin="24,0,24,8" Padding="12,8" ColumnSpacing="8" CornerRadius="8" Background="{ThemeResource ContentBrush}" BorderBrush="{ThemeResource StrokeBrush}" BorderThickness="1">
-   <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-   <TextBlock x:Name="SelectionCountText" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.AutomationId="LibrarySelectionCount" AutomationProperties.LiveSetting="Polite" Text="{l:Localized Key='已选择 0 项'}" />
-   <views:TagFlowPanel x:Name="ContextActions" Grid.Column="1" HorizontalSpacing="6" VerticalSpacing="6" Margin="12,0,0,0" MaximumItemWidth="320">
-    <Button x:Name="SelectAllButton" Style="{StaticResource SubtleButtonStyle}" Click="OnSelectAll" AutomationProperties.AutomationId="SelectAll"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock Text="{l:Localized Key='全选'}" /></StackPanel></Button>
-    <Button x:Name="RecognizeSelectedButton" Style="{StaticResource SubtleButtonStyle}" Click="OnRecognize" IsEnabled="False" AutomationProperties.AutomationId="RecognizeSelected" AutomationProperties.Name="{l:Localized Key='识别所选作品'}"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock Text="{l:Localized Key='识别所选'}" /></StackPanel></Button>
-    <Button x:Name="BatchEditButton" Style="{StaticResource SubtleButtonStyle}" Click="OnBatch" IsEnabled="False" AutomationProperties.AutomationId="BatchEdit" AutomationProperties.Name="{l:Localized Key='批量编辑所选作品'}"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock Text="{l:Localized Key='批量编辑'}" /></StackPanel></Button>
-    <Button x:Name="RemoveSelectedButton" Style="{StaticResource SubtleButtonStyle}" Click="OnRemoveSelected" IsEnabled="False" AutomationProperties.AutomationId="RemoveSelected" AutomationProperties.Name="移除所选作品"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="" FontSize="14" /><TextBlock Text="移除所选" /></StackPanel></Button>
-    <TextBlock x:Name="SelectionHint" Style="{StaticResource MetadataTextStyle}" VerticalAlignment="Center" Margin="8,0,0,0" Text="{l:Localized Key='Shift+单击选择范围 · Esc 退出'}" />
-   </views:TagFlowPanel>
-   <Button x:Name="SelectionDoneButton" Grid.Column="2" VerticalAlignment="Center" Click="OnSelectionDone" AutomationProperties.AutomationId="SelectionDone" Content="{l:Localized Key='完成'}" AutomationProperties.Name="{l:Localized Key='完成选择'}" />
-  </Grid>
-  <Grid x:Name="BooksViewport" Grid.Row="3">
-   <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-   <ProgressBar Grid.RowSpan="2" IsIndeterminate="True" Height="2" VerticalAlignment="Top" Canvas.ZIndex="1" Visibility="{x:Bind Visible(ViewModel.IsSearching), Mode=OneWay}" AutomationProperties.Name="{l:Localized Key='正在更新书架'}" />
-    <!-- Sticky column headers match the poster/metadata rows; secondary columns hide on narrow viewports. -->
-    <Grid x:Name="ListHeader" Height="36" Margin="24,0,24,0" Padding="12,0,12,0" ColumnSpacing="16" BorderBrush="{ThemeResource DividerBrush}" BorderThickness="0,0,0,1" Visibility="Collapsed" SizeChanged="OnListHeaderSizeChanged">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="42" /><ColumnDefinition Width="*" /><ColumnDefinition Width="84" /><ColumnDefinition Width="68" /><ColumnDefinition Width="88" /><ColumnDefinition Width="104" /></Grid.ColumnDefinitions>
-     <HyperlinkButton x:Name="HeaderNameButton" Grid.Column="1" Tag="name" Click="OnHeaderSort" Padding="0" Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.Name="{l:Localized Key='按名称排序'}"><TextBlock x:Name="HeaderName" Style="{StaticResource CaptionTextBlockStyle}" Text="{l:Localized Key='名称'}" /></HyperlinkButton>
-     <TextBlock x:Name="HeaderStatus" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" Text="{l:Localized Key='状态'}" />
-     <HyperlinkButton x:Name="HeaderRatingButton" Grid.Column="3" Tag="rating" Click="OnHeaderSort" Padding="0" HorizontalAlignment="Right" Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.Name="{l:Localized Key='按我的评分排序'}"><TextBlock x:Name="HeaderRating" Style="{StaticResource CaptionTextBlockStyle}" Text="{l:Localized Key='评分'}" /></HyperlinkButton>
-     <HyperlinkButton x:Name="HeaderPlayTimeButton" Grid.Column="4" Tag="playtime" Click="OnHeaderSort" Padding="0" HorizontalAlignment="Right" Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.Name="{l:Localized Key='按游玩时长排序'}"><TextBlock x:Name="HeaderPlayTime" Style="{StaticResource CaptionTextBlockStyle}" Text="{l:Localized Key='游玩时长'}" /></HyperlinkButton>
-     <HyperlinkButton x:Name="HeaderLastPlayedButton" Grid.Column="5" Tag="recent" Click="OnHeaderSort" Padding="0" HorizontalAlignment="Right" Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.Name="{l:Localized Key='按最近游玩排序'}"><TextBlock x:Name="HeaderLastPlayed" Style="{StaticResource CaptionTextBlockStyle}" Text="{l:Localized Key='最近游玩'}" /></HyperlinkButton>
-   </Grid>
-   <!-- Bounded viewport; ItemsWrapGrid / ItemsStackPanel stay virtualized; the inactive source remains null. -->
-   <GridView x:Name="GameGrid" Grid.Row="1" Padding="18,0,18,24" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnItemClick" ItemTemplate="{StaticResource CardTemplate}" ItemContainerStyle="{StaticResource CardContainerStyle}" PreviewKeyDown="OnItemsPreviewKey" SelectionChanged="OnItemSelectionChanged" ContainerContentChanging="OnContainerChanging" SizeChanged="OnGridSizeChanged" AutomationProperties.AutomationId="LibraryGrid" AutomationProperties.Name="{l:Localized Key='游戏网格'}">
-    <GridView.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" Loaded="OnWrapGridLoaded" /></ItemsPanelTemplate></GridView.ItemsPanel>
-   </GridView>
-   <ListView x:Name="GameList" Grid.Row="1" Visibility="Collapsed" Padding="24,0,24,24" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnItemClick" ItemTemplate="{StaticResource RowTemplate}" ItemContainerStyle="{StaticResource CollectionRowStyle}" PreviewKeyDown="OnItemsPreviewKey" SelectionChanged="OnItemSelectionChanged" ContainerContentChanging="OnContainerChanging" AutomationProperties.AutomationId="LibraryList" AutomationProperties.Name="{l:Localized Key='游戏列表'}" />
-   <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" Spacing="12" Visibility="{x:Bind Visible(ViewModel.IsEmpty), Mode=OneWay}" AutomationProperties.AutomationId="LibraryEmpty">
-    <FontIcon Glyph="" FontSize="32" Foreground="{ThemeResource TextTertiaryBrush}" />
-    <TextBlock Text="{x:Bind ViewModel.EmptyText, Mode=OneWay}" TextAlignment="Center" Style="{StaticResource SecondaryTextStyle}" />
-    <Button x:Name="EmptyImport" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" Click="OnImport" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Content="{l:Localized Key='导入游戏'}" />
-    <Button x:Name="EmptyClear" HorizontalAlignment="Center" Click="OnClear" Content="{l:Localized Key='清除筛选'}" />
-   </StackPanel>
-   <views:LoadingMark Grid.Row="1" Width="42" Height="42" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{l:Localized Key='正在加载书架'}" />
-  </Grid>
-  <TextBlock Grid.Row="4" x:Name="DiagnosticsText" Visibility="Collapsed" FontSize="11" Margin="24,0" AutomationProperties.AutomationId="VirtualizationProbe" />
- </Grid>
 </Page>

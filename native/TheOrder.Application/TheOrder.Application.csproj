@@ -2,5 +2,7 @@
   <ItemGroup><ProjectReference Include="../TheOrder.Domain/TheOrder.Domain.csproj" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="TheOrder.Tests" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="TheOrder.Platform.Windows" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="Localization/*.json" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Localization/*.json" />
+  </ItemGroup>
 </Project>

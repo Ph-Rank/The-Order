@@ -72,20 +72,60 @@ internal static class Program
             else Thread.Sleep(700);
             return;
         }
+        bool resizeStartup = mode == "game-resize";
+        bool monitorSized = resizeStartup || mode is "game-large" or "game-maximized";
+        if (monitorSized) System.Windows.Forms.Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         System.Windows.Forms.Application.EnableVisualStyles();
         using var form = new Form { Text = "The Order · synthetic process " + name, Width = 420, Height = 220 };
+        using var self = Process.GetCurrentProcess();
+        var created = self.StartTime.ToUniversalTime();
+        var opening = new Stopwatch();
+        Rectangle work = default;
+        if (monitorSized && Screen.PrimaryScreen is { } display)
+        {
+            work = display.WorkingArea;
+            form.StartPosition = FormStartPosition.Manual;
+            form.Bounds = Rectangle.Inflate(work, -8, -8);
+            if (mode == "game-maximized") form.WindowState = FormWindowState.Maximized;
+            form.Shown += (_, _) => { opening.Start(); RecordGeometry("geometry"); };
+        }
         form.Controls.Add(new Label { Text = "Synthetic launch fixture\nPID: " + Environment.ProcessId, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter });
+        if (resizeStartup)
+        {
+            var button = new Button { Text = "Confirm game input", Dock = DockStyle.Bottom, Height = 80 };
+            button.Click += (_, _) => File.WriteAllText(Path.Combine(root, name + ".input"), "Received");
+            form.Controls.Add(button);
+        }
         using var timer = new System.Windows.Forms.Timer { Interval = 100 };
         bool spawned = false;
+        int openingSizeChanges = 0;
         timer.Tick += (_, _) =>
         {
             if (mode == "delayed-gap" && !spawned && File.Exists(Path.Combine(root, name + ".spawn")))
             { spawned = true; Spawn("helper.exe", "gap-helper", name + "-helper"); }
+            if (resizeStartup && opening.IsRunning && openingSizeChanges < 2 &&
+                opening.ElapsedMilliseconds >= (openingSizeChanges == 0 ? 4400 : 5230))
+            {
+                openingSizeChanges++;
+                // The original HWND survives both changes, including one after five seconds.
+                var width = Math.Min(work.Width * (openingSizeChanges == 1 ? 2 : 3) / 7, 1200);
+                var height = width * 2 / 3;
+                form.Bounds = new(work.Left + (work.Width - width) / 2, work.Top + (work.Height - height) / 2, width, height);
+                RecordGeometry("size-" + openingSizeChanges);
+            }
             if (mode == "quick" || File.Exists(stopFile)) form.Close();
         };
         timer.Start();
         System.Windows.Forms.Application.Run(form);
         return;
+        void RecordGeometry(string stage) =>
+            File.WriteAllText(Path.Combine(root, name + "." + stage + ".json"), JsonSerializer.Serialize(new
+            {
+                windowWidth = form.Width, windowHeight = form.Height,
+                clientWidth = form.ClientSize.Width, clientHeight = form.ClientSize.Height,
+                workWidth = work.Width, workHeight = work.Height, dpi = form.DeviceDpi, mode,
+                window = (long)form.Handle, processCreatedUtc = created, observedUtc = DateTime.UtcNow
+            }));
         void Spawn(string executable, string childMode, string childName, bool waitForChild = false, bool observeChain = false)
         {
             var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, executable)) { UseShellExecute = false, WorkingDirectory = Environment.CurrentDirectory };

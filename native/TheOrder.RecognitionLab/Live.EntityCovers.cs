@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using TheOrder.Application;
 using TheOrder.Domain;
 using TheOrder.Infrastructure.Online;
 
@@ -24,15 +25,15 @@ public static partial class Live
 
     public static async Task<int> CaptureEntityCovers(string kindValue, string id, string directory)
     {
-        if (!RemoteWorkDto.ValidId(id) || !Enum.TryParse<CatalogEntityKind>(kindValue, out var kind)
+        if (!CatalogIds.IsNextMoe(id) || !Enum.TryParse<CatalogEntityKind>(kindValue, out var kind)
             || kind is not (CatalogEntityKind.Character or CatalogEntityKind.CreditName)) return 2;
         if (Directory.Exists(directory)) throw new InvalidOperationException("A fresh evidence directory is required");
         Directory.CreateDirectory(directory);
         var path = kind == CatalogEntityKind.Character ? "catalog/characters/" + id + "/appearances"
             : "catalog/credit-names/" + id + "/credits";
         var parameters = new Dictionary<string, string> { ["nsfw"] = "true", ["limit"] = "20" };
-        using var network = new CatalogNetwork();
-        var transport = new CatalogTransport(network.Client, new EnvironmentCredential(), new("https://api.nextmoe.dev/v2/"));
+        using var network = OnlineClients.CreateCatalog();
+        var transport = new CatalogTransport(network, new EnvironmentCredential(), new("https://api.nextmoe.dev/v2/"));
         var receipts = new List<object>();
         string page = ""; string? covers = null; ImmutableArray<string> missing = [];
         await transport.Operation(async scope =>

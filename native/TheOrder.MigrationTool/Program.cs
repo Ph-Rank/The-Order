@@ -40,7 +40,7 @@ static async Task<int> Run(string[] args, CancellationToken cancellation)
     {
         if (options.Count != 3) throw new ArgumentException("Export requires source, manager and a fresh output directory.");
         var entries = MigrationTestTarget.ReadLibraryBackup(Need("--source"), codec);
-        var package = await new ManagerArchiveWriter().CreateAsync(Need("--manager"), entries, cancellation);
+        var package = await ManagerArchiveWriter.CreateAsync(Need("--manager"), entries, cancellation);
         var directory = Path.GetFullPath(Need("--out")); NewDirectory(directory);
         var filename = package.Manager == "potatovn" ? "the-order.pvnExport.zip" : "the-order-" + package.Manager + ".zip";
         using var output = new FileStream(Path.Combine(directory, filename), FileMode.CreateNew, FileAccess.Write, FileShare.None);

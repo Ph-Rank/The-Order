@@ -2,7 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace TheOrder.Domain;
 
-public sealed record RatingAspects(int Art, int Story, int Music, int Character, int Route, int System, int Voice, int ReplayValue)
+public sealed record RatingAspects(int Art, int Story, int Music, int Character, int Route, int System,
+    int Voice, int ReplayValue)
 {
     public const int Count = 8;
 

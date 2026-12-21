@@ -9,8 +9,16 @@ public abstract class ObservableState : INotifyPropertyChanged
     private static readonly PropertyChangedEventArgs UnspecifiedProperty = new(null);
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
     protected void Changed([CallerMemberName] string? property = null) => PropertyChanged?.Invoke(this,
         property is null ? UnspecifiedProperty : property.Length == 0 ? AllProperties : new(property));
+
+    // A binding may collapse the section or switch the source synchronously.
+    protected void NotifyReading(CancellationToken token)
+    {
+        Changed(null);
+        token.ThrowIfCancellationRequested();
+    }
 
     protected void NotifyAll() => PropertyChanged?.Invoke(this, AllProperties);
 
@@ -25,6 +33,8 @@ public abstract class ObservableState : INotifyPropertyChanged
     protected bool Set<T>(ref T field, T value, [CallerMemberName] string? property = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return false;
-        field = value; Changed(property); return true;
+        field = value;
+        Changed(property);
+        return true;
     }
 }
